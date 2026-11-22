@@ -346,8 +346,36 @@ pub fn apply_layout_keeping_selection(state: &mut AppState) {
 /// asks the canvas to center on it next frame. Returns the node id.
 pub fn focus_location(state: &mut AppState, path: &Path, line: usize) -> u64 {
     let id = find_file_node(state, path).unwrap_or_else(|| open_file(state, path));
+    focus_open_file(state, id, Some(line));
+    id
+}
+
+/// Follows an indexed edge without opening new files or inventing line evidence.
+pub fn focus_dependency_endpoint(state: &mut AppState, id: u64, line: Option<usize>) {
+    let Some(node) = state.node_store.get_file(id) else {
+        return;
+    };
+    let line = line.filter(|&line| line < node.line_count);
+    if line.is_some_and(|line| line >= node.code_lines()) {
+        expand_file(state, id);
+    }
+    let mut folders = Vec::new();
+    let mut parent = state.node_store.file_folder(id);
+    while let Some(folder) = parent {
+        if state.node_store.get_folder(folder).is_some_and(|node| node.collapsed) {
+            folders.push(folder);
+        }
+        parent = state.node_store.folder_parent(folder);
+    }
+    if !folders.is_empty() {
+        crate::folder_actions::set_many(state, &folders, false);
+    }
+    focus_open_file(state, id, line);
+}
+
+fn focus_open_file(state: &mut AppState, id: u64, line: Option<usize>) {
     state.selection.select(id);
-    state.lsp.target = Some(LineHighlight {
+    state.lsp.target = line.map(|line| LineHighlight {
         node_id: id,
         start_line: line,
         end_line: line,
@@ -355,12 +383,13 @@ pub fn focus_location(state: &mut AppState, path: &Path, line: usize) -> u64 {
     if let Some(node) = state.node_store.get_file(id) {
         let font_size = state.settings.font_size;
         let rect = node.world_rect(state.settings.node_width, font_size);
-        // Lines past the node's visible ones are not drawn: aim at the last one.
-        let shown = line.min(node.visible_lines().saturating_sub(1));
-        let y = node.line_anchor_y(shown, font_size).unwrap_or(rect.center().y);
+        let y = line.map_or(rect.top() + crate::nodes::file_node::HEADER_HEIGHT / 2.0, |line| {
+            // Lines past the visible ones aim at the last row.
+            let shown = line.min(node.visible_lines().saturating_sub(1));
+            node.line_anchor_y(shown, font_size).unwrap_or(rect.center().y)
+        });
         state.pending_focus = Some(egui::pos2(rect.center().x, y));
     }
-    id
 }
 
 /// The node showing `path`, also when one of the two paths goes through a

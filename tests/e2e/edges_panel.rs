@@ -3,7 +3,10 @@
 
 use egui::accesskit::Toggled;
 use egui_kittest::kittest::Queryable;
+use spatialcoding::analysis::dependencies::LineSpan;
+use spatialcoding::edges::edge_store::{EdgeChange, EdgeKind, NameSpan};
 use spatialcoding::edges::style::{EdgeStyleConfig, MARKER_COLOR, SELECTED_COLOR};
+use spatialcoding::nodes::selection::SelectedSymbol;
 use spatialcoding::state::RightPanel;
 
 use crate::common::*;
@@ -15,6 +18,117 @@ fn edges_panel() -> App {
     app.app_state_mut().right_panel = Some(RightPanel::DependencyEdges);
     app.run();
     app
+}
+
+fn open_trace(app: &mut App) {
+    app.app_state_mut().right_panel = Some(RightPanel::DependencyEdges);
+    app.run();
+    app.get_by_label("Trace").click();
+    app.run();
+}
+
+#[test]
+fn trace_follows_a_real_module_import_in_both_directions() {
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    let importer = app.open(&fx.path("src/main.rs"));
+    let module = app.open(&fx.path("src/util.rs"));
+    let state = app.app_state_mut();
+    let folder = state.node_store.file_folder(module).unwrap();
+    spatialcoding::folder_actions::set_collapsed(state, folder, true);
+    state.selection.select(importer);
+    open_trace(&mut app);
+
+    app.get_by_label("From: src/main.rs:1");
+    app.get_by_label("To: src/util.rs (file)").click();
+    app.run();
+    assert_eq!(app.selected(), [module]);
+    assert!(
+        !app.app_state()
+            .node_store
+            .get_folder(folder)
+            .unwrap()
+            .collapsed
+    );
+    assert!(
+        app.app_state().lsp.target.is_none(),
+        "no definition line was indexed"
+    );
+
+    app.get_by_label("Incoming").click();
+    app.run();
+    app.get_by_label("From: src/main.rs:1").click();
+    app.run();
+    assert_eq!(app.selected(), [importer]);
+    let target = app.app_state().lsp.target.unwrap();
+    assert_eq!((target.node_id, target.start_line), (importer, 0));
+}
+
+#[test]
+fn trace_uses_the_definition_scope_and_ignores_git_only_edges() {
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    let caller = app.open(&fx.path("src/main.rs"));
+    let definition = app.open(&fx.path("src/util.rs"));
+    let other = app.open(&fx.path("web/a.ts"));
+    let name = NameSpan {
+        line: 0,
+        start_byte: 7,
+        end_byte: 12,
+    };
+    let span = LineSpan { start: 0, end: 0 };
+    {
+        let s = app.app_state_mut();
+        s.edge_style.show_edges = false;
+        s.edge_style.show_deleted = true;
+        s.edge_store.clear();
+        s.edge_store.add_full(
+            caller,
+            definition,
+            None,
+            None,
+            Some(LineSpan { start: 2, end: 4 }),
+            Some(span),
+            Some(name),
+            Some(NameSpan {
+                line: 3,
+                start_byte: 10,
+                end_byte: 15,
+            }),
+            EdgeKind::Direct,
+        );
+        s.edge_store
+            .add_spanned(other, definition, None, None, Some(span), None);
+        s.edge_store
+            .add_spanned(definition, other, None, Some(span), None, None);
+        let deleted =
+            s.edge_store
+                .add_spanned(other, definition, None, None, Some(span), Some(name));
+        s.edge_store.set_change(deleted, EdgeChange::Deleted);
+        s.selection.select_symbol(
+            caller,
+            SelectedSymbol {
+                node_id: definition,
+                name_span: name,
+                span,
+                label: "fn".into(),
+            },
+            false,
+        );
+    }
+    open_trace(&mut app);
+    app.get_by_label("To: web/a.ts (file)");
+    assert!(app.query_by_label("From: src/main.rs:4").is_none());
+    app.get_by_label("Incoming").click();
+    app.run();
+    app.get_by_label("From: src/main.rs:4");
+    assert!(app.query_by_label("From: src/main.rs:3").is_none());
+    assert!(app.query_by_label("From: web/a.ts (file)").is_none());
+    app.get_by_label("To: src/util.rs:1").click();
+    app.run();
+    assert_eq!(app.selected(), [definition]);
+    let target = app.app_state().lsp.target.unwrap();
+    assert_eq!((target.node_id, target.start_line), (definition, 0));
 }
 
 #[test]
