@@ -2,6 +2,8 @@
 //! are drawn, the Git comparison and the barrel/re-export toggles. Visual
 //! reference: v2.codecanvas.app.
 
+mod trace;
+
 use crate::analysis::dependencies::indexer::ServerProgress;
 use crate::analysis::dependencies::local::{ImportIssueReason, ImportIssues};
 use crate::analysis::lsp::manager::ServerStatus;
@@ -43,6 +45,7 @@ __init__.py in Python. Chains of re-exports are followed to the definition, and 
 open ends the chain. Barrel edges do not affect layout; re-export edges do.";
 
 pub fn draw_edges_panel(ui: &mut egui::Ui, state: &mut AppState) {
+    trace::draw(ui, state);
     let comparison_ready = state.git_comparison.is_ready();
     section(ui, "Visibility", |ui| {
         switch(ui, &mut state.edge_style.show_all, "All").on_hover_text(
