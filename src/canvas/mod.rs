@@ -1,3 +1,4 @@
-pub mod viewport;
-pub mod renderer;
 pub mod minimap;
+pub mod renderer;
+pub mod semantic;
+pub mod viewport;

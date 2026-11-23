@@ -375,6 +375,8 @@ pub struct AppSettings {
     /// Dot grid behind the canvas. Off by default: v2 draws a plain background.
     #[serde(default)]
     pub show_grid: bool,
+    #[serde(default)]
+    pub canvas_mode: crate::canvas::semantic::CanvasMode,
     pub font_size: f32,
     pub node_width: f32,
     pub show_dot_folders: bool,
@@ -419,6 +421,7 @@ impl Default for AppSettings {
             show_controls_bar: true,
             show_minimap: true,
             show_grid: false,
+            canvas_mode: Default::default(),
             font_size: 12.0,
             node_width: 700.0,
             show_dot_folders: false,
@@ -439,6 +442,11 @@ impl Default for AppSettings {
 }
 
 impl AppState {
+    /// The viewport, not the stored toggle, owns the active semantic level.
+    pub fn canvas_mode(&self) -> crate::canvas::semantic::CanvasMode {
+        self.settings.canvas_mode.at_zoom(self.viewport.zoom)
+    }
+
     /// The ignore patterns of the loaded repository.
     pub fn ignore_patterns(&self) -> Vec<String> {
         self.loaded_dir
@@ -456,7 +464,13 @@ impl AppState {
 
     /// Adds `pattern` to the repository's list; false when already there.
     pub fn add_ignore_pattern(&mut self, pattern: String) -> bool {
-        let Some(dir) = self.loaded_dir.as_ref().map(|d| d.to_string_lossy().into_owned()) else { return false };
+        let Some(dir) = self
+            .loaded_dir
+            .as_ref()
+            .map(|d| d.to_string_lossy().into_owned())
+        else {
+            return false;
+        };
         let list = self.settings.ignored.entry(dir).or_default();
         if list.contains(&pattern) {
             return false;
@@ -467,7 +481,11 @@ impl AppState {
     }
 
     pub fn remove_ignore_pattern(&mut self, pattern: &str) {
-        if let Some(dir) = self.loaded_dir.as_ref().map(|d| d.to_string_lossy().into_owned()) {
+        if let Some(dir) = self
+            .loaded_dir
+            .as_ref()
+            .map(|d| d.to_string_lossy().into_owned())
+        {
             if let Some(list) = self.settings.ignored.get_mut(&dir) {
                 list.retain(|p| p != pattern);
             }

@@ -1,6 +1,170 @@
 use egui::{Key, Modifiers, PointerButton, Pos2, Vec2};
+use egui_kittest::kittest::Queryable;
 
 use crate::common::*;
+
+#[test]
+fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
+    let fx = fixture();
+    let path = fx.path("src/scopes.ts");
+    std::fs::write(
+        &path,
+        "class Counter {\n    read() {\n        const value = 7;\n        return value;\n    }\n    reset() {\n        this.value = 0;\n    }\n}\n",
+    )
+    .unwrap();
+    let mut app = app_with(&fx);
+    let id = app.open(&path);
+    let pos = app.node_position(id);
+    app.show_at(pos, Pos2::new(400.0, 300.0));
+    let texts = |app: &App| {
+        frame_shapes(app)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let anchor = |app: &App| {
+        let state = app.app_state();
+        state
+            .node_store
+            .get_file(id)
+            .unwrap()
+            .line_anchor_y(3, state.settings.font_size)
+    };
+    let original_anchor = anchor(&app);
+    let center = app.app_state().canvas_rect.center();
+    let world_center = app.app_state().viewport.screen_to_world(center);
+    assert!(texts(&app).iter().any(|s| s.trim() == "return"));
+
+    app.get_by_label("Semantic blocks").click();
+    app.run();
+    app.get_by_label("Architecture").click();
+    app.run();
+    assert!(!texts(&app).iter().any(|s| s.contains("scopes.ts")));
+    app.get_by_label("Package").click();
+    app.run();
+    assert!(texts(&app).iter().any(|s| s.contains("scopes.ts")));
+    assert!(!texts(&app).iter().any(|s| s.contains("Counter")));
+    app.get_by_label("Module").click();
+    app.run();
+    let module = texts(&app);
+    assert!(module
+        .iter()
+        .any(|s| s.contains("Counter") && s.contains("class")));
+    assert!(module
+        .iter()
+        .any(|s| s.contains("read") && s.contains("method")));
+    assert!(!module.iter().any(|s| s.contains("value;")));
+    assert_eq!(anchor(&app), original_anchor);
+    assert!(app.app_state().viewport.zoom < 1.0);
+    assert!((app.app_state().viewport.screen_to_world(center) - world_center).length() < 0.01);
+
+    let method = painted_token_rect(&app, "read", app.app_state().canvas_rect);
+    let sibling = painted_token_rect(&app, "reset", app.app_state().canvas_rect);
+    assert!(method.center().x < sibling.center().x);
+    assert!(
+        (method.top() - sibling.top()).abs() < 1.0,
+        "siblings are arranged in a row inside the class"
+    );
+    click_at_stepping(&mut app, method.center(), Modifiers::NONE);
+    let selected = &app.app_state().selection.symbols()[0];
+    assert_eq!(
+        (selected.node_id, selected.span.start, selected.span.end),
+        (id, 1, 4)
+    );
+
+    app.get_by_label("Code").click();
+    app.run();
+    assert!(texts(&app).iter().any(|s| s.trim() == "return"));
+    let read_code = painted_token_rect(&app, "return", app.app_state().canvas_rect);
+    let reset_code = painted_token_rect(&app, "this", app.app_state().canvas_rect);
+    assert!(
+        read_code.center().x < reset_code.center().x,
+        "the two code bodies belong to separate cards"
+    );
+    assert!(
+        (read_code.top() - reset_code.top()).abs() < 25.0,
+        "sibling code bodies remain side by side"
+    );
+    assert_eq!(anchor(&app), original_anchor);
+    assert!((app.app_state().viewport.screen_to_world(center) - world_center).length() < 0.01);
+    let reset_name = painted_token_rect(&app, "reset", app.app_state().canvas_rect);
+    click_at_stepping(&mut app, reset_name.center(), Modifiers::NONE);
+    assert_eq!(app.app_state().selection.symbols()[0].span.start, 5);
+
+    app.app_state_mut().settings.lsp.smooth_transition = false;
+    spatialcoding::workspace::focus_location(app.app_state_mut(), &path, 6);
+    app.settle_edges();
+    let landed = painted_token_rect(&app, "this", app.app_state().canvas_rect);
+    assert!(
+        (landed.center().y - center.y).abs() < 4.0,
+        "jump targets the projected code row"
+    );
+    app.get_by_label("Semantic blocks").click();
+    app.run();
+    assert!(app.query_by_label("Architecture").is_none());
+    assert!(texts(&app).iter().any(|s| s.trim() == "return"));
+}
+
+#[test]
+fn semantic_canvas_tracks_wheel_zoom_in_both_directions() {
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    app.open(&fx.path("src/main.rs"));
+    app.show_at(Pos2::ZERO, CANVAS_SPOT);
+    app.app_state_mut().settings.smooth_zoom = false;
+    app.get_by_label("Semantic blocks").click();
+    app.run();
+    let modifiers = Modifiers::CTRL;
+    let focus = app.app_state().viewport.screen_to_world(CANVAS_SPOT);
+    for (target, expected) in [
+        (0.50_f32, "Module"),
+        (0.15, "Package"),
+        (0.06, "Architecture"),
+        (0.16, "Package"),
+        (0.45, "Module"),
+        (0.90, "Code"),
+    ] {
+        let old_zoom = app.app_state().viewport.zoom;
+        let delta = (target / old_zoom).ln() / 0.005;
+        wheel(&mut app, CANVAS_SPOT, Vec2::new(0.0, delta), modifiers);
+        let zoom = app.app_state().viewport.zoom;
+        assert!(
+            (zoom - target).abs() < 0.001,
+            "expected {target}, got {zoom}"
+        );
+        assert!((app.app_state().viewport.screen_to_world(CANVAS_SPOT) - focus).length() < 0.01);
+        assert!(
+            app.get_by_label(expected)
+                .toggled()
+                .is_some_and(|s| s == egui::accesskit::Toggled::True),
+            "zoom {zoom} should select {expected}"
+        );
+    }
+}
+
+#[test]
+fn semantic_canvas_double_click_drills_in_without_losing_the_pointer_anchor() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    let mut app = app_with_stepping(&fx, 1.0 / 60.0);
+    let id = app.open(&fx.path("src/main.rs"));
+    let at = app.node_center(id);
+    {
+        let state = app.app_state_mut();
+        state.settings.canvas_mode = CanvasMode::Architecture;
+        state.viewport.zoom = 0.20;
+        state.viewport.target_zoom = 0.20;
+    }
+    app.show_at(at, CANVAS_SPOT);
+    assert_eq!(app.app_state().canvas_mode(), CanvasMode::Package);
+    double_click_at(&mut app, CANVAS_SPOT);
+    assert_eq!(app.app_state().canvas_mode(), CanvasMode::Module);
+    assert!((app.app_state().viewport.screen_to_world(CANVAS_SPOT) - at).length() < 0.01);
+}
 
 /// Two nodes side by side at zoom 0.5, `a` centered on `CANVAS_SPOT`.
 /// Returns (app, a, b, screen center of a, screen center of b).
@@ -362,6 +526,57 @@ fn painted_token_rect(app: &App, token: &str, within: egui::Rect) -> egui::Rect 
 
 #[test]
 fn edge_endpoints_touch_the_usage_and_definition_glyphs_at_different_zooms() {
+    assert_glyph_endpoints(spatialcoding::canvas::semantic::CanvasMode::Classic);
+}
+
+#[test]
+fn semantic_code_edges_touch_the_same_source_and_definition_glyphs() {
+    assert_glyph_endpoints(spatialcoding::canvas::semantic::CanvasMode::Code);
+}
+
+#[test]
+fn semantic_module_edge_ends_inside_the_destination_file_on_its_scope_card() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+    use spatialcoding::edges::style::RelationshipType;
+
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    let source = app.open(&fx.path("src/main.rs"));
+    let target = app.open(&fx.path("src/util.rs"));
+    app.set_size(Vec2::new(2300.0, 900.0));
+    {
+        let s = app.app_state_mut();
+        s.left_panel = None;
+        s.settings.canvas_mode = CanvasMode::Module;
+        s.viewport.zoom = 0.50;
+        s.viewport.target_zoom = 0.50;
+        s.edge_style.show_all = false;
+        s.edge_style.relationships[RelationshipType::Imports.index()].visible = false;
+        s.node_store.get_file_mut(source).unwrap().position = Pos2::ZERO;
+        s.node_store.get_file_mut(target).unwrap().position = Pos2::new(900.0, 0.0);
+        s.selection.select(source);
+    }
+    app.show_at(Pos2::ZERO, Pos2::new(220.0, 240.0));
+    let s = app.app_state();
+    let target_rect = s.viewport.world_to_screen_rect(
+        s.node_store
+            .get_file(target)
+            .unwrap()
+            .world_rect(s.settings.node_width, s.settings.font_size),
+    );
+    let hello = painted_token_rect(&app, "hello", target_rect);
+    let tip = frame_shapes(&app)
+        .into_iter()
+        .find_map(|shape| match shape {
+            egui::Shape::CubicBezier(b) => Some(b.points[3]),
+            _ => None,
+        })
+        .expect("draws the focused reference");
+    assert!(target_rect.contains(tip) && tip.x > target_rect.left() + 5.0);
+    assert!(tip.x < hello.left() && tip.y >= hello.top());
+}
+
+fn assert_glyph_endpoints(mode: spatialcoding::canvas::semantic::CanvasMode) {
     let fx = fixture();
     let mut app = app_with(&fx);
     let source = app.open(&fx.path("src/main.rs"));
@@ -369,6 +584,7 @@ fn edge_endpoints_touch_the_usage_and_definition_glyphs_at_different_zooms() {
     app.set_size(Vec2::new(2400.0, 900.0));
     {
         let s = app.app_state_mut();
+        s.settings.canvas_mode = mode;
         // Glyph anchors are the Ports-off mode.
         s.edge_style.show_ports = false;
         s.edge_style.show_all = false;
@@ -380,7 +596,12 @@ fn edge_endpoints_touch_the_usage_and_definition_glyphs_at_different_zooms() {
         s.node_store.get_file_mut(target).unwrap().position = Pos2::new(900.0, 0.0);
         s.selection.select(source);
     }
-    for zoom in [0.6, 1.0, 1.4] {
+    let zooms = if mode == spatialcoding::canvas::semantic::CanvasMode::Code {
+        [0.75, 0.9, 1.0]
+    } else {
+        [0.6, 1.0, 1.4]
+    };
+    for zoom in zooms {
         app.app_state_mut().viewport.zoom = zoom;
         app.app_state_mut().viewport.target_zoom = zoom;
         app.show_at(Pos2::new(800.0, 60.0), Pos2::new(1200.0, 300.0));

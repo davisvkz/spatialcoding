@@ -8,6 +8,7 @@ use egui::{Color32, Pos2, Rect};
 
 use crate::analysis::lsp::graph::Role;
 use crate::app::clamp_or_mid;
+use crate::canvas::semantic::CodeRows;
 use crate::ui::symbol_pins::Pin;
 
 /// Most overlays of one role drawn per frame, and most edges.
@@ -28,16 +29,6 @@ pub struct PinMark {
     pub rect: Rect,
     /// The token text, for the label pill.
     pub label: String,
-}
-
-/// Geometry of one file node's code area on screen.
-#[derive(Clone, Copy)]
-pub struct CodeArea {
-    pub origin: Pos2,
-    pub right: f32,
-    pub line_h: f32,
-    pub char_w: f32,
-    pub visible_lines: usize,
 }
 
 /// Byte offset in `line` of UTF-16 column `character`.
@@ -80,7 +71,7 @@ fn color(role: Role, alpha: f32) -> Color32 {
 }
 
 /// Whether any pin has its source or an entry inside the file `path`.
-fn touches(pins: &[Pin], path: &Path) -> bool {
+pub fn touches(pins: &[Pin], path: &Path) -> bool {
     pins.iter().filter_map(Pin::graph).any(|g| g.source.path == path || g.entries.iter().any(|e| e.path == path))
 }
 
@@ -93,7 +84,8 @@ pub fn paint_node(
     pins: &[Pin],
     path: &Path,
     content: &str,
-    area: CodeArea,
+    rows: &CodeRows<'_>,
+    char_w: f32,
     marks: &mut Vec<PinMark>,
 ) {
     if !touches(pins, path) {
@@ -102,15 +94,18 @@ pub fn paint_node(
     let lines: Vec<&str> = content.lines().collect();
     let token_rect = |range: &crate::analysis::lsp::Range| -> Option<(Rect, String)> {
         let (a, b) = (range.start, range.end);
-        if a.line != b.line || a.line >= area.visible_lines {
+        if a.line != b.line {
             return None;
         }
         let text = lines.get(a.line)?;
         let (s, e) = (line_byte(text, a.character), line_byte(text, b.character));
-        let x0 = area.origin.x + columns(text, s) as f32 * area.char_w;
-        let x1 = area.origin.x + columns(text, e).max(columns(text, s) + 1) as f32 * area.char_w;
-        let y = area.origin.y + a.line as f32 * area.line_h;
-        Some((Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x1, y + area.line_h)), text.get(s..e).unwrap_or("").to_string()))
+        let row = rows.row(a.line)?;
+        let origin = rows.text_origin(row);
+        let x0 = origin.x + columns(text, s) as f32 * char_w;
+        let x1 = origin.x + columns(text, e).max(columns(text, s) + 1) as f32 * char_w;
+        let rect = Rect::from_min_max(Pos2::new(x0, row.top()), Pos2::new(x1, row.bottom()));
+        let rect = if rows.projected.is_some() { rect.intersect(row) } else { rect };
+        rect.is_positive().then(|| (rect, text.get(s..e).unwrap_or("").to_string()))
     };
 
     let mut per_role: std::collections::HashMap<Role, usize> = std::collections::HashMap::new();
@@ -142,17 +137,17 @@ pub fn paint_node(
             } else if let Some(painter) = painter {
                 // A context block: the lines of the range, across the node.
                 let (start, end) = (entry.range.start.line, entry.range.end.line);
-                if start >= area.visible_lines {
+                let limit = lines.len().min(rows.visible_lines);
+                if start >= limit {
                     continue;
                 }
-                let end = end.min(area.visible_lines - 1);
-                let top = area.origin.y + start as f32 * area.line_h;
-                let bottom = area.origin.y + (end + 1) as f32 * area.line_h;
-                let rect = Rect::from_min_max(Pos2::new(area.origin.x - 4.0, top), Pos2::new(area.right, bottom));
-                painter.rect_filled(rect, 0.0, color(entry.role, alpha));
-                if matches!(entry.role, Role::ImplCtx | Role::TypeDef) {
-                    painter.rect_stroke(rect, 0.0, egui::Stroke::new(1.0_f32, color(entry.role, 0.55)), egui::StrokeKind::Inside);
-                }
+                rows.each_range(start, end.min(limit - 1), |mut rect| {
+                    rect.min.x = rows.text_origin(rect).x - 4.0;
+                    painter.rect_filled(rect, 0.0, color(entry.role, alpha));
+                    if matches!(entry.role, Role::ImplCtx | Role::TypeDef) {
+                        painter.rect_stroke(rect, 0.0, egui::Stroke::new(1.0_f32, color(entry.role, 0.55)), egui::StrokeKind::Inside);
+                    }
+                });
             }
         }
     }
