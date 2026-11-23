@@ -5,6 +5,8 @@
 #
 #   scripts/docs-check.sh          run all checks
 #   scripts/docs-check.sh --no-scan  skip `groma scan`
+#   SPATIALCODING_DOCS_BRANCH=docs-feature scripts/docs-check.sh
+#                                    check a feature-specific docs branch
 #
 # Exits 1 if any check needs attention, so it can gate a task.
 set -euo pipefail
@@ -12,6 +14,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 scan=1
 [[ ${1:-} == --no-scan ]] && scan=0
+expected_branch=${SPATIALCODING_DOCS_BRANCH:-docs}
 
 issues=0
 ok() { printf '  ok    %s\n' "$*"; }
@@ -21,7 +24,7 @@ section() { printf '\n%s\n' "$*"; }
 section "docs/ worktree"
 if [[ -e docs/.git ]] && git -C docs rev-parse --abbrev-ref HEAD >/dev/null 2>&1; then
   branch=$(git -C docs rev-parse --abbrev-ref HEAD)
-  if [[ $branch == docs ]]; then ok "docs/ is the docs branch"; else todo "docs/ is on branch '$branch', expected 'docs'"; fi
+  if [[ $branch == "$expected_branch" ]]; then ok "docs/ is on '$branch'"; else todo "docs/ is on branch '$branch', expected '$expected_branch'"; fi
 else
   todo "docs/ worktree missing: git worktree add docs docs"
   exit 1
