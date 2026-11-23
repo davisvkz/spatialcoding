@@ -3,6 +3,7 @@
 
 use crate::state::{AppState, Tool};
 use crate::ui::icons;
+use crate::canvas::semantic::CanvasMode;
 
 /// Height of the top bar, as in v2.
 pub const TOOLBAR_HEIGHT: f32 = 33.0;
@@ -100,6 +101,23 @@ pub fn draw_toolbar(ui: &mut egui::Ui, state: &mut AppState) {
         if clear_selected.clicked() {
             let ids: Vec<u64> = state.selection.selected_ids().collect();
             crate::workspace::remove_nodes(state, &ids);
+        }
+        separator(ui, &theme);
+        let enabled = state.canvas_mode() != CanvasMode::Classic;
+        if ui.selectable_label(enabled, "Semantic blocks")
+            .on_hover_text("Show more semantic detail as the camera zooms in")
+            .clicked()
+        {
+            state.settings.canvas_mode = if enabled { CanvasMode::Classic } else { CanvasMode::Architecture };
+        }
+        if state.canvas_mode() != CanvasMode::Classic {
+            for (level, label) in CanvasMode::LEVELS {
+                if ui.selectable_label(state.canvas_mode() == level, label).clicked()
+                    && let Some(zoom) = level.preset_zoom()
+                {
+                    state.viewport.zoom_to(zoom, state.canvas_rect.center());
+                }
+            }
         }
     });
 }

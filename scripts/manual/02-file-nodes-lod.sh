@@ -16,6 +16,10 @@ checklist "02 · Nós de arquivo e LOD" \
   "Em zoom 1x, passar o mouse sobre uma linha de código|uma faixa clara cobre a linha sob o cursor, incluindo a calha dos números" \
   "Clicar num nó|borda de seleção destacada; Shift+clique adiciona/remove outros nós" \
   "Com um nó selecionado, arrastar com o botão esquerdo|o nó selecionado acompanha o mouse" \
+  "Abrir um arquivo Rust/TypeScript e habilitar Semantic blocks; afastar com Ctrl+roda|o nível muda de Code para Module, Package e Architecture, sem clicar na barra" \
+  "Aproximar com Ctrl+roda até Module|métodos irmãos aparecem lado a lado e os statements são cartões filhos; o indicador da barra acompanha o zoom" \
+  "Clicar em Code, depois desligar Semantic blocks|o botão aproxima ao redor do centro; voltar ao modo clássico não muda a câmera" \
+  "Em Code, abrir um arquivo com dois métodos curtos na mesma classe ou impl|os dois corpos aparecem dentro de cartões irmãos; o número de linha mantém a posição original no arquivo, e seguir uma referência leva ao cartão certo" \
   "Painel File nodes → passar o mouse nos ícones de Actions sem seleção|ações que dependem de seleção ou de Git ficam cinza com tooltip explicando o motivo" \
   "Select all nodes, Unselect all, Remove selected nodes, Fit to nodes, Clear all nodes|cada ação faz o que diz; Fit enquadra todos os nós" \
   "Selecionar um arquivo e clicar Highlight top-level symbols|faixas amarelas marcam as declarações de topo; clicar de novo limpa; Skip imports tira os imports" \

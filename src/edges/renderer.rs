@@ -16,6 +16,8 @@ use crate::nodes::selection::Selection;
 #[derive(Default)]
 pub struct CollapseRouting {
     pub merge: bool,
+    /// Module routes wires across the scope cards instead of behind the file.
+    pub over_cards: bool,
     /// LSP "Dim Dependency Edges": while a symbol is active, edges not
     /// linked to it keep only `1 - dim` of their opacity.
     pub symbol_dim: Option<f32>,
@@ -57,6 +59,7 @@ pub fn draw_edges(
     node_width: f32,
     font_size: f32,
     symbol_rect: &mut dyn FnMut(&FileNode, NameSpan) -> Option<Rect>,
+    projected_rect: &mut dyn FnMut(&FileNode, Option<LineSpan>) -> Option<Rect>,
     visibility: &EdgeVisibility,
     collapse: &CollapseRouting,
     layer: EdgeLayer,
@@ -111,7 +114,7 @@ pub fn draw_edges(
 
             let selected_edge = (emphasize_selection && is_connected) || changes_highlight;
             let backwards = config.highlight_reverse_layout && world_backwards;
-            if (selected_edge || backwards) != (layer == EdgeLayer::Above) {
+            if (selected_edge || backwards || collapse.over_cards) != (layer == EdgeLayer::Above) {
                 continue;
             }
 
@@ -125,18 +128,33 @@ pub fn draw_edges(
             };
             let src_glyphs = glyph_ends && src_proxy.is_none();
             let tgt_glyphs = glyph_ends && tgt_proxy.is_none();
+            let projection = |rect, side| box_anchor(rect, side).0;
 
             let src_screen = edge
                 .source_name_span
                 .filter(|_| src_glyphs)
                 .and_then(|name| symbol_rect(src, name))
                 .map(|rect| glyph_anchor(rect, src_dir))
+                .or_else(|| {
+                    src_proxy
+                        .is_none()
+                        .then(|| projected_rect(src, edge.source_span))
+                        .flatten()
+                        .map(|rect| projection(rect, SOURCE_SIDE))
+                })
                 .unwrap_or_else(|| viewport.world_to_screen(src_point));
             let tgt_screen = edge
                 .name_span
                 .filter(|_| tgt_glyphs)
                 .and_then(|name| symbol_rect(tgt, name))
                 .map(|rect| glyph_anchor(rect, tgt_dir))
+                .or_else(|| {
+                    tgt_proxy
+                        .is_none()
+                        .then(|| projected_rect(tgt, edge.target_span))
+                        .flatten()
+                        .map(|rect| projection(rect, TARGET_SIDE))
+                })
                 .unwrap_or_else(|| viewport.world_to_screen(tgt_point));
             let edge_rect = egui::Rect::from_two_pos(src_screen, tgt_screen);
             if !clip.intersects(edge_rect) {
