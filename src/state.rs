@@ -41,6 +41,25 @@ pub enum RightPanel {
 /// A file list and the index built from it (see `AppState::workspace_index_cache`).
 pub type IndexedFiles = (std::rc::Rc<Vec<PathBuf>>, std::sync::Arc<crate::analysis::dependencies::WorkspaceIndex>);
 
+/// The block the pointer rests on, with the card it is drawn in (screen).
+#[derive(Debug, Clone)]
+pub struct HoverTarget {
+    pub symbol: crate::nodes::selection::SelectedSymbol,
+    pub card: egui::Rect,
+}
+
+/// The context bar over a block of the Module and Code levels: shown once the
+/// pointer has rested on the block for a moment, and kept while the pointer
+/// is on the bar itself.
+#[derive(Debug, Clone, Default)]
+pub struct HoverBar {
+    pub target: Option<HoverTarget>,
+    /// When the pointer arrived on `target`, in egui time.
+    pub since: f64,
+    /// Where the bar was drawn last frame.
+    pub bar: Option<egui::Rect>,
+}
+
 pub struct AppState {
     pub viewport: Viewport,
     pub node_store: NodeStore,
@@ -80,6 +99,10 @@ pub struct AppState {
     /// Fit the view to every node next frame, once the canvas size is known
     /// (startup, File nodes › "Fit to nodes", Shift+F).
     pub pending_fit: bool,
+    /// The context bar over a block, and what it waits on.
+    pub hover_bar: HoverBar,
+    /// A direction the Dependency Edges panel's Trace should show next.
+    pub trace_request: Option<crate::ui::edges_panel::TraceDirection>,
     /// Files were opened or removed since the last layout; with Auto Layout
     /// on, the app lays out again once the dependency edges have settled.
     pub layout_dirty: bool,
@@ -442,9 +465,10 @@ impl Default for AppSettings {
 }
 
 impl AppState {
-    /// The viewport, not the stored toggle, owns the active semantic level.
+    /// The semantic level the canvas is drawn at (`Classic`: none). It is a
+    /// choice of its own: the zoom does not change it.
     pub fn canvas_mode(&self) -> crate::canvas::semantic::CanvasMode {
-        self.settings.canvas_mode.at_zoom(self.viewport.zoom)
+        self.settings.canvas_mode
     }
 
     /// The ignore patterns of the loaded repository.
@@ -533,6 +557,8 @@ impl Default for AppState {
             git_comparison: Default::default(),
             pending_focus: None,
             pending_fit: false,
+            hover_bar: HoverBar::default(),
+            trace_request: None,
             layout_dirty: false,
             changes: Default::default(),
             top_level_highlights: HashMap::new(),

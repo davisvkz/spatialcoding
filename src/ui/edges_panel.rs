@@ -4,6 +4,8 @@
 
 mod trace;
 
+pub use trace::Direction as TraceDirection;
+
 use crate::analysis::dependencies::indexer::ServerProgress;
 use crate::analysis::dependencies::local::{ImportIssueReason, ImportIssues};
 use crate::analysis::lsp::manager::ServerStatus;

@@ -4,7 +4,10 @@ use std::path::PathBuf;
 use crate::canvas::minimap::Minimap;
 use crate::cli::StartupOptions;
 use crate::canvas::renderer::CanvasRenderer;
+use crate::canvas::ghosts::{architecture_ghosts, construct_ghosts};
+use crate::canvas::scope_palette::{oklch, scope_palette};
 use crate::canvas::semantic::{CanvasMode, CardArea, CodeRows, SemanticCache};
+use crate::model::Hue;
 use crate::edges::ports::{self, Port, PortKind, PortSide};
 use crate::edges::renderer as edge_renderer;
 use crate::fs::tree::TreeNode;
@@ -404,6 +407,10 @@ impl SpatialCodingApp {
                 || !matches!(mode, CanvasMode::Classic | CanvasMode::Code)) {
                 self.state.viewport.zoom = 1.0;
                 self.state.viewport.target_zoom = 1.0;
+                // Following a reference is reading code: show the Code level.
+                if mode != CanvasMode::Classic {
+                    self.state.settings.canvas_mode = CanvasMode::Code;
+                }
             }
             let world = self.project_focus(world);
             let vp = &mut self.state.viewport;
@@ -454,6 +461,7 @@ impl SpatialCodingApp {
         self.state.node_store.refresh_hidden();
         self.prepare_semantic_blocks(canvas_rect);
         self.update_canvas_symbol_hover(ui, &response);
+        self.update_hover_bar(ui);
         self.draw_folder_nodes(&painter);
         let visibility = crate::edges::edge_store::EdgeVisibility::new(
             &self.state.node_store, &self.state.edge_style,
@@ -503,8 +511,8 @@ impl SpatialCodingApp {
                 CanvasMode::Package | CanvasMode::Module => store.node_at_position(world_pos, width, font).is_some(),
                 _ => false,
             };
-            if can_drill && let Some(zoom) = mode.next_level().and_then(CanvasMode::preset_zoom) {
-                self.state.viewport.zoom_to(zoom, pos);
+            if can_drill && let Some(next) = mode.more_detail() {
+                crate::workspace::set_detail_level(&mut self.state, next, Some(pos));
                 ui.ctx().request_repaint();
                 drilled = true;
             } else if let Some(folder) = store.folder_at_position(world_pos) {
@@ -612,7 +620,7 @@ impl SpatialCodingApp {
         let state = &self.state;
         let store = &state.node_store;
         self.semantic_blocks.retain(|id| store.get_file(id).is_some());
-        if !matches!(state.canvas_mode(), CanvasMode::Module | CanvasMode::Code) {
+        if !matches!(state.canvas_mode(), CanvasMode::Package | CanvasMode::Module | CanvasMode::Code) {
             return;
         }
         let visible = state.viewport.visible_world_rect(canvas_rect);
@@ -739,6 +747,69 @@ impl SpatialCodingApp {
         }
     }
 
+    /// The context bar over the block the pointer rests on (Module and Code
+    /// levels): follows the pointer, draws the bar once it is due and carries
+    /// out the button pressed.
+    fn update_hover_bar(&mut self, ui: &egui::Ui) {
+        use crate::ui::hover_bar::{self, BarAction};
+
+        let ctx = ui.ctx();
+        let now = ctx.input(|i| i.time);
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let viewport = &self.state.viewport;
+        let steady = (viewport.zoom - viewport.target_zoom).abs() < 0.001 && viewport.pan_target.is_none();
+        let quiet = !ctx.input(|i| i.pointer.any_down())
+            && !self.state.space_held
+            && steady
+            && !self.state.show_command_palette;
+        // On the canvas itself: not over a dialog or another panel. The bar's
+        // own layer counts as the canvas, so the block under it keeps the bar.
+        let over_canvas = pointer.is_some_and(|at| {
+            self.state.canvas_rect.contains(at)
+                && ctx.layer_id_at(at).is_none_or(|layer| {
+                    layer == hover_bar::layer() || layer.order == egui::Order::Background
+                })
+        });
+        let candidate = if matches!(self.state.canvas_mode(), CanvasMode::Module | CanvasMode::Code) && quiet && over_canvas {
+            pointer.and_then(|screen| self.card_under(screen))
+        } else {
+            None
+        };
+        hover_bar::track(&mut self.state.hover_bar, candidate, pointer, now);
+        if let Some(left) = hover_bar::wait_left(&self.state.hover_bar, now)
+            && left > 0.0
+        {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
+        let Some((action, target)) = hover_bar::show(ctx, &mut self.state, now) else { return };
+        let id = target.symbol.node_id;
+        let name = target.symbol.name_span;
+        self.state.selection.select_symbol(id, target.symbol.clone(), false);
+        ui::symbol_pins::pin(Some(ctx), &mut self.state, id, name.line, name.start_byte, false);
+        match action {
+            BarAction::Explore => workspace::center_on_screen_point(&mut self.state, target.card.center()),
+            BarAction::Callers | BarAction::Dependencies => {
+                self.state.trace_request = Some(if action == BarAction::Callers {
+                    ui::edges_panel::TraceDirection::Incoming
+                } else {
+                    ui::edges_panel::TraceDirection::Outgoing
+                });
+                self.state.right_panel = Some(crate::state::RightPanel::DependencyEdges);
+            }
+        }
+        self.state.hover_bar = Default::default();
+        ctx.request_repaint();
+    }
+
+    /// The named block of a file node under `screen`, with its card.
+    fn card_under(&self, screen: egui::Pos2) -> Option<crate::state::HoverTarget> {
+        let world = self.state.viewport.screen_to_world(screen);
+        let id = self.state.node_store.node_at_position(world, self.state.settings.node_width, self.state.settings.font_size)?;
+        let node = self.state.node_store.get_file(id)?;
+        let (symbol, card) = self.semantic_blocks.card_at(id, screen, &semantic_area(&self.state, node))?;
+        Some(crate::state::HoverTarget { symbol, card })
+    }
+
     /// The identifier under `screen` in a file node's code: node, position
     /// and name. Only where code is drawn.
     fn hover_token(&self, screen: egui::Pos2) -> Option<(u64, crate::analysis::lsp::Position, String)> {
@@ -779,6 +850,15 @@ impl SpatialCodingApp {
         // Outer folders first, so their labels claim space before nested ones.
         ids.sort_by_key(|&id| (store.folder_depth(id, &root), id));
         let mut labels: Vec<(egui::Rect, String, f32, egui::Color32)> = Vec::new();
+        // The files under each folder drawn as a card, found once per frame
+        // by walking up from each file, not by asking every file per card.
+        let cards: std::collections::HashSet<u64> = ids
+            .iter()
+            .copied()
+            .filter(|id| !hidden.contains(id) && (store.layout_collapsed(*id) || store.view.zoom_collapsed.contains(id)))
+            .collect();
+        let files_in = files_under_cards(store, &cards);
+        let files_of = |id: u64| files_in.get(&id).map_or(&[][..], Vec::as_slice);
         for id in ids {
             if hidden.contains(&id) {
                 continue;
@@ -798,7 +878,7 @@ impl SpatialCodingApp {
             };
             if store.layout_collapsed(id) {
                 if let Some(card) = folder.collapsed_rect() {
-                    self.draw_folder_card(painter, folder, card, changed, diff_color, fog);
+                    self.draw_folder_card(painter, folder, card, files_of(id), changed, diff_color, fog);
                 }
                 continue;
             }
@@ -807,7 +887,7 @@ impl SpatialCodingApp {
                 continue;
             }
             if store.view.zoom_collapsed.contains(&id) {
-                self.draw_folder_card(painter, folder, folder.bounds, changed, diff_color, fog);
+                self.draw_folder_card(painter, folder, folder.bounds, files_of(id), changed, diff_color, fog);
                 continue;
             }
             // Merge Empty Folders: a folder holding only one folder and no
@@ -880,11 +960,13 @@ impl SpatialCodingApp {
     }
 
     /// A collapsed folder: a filled card with its name and file count.
+    #[allow(clippy::too_many_arguments)]
     fn draw_folder_card(
         &self,
         painter: &egui::Painter,
         folder: &crate::nodes::folder_node::FolderNode,
         world: egui::Rect,
+        files: &[&crate::nodes::file_node::FileNode],
         changed: bool,
         diff_color: egui::Color32,
         fog: f32,
@@ -905,13 +987,41 @@ impl SpatialCodingApp {
             egui::Stroke::new(if selected { 2.0_f32 } else { 1.0 }, border.gamma_multiply(if selected { 1.0 } else { fog })),
             egui::StrokeKind::Outside,
         );
-        let inside = self
-            .state
-            .node_store
-            .file_nodes
-            .values()
-            .filter(|n| n.path.starts_with(&folder.path))
-            .count();
+        let inside = files.len();
+        // Architecture: a ghost for each file, where the file is.
+        let ghosts = if self.state.canvas_mode() == CanvasMode::Architecture {
+            let (width, font) = (self.state.settings.node_width, self.state.settings.font_size);
+            architecture_ghosts(files.iter().map(|n| (n.file_name(), n.world_rect(width, font))), world)
+        } else {
+            Vec::new()
+        };
+        let file_colors = scope_palette(Hue::File);
+        for ghost in &ghosts {
+            let rect = self.state.viewport.world_to_screen_rect(ghost.rect);
+            if rect.width() < 1.0 || rect.height() < 1.0 || !painter.clip_rect().intersects(rect) {
+                continue;
+            }
+            painter.rect(
+                rect,
+                1.0,
+                file_colors.bg.gamma_multiply(fog.max(0.5)),
+                egui::Stroke::new((zoom * 8.0).clamp(0.5, 1.0), file_colors.border.gamma_multiply(fog.max(0.5))),
+                egui::StrokeKind::Inside,
+            );
+            if rect.height() >= 8.0 && rect.width() >= 24.0 {
+                let size = (rect.height() * 0.4).clamp(5.0, 13.0);
+                draw_fitted_label(
+                    painter,
+                    &ghost.label,
+                    rect.left_top() + egui::vec2(3.0, 2.0),
+                    egui::Align2::LEFT_TOP,
+                    rect.width() - 6.0,
+                    size,
+                    4.0,
+                    file_colors.color.gamma_multiply(fog.max(0.5)),
+                );
+            }
+        }
         // Sized by the card, so the name stays readable in the overview: about
         // a third of its height, shrunk to fit its width, at most 16 px.
         let mut name_px = (screen_rect.height() * 0.34).min(16.0);
@@ -929,7 +1039,8 @@ impl SpatialCodingApp {
         }
         let has_detail = name_px * 2.4 <= screen_rect.height();
         let text_x = screen_rect.left() + (12.0 * zoom).clamp(3.0, 12.0);
-        let center_y = screen_rect.center().y;
+        // With ghosts the title sits at the top, above the files it names.
+        let center_y = if ghosts.is_empty() { screen_rect.center().y } else { screen_rect.top() + name_px * 1.25 };
         painter.text(
             egui::pos2(text_x, center_y - if has_detail { 1.0 } else { -name_px * 0.5 }),
             egui::Align2::LEFT_BOTTOM,
@@ -1373,6 +1484,33 @@ impl SpatialCodingApp {
         draw_fitted_label(painter, &format!("{}  ·  file", node.file_name()),
             rect.left_top() + egui::vec2(8.0 * zoom, 6.0 * zoom),
             egui::Align2::LEFT_TOP, rect.width() - 16.0 * zoom, label_size, 5.0, theme.text_primary);
+        if self.state.canvas_mode() == CanvasMode::Package {
+            self.draw_construct_ghosts(painter, node, rect, label_size, zoom);
+        }
+    }
+
+    /// Package: a ghost for each construct at the top of the file, below its
+    /// name, as tall as the lines it covers.
+    fn draw_construct_ghosts(&self, painter: &egui::Painter, node: &crate::nodes::file_node::FileNode, rect: egui::Rect, label_size: f32, zoom: f32) {
+        let top = self.semantic_blocks.top_level(node.id);
+        let inset = (8.0 * zoom).clamp(2.0, 8.0);
+        let area = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + inset, rect.top() + label_size * 1.4 + 6.0 * zoom + inset),
+            egui::pos2(rect.right() - inset, rect.bottom() - inset),
+        );
+        let stroke = (zoom * 6.0).clamp(0.5, 1.0);
+        let well = oklch(0.23, 0.004, 0.0);
+        let well_border = oklch(0.425, 0.012, 0.0);
+        for ghost in construct_ghosts(&top, area, node.line_count.max(1), 2.0, 1.0) {
+            let (fill, line) = match ghost.hue {
+                Some(hue) => {
+                    let palette = scope_palette(hue);
+                    (palette.bg, palette.border)
+                }
+                None => (well, well_border),
+            };
+            painter.rect(ghost.rect, 1.0, fill, egui::Stroke::new(stroke, line), egui::StrokeKind::Inside);
+        }
     }
 
     fn draw_edges(
@@ -1821,6 +1959,28 @@ pub(crate) fn clamp_or_mid(v: f32, lo: f32, hi: f32) -> f32 {
     } else {
         (lo + hi) * 0.5
     }
+}
+
+/// The files under each of the folders in `cards`, by walking up from each
+/// file: a file counts for every card above it.
+fn files_under_cards<'a>(
+    store: &'a crate::nodes::node_store::NodeStore,
+    cards: &std::collections::HashSet<u64>,
+) -> std::collections::HashMap<u64, Vec<&'a crate::nodes::file_node::FileNode>> {
+    let mut map: std::collections::HashMap<u64, Vec<&crate::nodes::file_node::FileNode>> = Default::default();
+    if cards.is_empty() {
+        return map;
+    }
+    for file in store.file_nodes.values() {
+        let mut folder = store.file_folder(file.id);
+        while let Some(id) = folder {
+            if cards.contains(&id) {
+                map.entry(id).or_default().push(file);
+            }
+            folder = store.folder_parent(id);
+        }
+    }
+    map
 }
 
 #[allow(clippy::too_many_arguments)]

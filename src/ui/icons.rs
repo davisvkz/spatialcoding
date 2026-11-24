@@ -206,3 +206,42 @@ pub const FOLDER_DOWN: &str = "\u{e332}";
 pub const FOLDER_X: &str = "\u{e33e}";
 pub const FOLDER_INPUT: &str = "\u{e334}";
 pub const SLASH: &str = "\u{e51d}";
+
+// Constructs (the semantic canvas)
+pub const KIND_FUNCTION: &str = "\u{e22d}";
+pub const KIND_METHOD: &str = "\u{e36a}";
+pub const KIND_STRUCT: &str = "\u{e061}";
+pub const KIND_IMPL: &str = "\u{e4a2}";
+pub const KIND_TRAIT_IMPL: &str = "\u{e380}";
+pub const KIND_TRAIT: &str = "\u{e29c}";
+pub const KIND_ENUM: &str = "\u{e453}";
+pub const KIND_VARIANT: &str = "\u{e0ef}";
+pub const KIND_FIELD: &str = "\u{e16e}";
+pub const KIND_MODULE: &str = "\u{e2d0}";
+pub const KIND_TYPE: &str = "\u{e198}";
+pub const FOCUS: &str = "\u{e29e}";
+pub const MESSAGE_SQUARE_PLUS: &str = "\u{e40c}";
+
+/// The glyph for a kind of construct; `None` for the rows that have none
+/// (`use`, `const`, headers).
+pub fn construct_icon(kind: crate::model::ConstructKind) -> Option<&'static str> {
+    use crate::model::ConstructKind as K;
+    Some(match kind {
+        K::Function => KIND_FUNCTION,
+        K::Method => KIND_METHOD,
+        K::Struct | K::Union | K::Class | K::Interface => KIND_STRUCT,
+        K::Impl => KIND_IMPL,
+        K::TraitImpl => KIND_TRAIT_IMPL,
+        K::Trait => KIND_TRAIT,
+        K::Enum => KIND_ENUM,
+        K::Variant => KIND_VARIANT,
+        K::Field => KIND_FIELD,
+        K::Module => KIND_MODULE,
+        K::TypeAlias | K::AssociatedType => KIND_TYPE,
+        K::Directory => FOLDER,
+        K::File => FILE,
+        K::Import | K::Const | K::Static | K::Macro | K::InnerAttribute | K::Header | K::Footer => {
+            return None;
+        }
+    })
+}

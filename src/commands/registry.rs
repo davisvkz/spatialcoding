@@ -251,6 +251,32 @@ fn build() -> Vec<Command> {
             .group("Viewport")
             .keys(keys![Chord::ctrl(Key::Minus)]),
     );
+    v.push(
+        cmd("viewport:detailMore", "More detail (next semantic level)", |s, _| {
+            crate::workspace::step_detail_level(s, true);
+            ok()
+        })
+        .group("Viewport")
+        .keys(keys![Chord::new(Key::G)]),
+    );
+    v.push(
+        cmd("viewport:detailLess", "Less detail (previous semantic level)", |s, _| {
+            crate::workspace::step_detail_level(s, false);
+            ok()
+        })
+        .group("Viewport")
+        .keys(keys![Chord::shift(Key::G)]),
+    );
+    v.push(
+        cmd("viewport:setDetailLevel", "Set the semantic detail level", |s, args| {
+            let name = args.get("level").and_then(Value::as_str).ok_or("level is required")?;
+            let level = crate::canvas::semantic::CanvasMode::from_name(name)
+                .ok_or("level must be classic, architecture, package, module or code")?;
+            crate::workspace::set_detail_level(s, level, None);
+            Ok(serde_json::json!({ "level": level.name() }))
+        })
+        .group("Viewport"),
+    );
     v.push(cmd("viewport:reset", "Reset view", |s, _| {
         s.viewport = crate::canvas::viewport::Viewport::default();
         ok()

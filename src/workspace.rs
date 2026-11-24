@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::fs::loader::{load_directory_filtered, read_file_content};
 use crate::fs::tree::TreeNode;
 use crate::analysis::dependencies::OpenFiles;
+use crate::canvas::semantic::CanvasMode;
 use crate::state::AppState;
 use crate::ui::lsp_panel::LineHighlight;
 
@@ -338,6 +339,74 @@ pub fn apply_layout_keeping_selection(state: &mut AppState) {
         if let Some(focus) = state.pending_focus.as_mut() {
             *focus += delta;
         }
+    }
+}
+
+/// Chooses the semantic detail level and shows it at the level's preset zoom.
+/// What the user is looking at stays where it is on screen: the point under
+/// `pointer` when given, else the selected symbol or file when it is in view,
+/// else the center of the canvas. `Classic` only turns the levels off.
+pub fn set_detail_level(state: &mut AppState, level: CanvasMode, pointer: Option<egui::Pos2>) {
+    state.settings.canvas_mode = level;
+    let Some(zoom) = level.preset_zoom() else { return };
+    let rect = if state.canvas_rect.is_positive() {
+        state.canvas_rect
+    } else {
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))
+    };
+    let at = pointer
+        .or_else(|| selection_screen_anchor(state).filter(|at| rect.contains(*at)))
+        .unwrap_or_else(|| rect.center());
+    state.viewport.zoom_to(zoom, at);
+}
+
+/// Where the selected symbol (its first line) or file is on screen now.
+fn selection_screen_anchor(state: &AppState) -> Option<egui::Pos2> {
+    let font_size = state.settings.font_size;
+    let (id, line) = match state.selection.symbols().first() {
+        Some(symbol) => (symbol.node_id, Some(symbol.span.start)),
+        None => (state.selection.primary?, None),
+    };
+    let node = state.node_store.get_file(id)?;
+    let rect = node.world_rect(state.settings.node_width, font_size);
+    let y = line
+        .and_then(|line| node.line_anchor_y(line, font_size))
+        .unwrap_or(rect.center().y);
+    Some(state.viewport.world_to_screen(egui::pos2(rect.center().x, y)))
+}
+
+/// Brings the point of the world under `screen_point` to the middle of the
+/// canvas, without changing the zoom; it glides there with Smooth Transition.
+pub fn center_on_screen_point(state: &mut AppState, screen_point: egui::Pos2) {
+    let rect = if state.canvas_rect.is_positive() {
+        state.canvas_rect
+    } else {
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))
+    };
+    let world = state.viewport.screen_to_world(screen_point);
+    let vp = &mut state.viewport;
+    vp.zoom_center = None;
+    let target = rect.center().to_vec2() / vp.zoom - world.to_vec2();
+    if state.settings.lsp.smooth_transition {
+        vp.pan_target = Some(target);
+    } else {
+        vp.pan_target = None;
+        vp.offset = target;
+    }
+}
+
+/// One level up or down from the current one. From `Classic` the levels are
+/// turned on at the level the zoom is at, so nothing jumps.
+pub fn step_detail_level(state: &mut AppState, more: bool) {
+    let current = state.canvas_mode();
+    if current == CanvasMode::Classic {
+        let level = CanvasMode::for_zoom(state.viewport.zoom);
+        state.settings.canvas_mode = level;
+        return;
+    }
+    let next = if more { current.more_detail() } else { current.less_detail() };
+    if let Some(next) = next {
+        set_detail_level(state, next, None);
     }
 }
 

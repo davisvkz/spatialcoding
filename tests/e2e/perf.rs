@@ -442,3 +442,64 @@ fn indexing_frame_time_fake_lsp() {
 fn indexing_frame_time_rust_analyzer() {
     measure_indexing(true);
 }
+
+/// Frame time of each semantic detail level with the whole repository open
+/// (about 520 files, the middle one in view), against the plain canvas.
+/// A level is chosen with `set_detail_level`, so the camera sits at the
+/// level's preset zoom. Nothing asserts on the numbers.
+///
+/// `cargo test --release --test e2e perf::semantic_levels -- --ignored --nocapture`
+#[test]
+#[ignore = "timing measurement; run with --release --ignored --nocapture"]
+fn semantic_levels_with_the_whole_repository() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut harness = app();
+    let no_server: Launcher =
+        std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
+    harness.app_state_mut().lsp.manager.set_launcher(no_server);
+    harness.state_mut().open_folder(root);
+    harness.run();
+    let opened = spatialcoding::workspace::open_all_files(harness.app_state_mut()).len();
+    add_synthetic_edges(harness.app_state_mut());
+    spatialcoding::workspace::apply_layout_keeping_selection(harness.app_state_mut());
+    {
+        let state = harness.app_state_mut();
+        let (w, f) = (state.settings.node_width, state.settings.font_size);
+        let mut ids: Vec<u64> = state.node_store.file_nodes.keys().copied().collect();
+        ids.sort_unstable();
+        let middle = state.node_store.file_nodes[&ids[ids.len() / 2]].world_rect(w, f);
+        let spot = crate::common::CANVAS_SPOT;
+        state.viewport.zoom_to(0.6, spot);
+        let zoom = state.viewport.zoom;
+        state.viewport.offset = egui::vec2(spot.x / zoom - middle.center().x, spot.y / zoom - middle.center().y);
+    }
+    println!("{opened} files open");
+    for level in [
+        CanvasMode::Classic,
+        CanvasMode::Architecture,
+        CanvasMode::Package,
+        CanvasMode::Module,
+        CanvasMode::Code,
+    ] {
+        spatialcoding::workspace::set_detail_level(harness.app_state_mut(), level, Some(crate::common::CANVAS_SPOT));
+        if level == CanvasMode::Classic {
+            harness.app_state_mut().viewport.zoom_to(0.3, crate::common::CANVAS_SPOT);
+        }
+        let start = Instant::now();
+        harness.step();
+        println!("{}: first frame {:.1} ms", level.name(), start.elapsed().as_secs_f64() * 1000.0);
+        for _ in 0..5 {
+            harness.step();
+        }
+        let samples: Vec<Duration> = (0..60)
+            .map(|_| {
+                let start = Instant::now();
+                harness.step();
+                start.elapsed()
+            })
+            .collect();
+        report_frames(level.name(), samples);
+    }
+}
