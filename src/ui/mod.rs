@@ -23,6 +23,7 @@ pub mod local_server_panel;
 pub mod toast;
 pub mod feedback;
 pub mod symbol_pins;
+pub mod hover_bar;
 pub mod pin_overlay;
 pub mod markdown;
 pub mod zoom_levels;

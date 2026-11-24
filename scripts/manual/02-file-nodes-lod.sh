@@ -16,10 +16,18 @@ checklist "02 · Nós de arquivo e LOD" \
   "Em zoom 1x, passar o mouse sobre uma linha de código|uma faixa clara cobre a linha sob o cursor, incluindo a calha dos números" \
   "Clicar num nó|borda de seleção destacada; Shift+clique adiciona/remove outros nós" \
   "Com um nó selecionado, arrastar com o botão esquerdo|o nó selecionado acompanha o mouse" \
-  "Abrir um arquivo Rust/TypeScript e habilitar Semantic blocks; afastar com Ctrl+roda|o nível muda de Code para Module, Package e Architecture, sem clicar na barra" \
-  "Aproximar com Ctrl+roda até Module|métodos irmãos aparecem lado a lado e os statements são cartões filhos; o indicador da barra acompanha o zoom" \
-  "Clicar em Code, depois desligar Semantic blocks|o botão aproxima ao redor do centro; voltar ao modo clássico não muda a câmera" \
-  "Em Code, abrir um arquivo com dois métodos curtos na mesma classe ou impl|os dois corpos aparecem dentro de cartões irmãos; o número de linha mantém a posição original no arquivo, e seguir uma referência leva ao cartão certo" \
+  "Abrir um arquivo Rust/TypeScript e habilitar Semantic blocks; girar Ctrl+roda para afastar e aproximar|o nível NÃO muda com o zoom: o botão ativo da barra continua o mesmo e só o tamanho do desenho muda" \
+  "Clicar em Architecture, Package, Module e Code na barra|cada botão aplica o zoom do nível ao redor do centro (ou do símbolo selecionado, se visível); um bloco selecionado fica no mesmo lugar da tela" \
+  "Pressionar G e depois Shift+G (também na paleta: viewport:detailMore / detailLess)|G vai ao nível com mais detalhe e Shift+G ao com menos; em Classic, G só liga os níveis no nível do zoom atual" \
+  "Em Architecture, olhar uma pasta|a pasta é um cartão com o nome no topo e, dentro, um retângulo por arquivo na posição dele, com o nome cortado em 10 caracteres + …" \
+  "Em Package, olhar um arquivo Rust|abaixo do nome há um retângulo por construto de topo (struct, impl, função, trait) na cor do tipo, tão alto quanto as linhas que cobre; imports e constantes são faixas finas" \
+  "Em Module, olhar uma struct com impl|cada cartão mostra ícone, nome, o tipo em maiúsculas pequenas (STRUCT, METHOD…) e PUBLIC ou CRATE PUBLIC quando houver; métodos irmãos aparecem lado a lado" \
+  "Comparar o mesmo construto em Package, Module e Code|a cor do tipo é a mesma nos três; Code mostra as linhas originais do arquivo" \
+  "Em Module ou Code, parar o mouse ~0,4 s sobre um método|aparece uma barra acima do cartão com Explore, Callers e Dependencies; ela some ao tirar o mouse e continua ao ir até ela" \
+  "Na barra do método, clicar em Callers e depois em Dependencies|o método fica selecionado e o painel Dependency Edges abre a seção Trace em Incoming e em Outgoing; Explore centraliza o cartão sem mudar o zoom" \
+  "Em Module, seguir uma referência (clicar num link do painel LSP ou do Trace)|o canvas vai ao nível Code, com zoom 100%, e leva ao cartão certo" \
+  "Em Code, abrir um arquivo com dois métodos curtos na mesma classe ou impl|os dois corpos aparecem dentro de cartões irmãos; o número de linha mantém a posição original no arquivo" \
+  "Desligar Semantic blocks|volta ao modo clássico sem mexer na câmera" \
   "Painel File nodes → passar o mouse nos ícones de Actions sem seleção|ações que dependem de seleção ou de Git ficam cinza com tooltip explicando o motivo" \
   "Select all nodes, Unselect all, Remove selected nodes, Fit to nodes, Clear all nodes|cada ação faz o que diz; Fit enquadra todos os nós" \
   "Selecionar um arquivo e clicar Highlight top-level symbols|faixas amarelas marcam as declarações de topo; clicar de novo limpa; Skip imports tira os imports" \

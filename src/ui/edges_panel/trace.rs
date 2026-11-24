@@ -8,8 +8,9 @@ use crate::nodes::file_node::FileNode;
 use crate::nodes::selection::Selection;
 use crate::state::AppState;
 
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Direction {
+/// Which way the Trace goes from the selection.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Direction {
     #[default]
     Outgoing,
     Incoming,
@@ -115,8 +116,16 @@ impl<'a> TraceLink<'a> {
 }
 
 pub(super) fn draw(ui: &mut egui::Ui, state: &mut AppState) {
-    let jump = egui::CollapsingHeader::new("Trace")
-        .show(ui, |ui| draw_links(ui, state))
+    // The direction lives in the panel's memory; the bar over a block asks for
+    // one through the state, and the section opens to show it.
+    let direction_id = ui.id().with("trace_direction");
+    let mut header = egui::CollapsingHeader::new("Trace");
+    if let Some(direction) = state.trace_request.take() {
+        ui.data_mut(|data| data.insert_temp(direction_id, direction));
+        header = header.open(Some(true));
+    }
+    let jump = header
+        .show(ui, |ui| draw_links(ui, state, direction_id))
         .body_returned
         .flatten();
     if let Some((id, line)) = jump {
@@ -124,7 +133,7 @@ pub(super) fn draw(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-fn draw_links(ui: &mut egui::Ui, state: &AppState) -> Option<(u64, Option<usize>)> {
+fn draw_links(ui: &mut egui::Ui, state: &AppState, direction_id: egui::Id) -> Option<(u64, Option<usize>)> {
     let Some(file) = state
         .selection
         .primary
@@ -133,7 +142,7 @@ fn draw_links(ui: &mut egui::Ui, state: &AppState) -> Option<(u64, Option<usize>
         ui.weak("Select a file or symbol on the canvas.");
         return None;
     };
-    let id = ui.id().with("trace_direction");
+    let id = direction_id;
     let mut direction = ui
         .data(|data| data.get_temp::<Direction>(id))
         .unwrap_or_default();

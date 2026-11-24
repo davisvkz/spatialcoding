@@ -8,16 +8,22 @@ use tree_sitter::Node;
 
 use crate::analysis::cst::parse_tree;
 use crate::analysis::scopes::{
-    BlockKind, MAX_BLOCKS, MAX_DEPTH, callable_initializer, declaration, is_body, name_node,
+    self, BlockKind, MAX_BLOCKS, MAX_DEPTH, callable_initializer, declaration, is_body, name_node,
     statement_label,
 };
 use crate::analysis::dependencies::LineSpan;
 use crate::edges::edge_store::NameSpan;
+use crate::model::{Access, Construct, ConstructKind};
+use crate::ui::icons;
+
+use super::scope_palette::{ScopePalette, oklch, scope_palette};
 use crate::nodes::file_node::FileNode;
 use crate::nodes::selection::SelectedSymbol;
 
-/// Semantic presentation. The persisted setting distinguishes Classic from
-/// any semantic variant; the active level is always derived from camera zoom.
+/// How the canvas presents the code. `Classic` is the plain canvas; the other
+/// four are the semantic detail levels. The level is chosen on its own (the
+/// toolbar, `G` and `Shift+G`, the command) and does not follow the camera
+/// zoom: zooming changes how big things are, not what is drawn.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CanvasMode {
     #[default]
@@ -44,10 +50,10 @@ impl CanvasMode {
         matches!(self, Self::Architecture | Self::Package)
     }
 
-    pub fn at_zoom(self, zoom: f32) -> Self {
-        if self == Self::Classic {
-            Self::Classic
-        } else if zoom >= Self::CODE_MIN {
+    /// The level whose preset zoom is nearest to `zoom`: where to start when
+    /// the semantic levels are turned on, so nothing jumps. Never `Classic`.
+    pub fn for_zoom(zoom: f32) -> Self {
+        if zoom >= Self::CODE_MIN {
             Self::Code
         } else if zoom >= Self::MODULE_MIN {
             Self::Module
@@ -58,6 +64,7 @@ impl CanvasMode {
         }
     }
 
+    /// The zoom a level is shown at when it is chosen.
     pub fn preset_zoom(self) -> Option<f32> {
         Some(match self {
             Self::Classic => return None,
@@ -68,13 +75,41 @@ impl CanvasMode {
         })
     }
 
-    pub fn next_level(self) -> Option<Self> {
+    /// The next level with more detail; `None` at `Code` and at `Classic`.
+    pub fn more_detail(self) -> Option<Self> {
         match self {
             Self::Architecture => Some(Self::Package),
             Self::Package => Some(Self::Module),
             Self::Module => Some(Self::Code),
             _ => None,
         }
+    }
+
+    /// The next level with less detail; `None` at `Architecture` and at `Classic`.
+    pub fn less_detail(self) -> Option<Self> {
+        match self {
+            Self::Package => Some(Self::Architecture),
+            Self::Module => Some(Self::Package),
+            Self::Code => Some(Self::Module),
+            _ => None,
+        }
+    }
+
+    /// The name a command or a query uses for the level.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Architecture => "architecture",
+            Self::Package => "package",
+            Self::Module => "module",
+            Self::Code => "code",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Classic, Self::Architecture, Self::Package, Self::Module, Self::Code]
+            .into_iter()
+            .find(|level| level.name().eq_ignore_ascii_case(name))
     }
 }
 
@@ -465,6 +500,37 @@ impl FileBlocks {
     }
 }
 
+/// The construct each block draws: the one the model found on the block's
+/// first line with the same word (`const` and `static` are `value` to the
+/// canvas), preferring the one with the same name when a line holds several.
+fn link_blocks(blocks: &[Block], constructs: &[Construct]) -> Vec<Option<usize>> {
+    let mut by_line: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (at, construct) in constructs.iter().enumerate() {
+        if construct.parent.is_some() && !matches!(construct.kind, ConstructKind::Header | ConstructKind::Footer) {
+            by_line.entry(construct.decl_line).or_default().push(at);
+        }
+    }
+    blocks
+        .iter()
+        .map(|block| {
+            if block.kind == BlockKind::Statement {
+                return None;
+            }
+            let on_line = by_line.get(&block.start)?;
+            let same_word = |at: &&usize| {
+                let word = constructs[**at].kind.label();
+                word == block.label || (block.label == "value" && matches!(word, "const" | "static"))
+            };
+            let candidates: Vec<usize> = on_line.iter().filter(same_word).copied().collect();
+            candidates
+                .iter()
+                .copied()
+                .find(|&at| constructs[at].name == block.name)
+                .or(candidates.first().copied())
+        })
+        .collect()
+}
+
 /// Cache keyed by node and its source revision, pruned when files close.
 #[derive(Default)]
 pub struct SemanticCache(HashMap<u64, CachedFile>);
@@ -472,6 +538,13 @@ pub struct SemanticCache(HashMap<u64, CachedFile>);
 struct CachedFile {
     hash: u64,
     blocks: FileBlocks,
+    /// The model's reading of the same file: what each block is, as the model
+    /// names it (hue, kind, access).
+    constructs: Vec<Construct>,
+    /// For each block, the index of its construct in `constructs`.
+    owners: Vec<Option<usize>>,
+    /// The indices of the constructs directly inside the file, in order.
+    top_level: Vec<usize>,
     lines: usize,
     tiles: Tiles,
     code: CodeLayout,
@@ -481,7 +554,17 @@ struct CachedFile {
 impl CachedFile {
     fn new(node: &FileNode, width: f32, char_width: f32) -> Self {
         let blocks = FileBlocks::parse(&node.path, &node.content);
+        let constructs = scopes::extract(&node.path, &node.content);
+        let top_level = constructs
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.parent.as_ref().is_some_and(|parent| parent == &constructs[0].key))
+            .map(|(at, _)| at)
+            .collect();
         Self {
+            owners: link_blocks(&blocks.0, &constructs),
+            top_level,
+            constructs,
             hash: node.content_hash,
             lines: node.code_lines(),
             tiles: Tiles::new(&blocks.0, node.code_lines()),
@@ -514,6 +597,19 @@ impl SemanticCache {
         }
     }
 
+    /// The construct the model has for the `index`-th block of a file.
+    pub fn construct_of(&self, id: u64, index: usize) -> Option<&Construct> {
+        let file = self.0.get(&id)?;
+        file.constructs.get((*file.owners.get(index)?)?)
+    }
+
+    /// The constructs directly inside a file, in source order; empty until
+    /// the file has been prepared.
+    pub fn top_level(&self, id: u64) -> Vec<&Construct> {
+        let Some(file) = self.0.get(&id) else { return Vec::new() };
+        file.top_level.iter().filter_map(|&at| file.constructs.get(at)).collect()
+    }
+
     pub fn has_blocks(&self, id: u64) -> bool {
         self.0
             .get(&id)
@@ -529,8 +625,14 @@ impl SemanticCache {
     /// Selecting a declaration in Module mode uses the same definition
     /// identity as the dependency graph, even without an LSP name lookup.
     pub fn symbol_at(&self, id: u64, point: Pos2, area: &CardArea) -> Option<SelectedSymbol> {
+        self.card_at(id, point, area).map(|(symbol, _)| symbol)
+    }
+
+    /// The innermost named declaration under `point` and the card it is
+    /// drawn in (screen).
+    pub fn card_at(&self, id: u64, point: Pos2, area: &CardArea) -> Option<(SelectedSymbol, Rect)> {
         let file = self.0.get(&id)?;
-        let (block, _) = file
+        let (block, rect) = file
             .blocks
             .0
             .iter()
@@ -540,14 +642,12 @@ impl SemanticCache {
                 &file.tiles.0
             })
             .rev()
-            .find(|(block, tile)| {
-                block.kind != BlockKind::Statement
-                    && block.name_span.is_some()
-                    && area
-                        .project_card(**tile)
-                        .is_some_and(|rect| rect.contains(point))
+            .find_map(|(block, tile)| {
+                let rect = area.project_card(*tile)?;
+                (block.kind != BlockKind::Statement && block.name_span.is_some() && rect.contains(point))
+                    .then_some((block, rect))
             })?;
-        Some(SelectedSymbol {
+        let symbol = SelectedSymbol {
             node_id: id,
             name_span: block.name_span?,
             span: LineSpan {
@@ -555,7 +655,8 @@ impl SemanticCache {
                 end: block.end,
             },
             label: block.label.to_owned(),
-        })
+        };
+        Some((symbol, rect))
     }
 
     pub fn tile_for_line(&self, id: u64, line: usize, area: &CardArea) -> Option<Rect> {
@@ -587,7 +688,8 @@ impl SemanticCache {
         } else {
             &file.code.cards
         };
-        for (block, tile) in file.blocks.0.iter().zip(positions) {
+        for (index, (block, tile)) in file.blocks.0.iter().zip(positions).enumerate() {
+            let construct = file.owners.get(index).copied().flatten().and_then(|at| file.constructs.get(at));
             let rect = area.project_card(*tile);
             let Some(rect) = rect else {
                 continue;
@@ -602,7 +704,7 @@ impl SemanticCache {
             } else {
                 area.line_h
             };
-            paint_card(painter, &area, block, rect, header_height, active);
+            paint_card(painter, &area, block, construct, rect, header_height, active);
         }
     }
 }
@@ -736,6 +838,7 @@ fn paint_card(
     painter: &egui::Painter,
     area: &CardArea,
     block: &Block,
+    construct: Option<&Construct>,
     rect: Rect,
     header_height: f32,
     active: bool,
@@ -743,7 +846,8 @@ fn paint_card(
     if !rect.is_positive() || !painter.clip_rect().intersects(rect) || rect.height() < 2.0 {
         return;
     }
-    let color = block_color(block.kind);
+    let palette = construct.and_then(|c| c.hue).map(scope_palette);
+    let color = palette.map_or_else(|| block_color(block.kind), |palette| palette.color);
     let border = if active {
         Color32::from_rgb(255, 210, 105)
     } else {
@@ -773,19 +877,91 @@ fn paint_card(
     }
     if area.mode == CanvasMode::Module && header.height() >= 5.5 {
         let label_clip = painter.with_clip_rect(header.intersect(painter.clip_rect()));
-        label_clip.text(
-            header.left_center() + egui::vec2(7.0 * area.zoom, 0.0),
+        match (construct, palette) {
+            (Some(construct), Some(palette)) => paint_display_card(&label_clip, header, area.zoom, construct, palette),
+            _ => {
+                label_clip.text(
+                    header.left_center() + egui::vec2(7.0 * area.zoom, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    block.title(),
+                    egui::FontId::proportional((11.0 * area.zoom).max(5.0).min(header.height() * 0.85)),
+                    color,
+                );
+            }
+        }
+    }
+}
+
+/// The Module level's card for a construct: its icon, its name, its kind in
+/// small capitals and, when it has one, its visibility. Two lines when the
+/// header is tall enough, one otherwise.
+fn paint_display_card(painter: &egui::Painter, header: Rect, zoom: f32, construct: &Construct, palette: ScopePalette) {
+    let height = header.height();
+    let name_size = (11.0 * zoom).max(5.0).min(height * 0.85);
+    let two_lines = height >= name_size * 2.3;
+    let mut x = header.left() + 7.0 * zoom;
+    if let Some(glyph) = icons::construct_icon(construct.kind) {
+        let size = (name_size * 1.25).min(height * 0.9);
+        let family = egui::FontFamily::Name(icons::ICON_FAMILY.into());
+        let used = painter.text(
+            egui::pos2(x, header.center().y),
             egui::Align2::LEFT_CENTER,
-            block.title(),
-            egui::FontId::proportional((11.0 * area.zoom).max(5.0).min(header.height() * 0.85)),
-            color,
+            glyph,
+            egui::FontId::new(size, family),
+            palette.color,
         );
+        x = used.right() + 4.0 * zoom;
+    }
+    let name = if construct.name.is_empty() { construct.kind.label() } else { construct.name.as_str() };
+    let kind = construct.kind.label().to_uppercase();
+    let small = egui::FontId::monospace((name_size * 0.62).max(3.5));
+    let access = match construct.access {
+        Access::Public => Some("PUBLIC"),
+        Access::CratePublic => Some("CRATE PUBLIC"),
+        Access::Private | Access::Unknown => None,
+    };
+    let success = oklch(0.72, 0.16, 145.0);
+    let name_font = egui::FontId::proportional(name_size);
+    let white = Color32::from_white_alpha(235);
+    if two_lines {
+        let name_at = egui::pos2(x, header.top() + height * 0.32);
+        painter.text(name_at, egui::Align2::LEFT_CENTER, name, name_font, white);
+        let kind_at = egui::pos2(x, header.top() + height * 0.74);
+        let used = painter.text(kind_at, egui::Align2::LEFT_CENTER, &kind, small.clone(), palette.text);
+        if let Some(access) = access {
+            painter.text(
+                egui::pos2(used.right() + 5.0 * zoom, kind_at.y),
+                egui::Align2::LEFT_CENTER,
+                access,
+                small,
+                success,
+            );
+        }
+    } else {
+        let at = egui::pos2(x, header.center().y);
+        let used = painter.text(at, egui::Align2::LEFT_CENTER, name, name_font, white);
+        let used = painter.text(
+            egui::pos2(used.right() + 5.0 * zoom, at.y),
+            egui::Align2::LEFT_CENTER,
+            &kind,
+            small.clone(),
+            palette.text,
+        );
+        if let Some(access) = access {
+            painter.text(
+                egui::pos2(used.right() + 5.0 * zoom, at.y),
+                egui::Align2::LEFT_CENTER,
+                access,
+                small,
+                success,
+            );
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockKind, CanvasMode, CodeLayout, FileBlocks, Tiles};
+    use super::{BlockKind, CanvasMode, CodeLayout, ConstructKind, FileBlocks, Tiles, link_blocks};
     use std::path::Path;
 
     #[test]
@@ -809,7 +985,7 @@ mod tests {
     }
 
     #[test]
-    fn semantic_zoom_boundaries_and_shortcuts_are_consistent() {
+    fn levels_start_where_the_zoom_is_and_step_one_at_a_time() {
         use CanvasMode::*;
         for (zoom, level) in [
             (0.099, Architecture),
@@ -820,12 +996,56 @@ mod tests {
             (0.75, Code),
             (1.0, Code),
         ] {
-            assert_eq!(Architecture.at_zoom(zoom), level);
-            assert_eq!(Classic.at_zoom(zoom), Classic);
+            assert_eq!(CanvasMode::for_zoom(zoom), level);
         }
         for (level, _) in CanvasMode::LEVELS {
-            assert_eq!(Code.at_zoom(level.preset_zoom().unwrap()), level);
+            assert_eq!(CanvasMode::for_zoom(level.preset_zoom().unwrap()), level);
         }
+        assert_eq!(Architecture.more_detail(), Some(Package));
+        assert_eq!(Package.more_detail(), Some(Module));
+        assert_eq!(Module.more_detail(), Some(Code));
+        assert_eq!(Code.more_detail(), None);
+        assert_eq!(Code.less_detail(), Some(Module));
+        assert_eq!(Architecture.less_detail(), None);
+        assert_eq!((Classic.more_detail(), Classic.less_detail()), (None, None));
+    }
+
+    #[test]
+    fn a_level_is_named_for_commands_and_queries() {
+        for level in [CanvasMode::Classic, CanvasMode::Architecture, CanvasMode::Package, CanvasMode::Module, CanvasMode::Code] {
+            assert_eq!(CanvasMode::from_name(level.name()), Some(level));
+        }
+        assert_eq!(CanvasMode::from_name("MODULE"), Some(CanvasMode::Module));
+        assert_eq!(CanvasMode::from_name("zoomed"), None);
+    }
+
+    #[test]
+    fn each_declared_block_is_linked_to_the_construct_the_model_names() {
+        let source = "pub struct Counter {\n    n: u8,\n}\n\nimpl Counter {\n    pub fn read(&self) -> u8 {\n        let v = self.n;\n        v\n    }\n}\n\nconst LIMIT: u8 = 3;\n";
+        let path = Path::new("lib.rs");
+        let blocks = FileBlocks::parse(path, source);
+        let constructs = crate::analysis::scopes::extract(path, source);
+        let owners = link_blocks(&blocks.0, &constructs);
+        let linked: Vec<_> = blocks
+            .0
+            .iter()
+            .zip(&owners)
+            .map(|(block, owner)| {
+                (block.label, owner.map(|at| (constructs[at].name.as_str(), constructs[at].kind)))
+            })
+            .collect();
+        assert_eq!(
+            linked,
+            [
+                ("struct", Some(("Counter", ConstructKind::Struct))),
+                ("field", Some(("n", ConstructKind::Field))),
+                ("impl", Some(("Counter", ConstructKind::Impl))),
+                ("method", Some(("read", ConstructKind::Method))),
+                ("binding", None), // `let v = self.n;`
+                ("statement", None), // `v`
+                ("value", Some(("LIMIT", ConstructKind::Const))),
+            ]
+        );
     }
 
     #[test]

@@ -42,7 +42,10 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     app.run();
     app.get_by_label("Architecture").click();
     app.run();
-    assert!(!texts(&app).iter().any(|s| s.contains("scopes.ts")));
+    // Architecture: the folder is a card and the file is a ghost with its name.
+    assert!(texts(&app).iter().any(|s| s == "scopes.ts"), "the file's ghost is labelled");
+    assert!(texts(&app).iter().any(|s| s.contains("files") && s.contains("collapsed")));
+    assert!(!texts(&app).iter().any(|s| s.contains("Counter")));
     app.get_by_label("Package").click();
     app.run();
     assert!(texts(&app).iter().any(|s| s.contains("scopes.ts")));
@@ -50,12 +53,11 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     app.get_by_label("Module").click();
     app.run();
     let module = texts(&app);
-    assert!(module
-        .iter()
-        .any(|s| s.contains("Counter") && s.contains("class")));
-    assert!(module
-        .iter()
-        .any(|s| s.contains("read") && s.contains("method")));
+    // A card shows the name and, apart, the kind in capitals.
+    assert!(module.iter().any(|s| s == "Counter"));
+    assert!(module.iter().any(|s| s == "CLASS"));
+    assert!(module.iter().any(|s| s == "read"));
+    assert!(module.iter().any(|s| s == "METHOD"));
     assert!(!module.iter().any(|s| s.contains("value;")));
     assert_eq!(anchor(&app), original_anchor);
     assert!(app.app_state().viewport.zoom < 1.0);
@@ -75,8 +77,21 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
         (id, 1, 4)
     );
 
+    let selected_at = |app: &App| {
+        let state = app.app_state();
+        let symbol = &state.selection.symbols()[0];
+        let node = state.node_store.get_file(symbol.node_id).unwrap();
+        let rect = node.world_rect(state.settings.node_width, state.settings.font_size);
+        let y = node.line_anchor_y(symbol.span.start, state.settings.font_size).unwrap();
+        state.viewport.world_to_screen(Pos2::new(rect.center().x, y))
+    };
+    let selected_before = selected_at(&app);
     app.get_by_label("Code").click();
     app.run();
+    assert!(
+        (selected_at(&app) - selected_before).length() < 0.5,
+        "the selected method stays where it is on screen when the level changes"
+    );
     assert!(texts(&app).iter().any(|s| s.trim() == "return"));
     let read_code = painted_token_rect(&app, "return", app.app_state().canvas_rect);
     let reset_code = painted_token_rect(&app, "this", app.app_state().canvas_rect);
@@ -89,7 +104,6 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
         "sibling code bodies remain side by side"
     );
     assert_eq!(anchor(&app), original_anchor);
-    assert!((app.app_state().viewport.screen_to_world(center) - world_center).length() < 0.01);
     let reset_name = painted_token_rect(&app, "reset", app.app_state().canvas_rect);
     click_at_stepping(&mut app, reset_name.center(), Modifiers::NONE);
     assert_eq!(app.app_state().selection.symbols()[0].span.start, 5);
@@ -109,7 +123,7 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
 }
 
 #[test]
-fn semantic_canvas_tracks_wheel_zoom_in_both_directions() {
+fn semantic_canvas_wheel_zoom_changes_the_size_not_the_level() {
     let fx = fixture();
     let mut app = app_with(&fx);
     app.open(&fx.path("src/main.rs"));
@@ -117,31 +131,24 @@ fn semantic_canvas_tracks_wheel_zoom_in_both_directions() {
     app.app_state_mut().settings.smooth_zoom = false;
     app.get_by_label("Semantic blocks").click();
     app.run();
+    app.get_by_label("Module").click();
+    app.run();
     let modifiers = Modifiers::CTRL;
     let focus = app.app_state().viewport.screen_to_world(CANVAS_SPOT);
-    for (target, expected) in [
-        (0.50_f32, "Module"),
-        (0.15, "Package"),
-        (0.06, "Architecture"),
-        (0.16, "Package"),
-        (0.45, "Module"),
-        (0.90, "Code"),
-    ] {
+    for target in [0.50_f32, 0.15, 0.06, 0.16, 0.45, 0.90] {
         let old_zoom = app.app_state().viewport.zoom;
         let delta = (target / old_zoom).ln() / 0.005;
         wheel(&mut app, CANVAS_SPOT, Vec2::new(0.0, delta), modifiers);
         let zoom = app.app_state().viewport.zoom;
-        assert!(
-            (zoom - target).abs() < 0.001,
-            "expected {target}, got {zoom}"
-        );
+        assert!((zoom - target).abs() < 0.001, "expected {target}, got {zoom}");
         assert!((app.app_state().viewport.screen_to_world(CANVAS_SPOT) - focus).length() < 0.01);
         assert!(
-            app.get_by_label(expected)
+            app.get_by_label("Module")
                 .toggled()
                 .is_some_and(|s| s == egui::accesskit::Toggled::True),
-            "zoom {zoom} should select {expected}"
+            "zoom {zoom} must not change the level"
         );
+        assert_eq!(app.app_state().canvas_mode(), spatialcoding::canvas::semantic::CanvasMode::Module);
     }
 }
 
@@ -155,7 +162,7 @@ fn semantic_canvas_double_click_drills_in_without_losing_the_pointer_anchor() {
     let at = app.node_center(id);
     {
         let state = app.app_state_mut();
-        state.settings.canvas_mode = CanvasMode::Architecture;
+        state.settings.canvas_mode = CanvasMode::Package;
         state.viewport.zoom = 0.20;
         state.viewport.target_zoom = 0.20;
     }
@@ -1263,5 +1270,272 @@ fn the_file_name_sticks_to_the_top_when_the_node_top_scrolls_off_and_the_hovered
                 _ => None,
             })
             .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn g_and_shift_g_step_the_detail_level_and_the_command_sets_it() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    let id = app.open(&fx.path("src/main.rs"));
+    app.show_at(app.node_position(id), CANVAS_SPOT);
+    let level = |app: &App| app.app_state().canvas_mode();
+
+    // From the plain canvas, G turns the levels on where the zoom is.
+    assert_eq!(level(&app), CanvasMode::Classic);
+    let zoom_before = app.app_state().viewport.zoom;
+    app.press_key(Key::G);
+    app.run();
+    assert_eq!(level(&app), CanvasMode::for_zoom(zoom_before));
+    assert_eq!(app.app_state().viewport.zoom, zoom_before, "turning the levels on does not zoom");
+
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Package, None);
+    app.run();
+    app.press_key(Key::G);
+    app.run();
+    assert_eq!(level(&app), CanvasMode::Module);
+    assert_eq!(app.app_state().viewport.zoom, CanvasMode::Module.preset_zoom().unwrap());
+    app.press_key_modifiers(Modifiers::SHIFT, Key::G);
+    app.run();
+    assert_eq!(level(&app), CanvasMode::Package);
+    app.press_key_modifiers(Modifiers::SHIFT, Key::G);
+    app.run();
+    app.press_key_modifiers(Modifiers::SHIFT, Key::G);
+    app.run();
+    assert_eq!(level(&app), CanvasMode::Architecture, "there is nothing below Architecture");
+
+    let command = spatialcoding::commands::find("viewport:setDetailLevel").unwrap();
+    let ok = (command.run)(app.app_state_mut(), &serde_json::json!({ "level": "code" }));
+    assert_eq!(ok.unwrap()["level"], "code");
+    assert_eq!(level(&app), CanvasMode::Code);
+    let err = (command.run)(app.app_state_mut(), &serde_json::json!({ "level": "zoomed" }));
+    assert!(err.is_err());
+    assert_eq!(level(&app), CanvasMode::Code, "a bad name changes nothing");
+}
+
+#[test]
+fn following_a_reference_from_a_higher_level_reads_it_as_code() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    let path = fx.path("src/main.rs");
+    let mut app = app_with(&fx);
+    let id = app.open(&path);
+    app.show_at(app.node_position(id), CANVAS_SPOT);
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
+    app.run();
+    spatialcoding::workspace::focus_location(app.app_state_mut(), &path, 0);
+    app.settle_edges();
+    assert_eq!(app.app_state().canvas_mode(), CanvasMode::Code);
+    assert_eq!(app.app_state().viewport.zoom, 1.0);
+}
+
+#[test]
+fn module_cards_show_the_name_the_kind_and_the_visibility_of_a_rust_construct() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    let path = fx.path("src/shapes.rs");
+    std::fs::write(
+        &path,
+        "pub struct Circle {\n    r: f32,\n}\n\nimpl Circle {\n    pub fn area(&self) -> f32 {\n        self.r * self.r\n    }\n    fn hidden(&self) {}\n}\n",
+    )
+    .unwrap();
+    let mut app = app_with(&fx);
+    let id = app.open(&path);
+    app.show_at(app.node_position(id), Pos2::new(400.0, 300.0));
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
+    app.run();
+    let texts: Vec<String> = frame_shapes(&app)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect();
+    for expected in ["Circle", "STRUCT", "PUBLIC", "IMPL", "area", "METHOD", "hidden", "r", "FIELD"] {
+        assert!(texts.iter().any(|s| s == expected), "{expected:?} not painted in {texts:?}");
+    }
+    assert_eq!(texts.iter().filter(|s| *s == "PUBLIC").count(), 2, "the struct and `area`, not `hidden` or the field");
+}
+
+/// The fills of the rectangles drawn this frame.
+fn rect_fills(app: &App) -> Vec<egui::Color32> {
+    frame_shapes(app)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(rect) => Some(rect.fill),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn package_ghosts_are_the_top_level_constructs_in_their_own_hue() {
+    use spatialcoding::canvas::scope_palette::scope_palette;
+    use spatialcoding::canvas::semantic::CanvasMode;
+    use spatialcoding::model::Hue;
+
+    let fx = fixture();
+    let path = fx.path("src/shapes.rs");
+    std::fs::write(
+        &path,
+        "use std::fmt;\n\npub struct Circle {\n    r: f32,\n}\n\nimpl Circle {\n    fn area(&self) -> f32 {\n        self.r\n    }\n}\n\nfn helper() {}\n\npub trait Shape {}\n",
+    )
+    .unwrap();
+    let mut app = app_with(&fx);
+    let id = app.open(&path);
+    app.show_at(app.node_position(id), Pos2::new(400.0, 300.0));
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Package, None);
+    app.run();
+    let fills = rect_fills(&app);
+    for hue in [Hue::Type, Hue::Impl, Hue::Method, Hue::Trait] {
+        assert!(fills.contains(&scope_palette(hue).bg), "a {hue:?} ghost is drawn");
+    }
+    assert!(
+        !fills.contains(&scope_palette(Hue::Field).bg),
+        "the field is inside the struct, not at the top of the file"
+    );
+    // From Package to Module the same construct gets its name.
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
+    app.run();
+    let module_texts: Vec<String> = frame_shapes(&app)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(module_texts.iter().any(|s| s == "Circle"));
+    // The same hue colors the struct's card at Module and at Code.
+    let outline = scope_palette(Hue::Type).color.gamma_multiply(0.56);
+    let outlines = |app: &App| -> Vec<egui::Color32> {
+        frame_shapes(app)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(rect) => Some(rect.stroke.color),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(outlines(&app).contains(&outline), "Module draws the struct card in the Type hue");
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Code, None);
+    app.run();
+    assert!(outlines(&app).contains(&outline), "Code draws it in the same hue");
+}
+
+#[test]
+fn resting_on_a_block_shows_the_context_bar_and_callers_opens_the_incoming_trace() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+    use spatialcoding::state::RightPanel;
+
+    let fx = fixture();
+    let path = fx.path("src/scopes.ts");
+    std::fs::write(
+        &path,
+        "class Counter {\n    read() {\n        return 1;\n    }\n    reset() {\n        return 0;\n    }\n}\n",
+    )
+    .unwrap();
+    let mut app = app_with_stepping(&fx, 1.0 / 60.0);
+    let id = app.open(&path);
+    app.show_at(app.node_position(id), Pos2::new(400.0, 300.0));
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
+    app.run();
+    let canvas = app.app_state().canvas_rect;
+    let read = painted_token_rect(&app, "read", canvas).center();
+
+    // Not at once: the pointer has to rest.
+    app.input_mut().events.push(egui::Event::PointerMoved(read));
+    for _ in 0..5 {
+        app.step();
+    }
+    assert!(app.query_by_label("Callers").is_none(), "the bar waits for the pointer to rest");
+    for _ in 0..40 {
+        app.step();
+    }
+    for label in ["Explore", "Callers", "Dependencies"] {
+        assert!(app.query_by_label(label).is_some(), "{label} is on the bar");
+    }
+
+    // Leaving the block takes the bar away.
+    app.input_mut().events.push(egui::Event::PointerMoved(Pos2::new(canvas.right() - 5.0, canvas.bottom() - 5.0)));
+    for _ in 0..5 {
+        app.step();
+    }
+    assert!(app.query_by_label("Callers").is_none());
+
+    // Rest again and press Callers: the method is selected and the Trace shows who uses it.
+    app.input_mut().events.push(egui::Event::PointerMoved(read));
+    for _ in 0..40 {
+        app.step();
+    }
+    app.get_by_label("Callers").click();
+    for _ in 0..5 {
+        app.step();
+    }
+    let state = app.app_state();
+    assert_eq!(state.selection.symbols()[0].span.start, 1, "the method `read` is selected");
+    assert_eq!(state.right_panel, Some(RightPanel::DependencyEdges));
+    assert!(state.trace_request.is_none(), "the panel took the request");
+    assert!(
+        app.get_by_label("Incoming").toggled().is_some_and(|t| t == egui::accesskit::Toggled::True),
+        "Callers means incoming links"
+    );
+    assert!(app.query_by_label("Callers").is_none(), "the bar closes after a choice");
+
+    // Dependencies is the other way: outgoing.
+    app.input_mut().events.push(egui::Event::PointerMoved(Pos2::new(canvas.right() - 5.0, canvas.bottom() - 5.0)));
+    for _ in 0..5 {
+        app.step();
+    }
+    app.input_mut().events.push(egui::Event::PointerMoved(read));
+    for _ in 0..40 {
+        app.step();
+    }
+    app.get_by_label("Dependencies").click();
+    for _ in 0..5 {
+        app.step();
+    }
+    assert!(
+        app.get_by_label("Outgoing").toggled().is_some_and(|t| t == egui::accesskit::Toggled::True),
+        "Dependencies means outgoing links"
+    );
+}
+
+#[test]
+fn explore_selects_the_block_and_brings_it_to_the_middle_without_zooming() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    let path = fx.path("src/scopes.ts");
+    std::fs::write(&path, "class Counter {\n    read() {\n        return 1;\n    }\n}\n").unwrap();
+    let mut app = app_with_stepping(&fx, 1.0 / 60.0);
+    let id = app.open(&path);
+    app.show_at(app.node_position(id), Pos2::new(300.0, 250.0));
+    app.app_state_mut().settings.lsp.smooth_transition = false;
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
+    app.run();
+    let canvas = app.app_state().canvas_rect;
+    let read = painted_token_rect(&app, "read", canvas).center();
+    let zoom = app.app_state().viewport.zoom;
+    app.input_mut().events.push(egui::Event::PointerMoved(read));
+    for _ in 0..40 {
+        app.step();
+    }
+    let card = app.app_state().hover_bar.target.as_ref().expect("the bar is up").card;
+    let world = app.app_state().viewport.screen_to_world(card.center());
+    app.get_by_label("Explore").click();
+    for _ in 0..5 {
+        app.step();
+    }
+    assert_eq!(app.app_state().selection.symbols()[0].span.start, 1);
+    assert_eq!(app.app_state().viewport.zoom, zoom);
+    let now = app.app_state().viewport.world_to_screen(world);
+    assert!(
+        (now - canvas.center()).length() < 1.0,
+        "the block's card moved to the middle: {now:?} vs {:?}",
+        canvas.center()
     );
 }

@@ -105,17 +105,16 @@ pub fn draw_toolbar(ui: &mut egui::Ui, state: &mut AppState) {
         separator(ui, &theme);
         let enabled = state.canvas_mode() != CanvasMode::Classic;
         if ui.selectable_label(enabled, "Semantic blocks")
-            .on_hover_text("Show more semantic detail as the camera zooms in")
+            .on_hover_text("Draw the code by detail level: Architecture, Package, Module and Code")
             .clicked()
         {
-            state.settings.canvas_mode = if enabled { CanvasMode::Classic } else { CanvasMode::Architecture };
+            state.settings.canvas_mode =
+                if enabled { CanvasMode::Classic } else { CanvasMode::for_zoom(state.viewport.zoom) };
         }
         if state.canvas_mode() != CanvasMode::Classic {
             for (level, label) in CanvasMode::LEVELS {
-                if ui.selectable_label(state.canvas_mode() == level, label).clicked()
-                    && let Some(zoom) = level.preset_zoom()
-                {
-                    state.viewport.zoom_to(zoom, state.canvas_rect.center());
+                if ui.selectable_label(state.canvas_mode() == level, label).clicked() {
+                    crate::workspace::set_detail_level(state, level, None);
                 }
             }
         }

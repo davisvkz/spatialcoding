@@ -144,6 +144,7 @@ fn query(state: &AppState, what: &str) -> Result<Value, String> {
             "selected": state.selection.count(),
             "zoom": state.viewport.zoom,
             "level": crate::nodes::lod::LodLevel::from_zoom(state.viewport.zoom).number(),
+            "detail_level": state.canvas_mode().name(),
             "pins": state.lsp.pins.len(),
             "notes": state.notes.all().len(),
         }),
@@ -219,6 +220,7 @@ fn query(state: &AppState, what: &str) -> Result<Value, String> {
             "offset": [state.viewport.offset.x, state.viewport.offset.y],
             "canvas": [state.canvas_rect.width(), state.canvas_rect.height()],
             "level": crate::nodes::lod::LodLevel::from_zoom(state.viewport.zoom).number(),
+            "detail_level": state.canvas_mode().name(),
         }),
         "selection" => json!({
             "nodes": state.selection.selected_ids().filter_map(|id| store.get_file(id).map(|n| path_of(state, &n.path))).collect::<Vec<_>>(),
