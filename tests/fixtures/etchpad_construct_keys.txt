@@ -1,0 +1,1329 @@
+# Construct keys the Etchpad showed in its 12 public replays (data-construct-key, data-id and
+# data-scope-code-scope), for Rust files only and without the synthetic {gate.}/{type.}/{body} groups.
+# repo<TAB>commit (12 hex)<TAB>key. Used by model::golden with SPATIALCODING_FIXTURES.
+fd	4f8177877446	src/cli.rs
+fd	4f8177877446	src/cli.rs::Opts
+fd	4f8177877446	src/cli.rs::Opts::absolute_path
+fd	4f8177877446	src/cli.rs::Opts::base_directory
+fd	4f8177877446	src/cli.rs::Opts::exact
+fd	4f8177877446	src/cli.rs::Opts::exprs
+fd	4f8177877446	src/cli.rs::Opts::hidden
+fd	4f8177877446	src/cli.rs::Opts::no_hidden
+fd	4f8177877446	src/cli.rs::Opts::path
+fd	4f8177877446	src/cli.rs::Opts::path_separator
+fd	4f8177877446	src/cli.rs::Opts::pattern
+fd	4f8177877446	src/cli.rs::Opts::relative_path
+fd	4f8177877446	src/cli.rs::Opts::{header}
+fd	4f8177877446	src/cli.rs::ensure_current_directory_exists()
+fd	4f8177877446	src/cli.rs::impl Opts
+fd	4f8177877446	src/cli.rs::impl Opts::gen_completions()
+fd	4f8177877446	src/cli.rs::impl Opts::max_results()
+fd	4f8177877446	src/cli.rs::impl Opts::no_search_paths()
+fd	4f8177877446	src/cli.rs::impl Opts::normalize_path()
+fd	4f8177877446	src/cli.rs::impl Opts::search_paths()
+fd	4f8177877446	src/cli.rs::impl Opts::strip_cwd_prefix()
+fd	4f8177877446	src/cli.rs::impl Opts::threads()
+fd	4f8177877446	src/cli.rs::impl Opts::{footer}
+fd	4f8177877446	src/cli.rs::impl Opts::{header}
+fd	4f8177877446	src/cli.rs::import.10
+fd	4f8177877446	src/cli.rs::import.11
+fd	4f8177877446	src/cli.rs::import.12
+fd	4f8177877446	src/cli.rs::import.8
+fd	4f8177877446	src/cli.rs::import.9
+fd	4f8177877446	src/config.rs
+fd	4f8177877446	src/config.rs::Config
+fd	4f8177877446	src/config.rs::Config::case_sensitive
+fd	4f8177877446	src/config.rs::Config::command
+fd	4f8177877446	src/config.rs::Config::extensions
+fd	4f8177877446	src/config.rs::Config::file_types
+fd	4f8177877446	src/config.rs::Config::full_path_base
+fd	4f8177877446	src/config.rs::Config::ignore_contain
+fd	4f8177877446	src/config.rs::Config::ignore_hidden
+fd	4f8177877446	src/config.rs::Config::ls_colors
+fd	4f8177877446	src/config.rs::Config::min_depth
+fd	4f8177877446	src/config.rs::Config::owner_constraint
+fd	4f8177877446	src/config.rs::Config::prune
+fd	4f8177877446	src/config.rs::Config::read_fdignore
+fd	4f8177877446	src/config.rs::Config::size_constraints
+fd	4f8177877446	src/config.rs::Config::threads
+fd	4f8177877446	src/config.rs::Config::time_constraints
+fd	4f8177877446	src/config.rs::Config::{header}
+fd	4f8177877446	src/config.rs::impl Config
+fd	4f8177877446	src/config.rs::impl Config::is_printing()
+fd	4f8177877446	src/config.rs::impl Config::{footer}
+fd	4f8177877446	src/config.rs::impl Config::{header}
+fd	4f8177877446	src/config.rs::import.5
+fd	4f8177877446	src/config.rs::import.6
+fd	4f8177877446	src/config.rs::import.7
+fd	4f8177877446	src/config.rs::import.8
+fd	4f8177877446	src/dir_entry.rs
+fd	4f8177877446	src/dir_entry.rs::DirEntry
+fd	4f8177877446	src/dir_entry.rs::impl DirEntry
+fd	4f8177877446	src/dir_entry.rs::impl DirEntry::broken_symlink()
+fd	4f8177877446	src/dir_entry.rs::impl DirEntry::depth()
+fd	4f8177877446	src/dir_entry.rs::impl DirEntry::metadata()
+fd	4f8177877446	src/dir_entry.rs::impl DirEntry::normal()
+fd	4f8177877446	src/dir_entry.rs::impl DirEntry::path()
+fd	4f8177877446	src/dir_entry.rs::impl DirEntry::style()
+fd	4f8177877446	src/error.rs
+fd	4f8177877446	src/error.rs::import.1
+fd	4f8177877446	src/exec/command.rs
+fd	4f8177877446	src/exec/command.rs::OutputBuffer
+fd	4f8177877446	src/exec/command.rs::OutputBuffer::null_separator
+fd	4f8177877446	src/exec/command.rs::OutputBuffer::outputs
+fd	4f8177877446	src/exec/command.rs::OutputBuffer::{footer}
+fd	4f8177877446	src/exec/command.rs::OutputBuffer::{header}
+fd	4f8177877446	src/exec/command.rs::Outputs
+fd	4f8177877446	src/exec/command.rs::Outputs::stderr
+fd	4f8177877446	src/exec/command.rs::Outputs::stdout
+fd	4f8177877446	src/exec/command.rs::Outputs::{footer}
+fd	4f8177877446	src/exec/command.rs::Outputs::{header}
+fd	4f8177877446	src/exec/command.rs::execute_commands()
+fd	4f8177877446	src/exec/command.rs::handle_cmd_error()
+fd	4f8177877446	src/exec/command.rs::impl OutputBuffer
+fd	4f8177877446	src/exec/command.rs::impl OutputBuffer::new()
+fd	4f8177877446	src/exec/command.rs::impl OutputBuffer::push()
+fd	4f8177877446	src/exec/command.rs::impl OutputBuffer::write()
+fd	4f8177877446	src/exec/command.rs::impl OutputBuffer::{footer}
+fd	4f8177877446	src/exec/command.rs::impl OutputBuffer::{header}
+fd	4f8177877446	src/exec/command.rs::import.1
+fd	4f8177877446	src/exec/command.rs::import.2
+fd	4f8177877446	src/exec/command.rs::import.3
+fd	4f8177877446	src/exec/command.rs::import.4
+fd	4f8177877446	src/exec/command.rs::import.5
+fd	4f8177877446	src/exec/mod.rs
+fd	4f8177877446	src/exec/mod.rs::CommandTemplate
+fd	4f8177877446	src/exec/mod.rs::CommandTemplate::args
+fd	4f8177877446	src/exec/mod.rs::CommandTemplate::{footer}
+fd	4f8177877446	src/exec/mod.rs::CommandTemplate::{header}
+fd	4f8177877446	src/exec/mod.rs::ExecutionMode
+fd	4f8177877446	src/exec/mod.rs::ExecutionMode::Batch
+fd	4f8177877446	src/exec/mod.rs::ExecutionMode::OneByOne
+fd	4f8177877446	src/exec/mod.rs::ExecutionMode::{footer}
+fd	4f8177877446	src/exec/mod.rs::ExecutionMode::{header}
+fd	4f8177877446	src/exec/mod.rs::impl CommandSet
+fd	4f8177877446	src/exec/mod.rs::impl CommandSet::in_batch_mode()
+fd	4f8177877446	src/exit_codes.rs
+fd	4f8177877446	src/exit_codes.rs::ExitCode
+fd	4f8177877446	src/exit_codes.rs::ExitCode::GeneralError
+fd	4f8177877446	src/exit_codes.rs::ExitCode::HasResults
+fd	4f8177877446	src/exit_codes.rs::ExitCode::KilledBySigint
+fd	4f8177877446	src/exit_codes.rs::ExitCode::Success
+fd	4f8177877446	src/exit_codes.rs::ExitCode::{footer}
+fd	4f8177877446	src/exit_codes.rs::ExitCode::{header}
+fd	4f8177877446	src/exit_codes.rs::impl ExitCode
+fd	4f8177877446	src/exit_codes.rs::impl ExitCode::exit()
+fd	4f8177877446	src/exit_codes.rs::impl ExitCode::is_error()
+fd	4f8177877446	src/exit_codes.rs::impl ExitCode::{footer}
+fd	4f8177877446	src/exit_codes.rs::impl ExitCode::{header}
+fd	4f8177877446	src/exit_codes.rs::impl From<ExitCode> for i32
+fd	4f8177877446	src/exit_codes.rs::impl From<ExitCode> for i32::from()
+fd	4f8177877446	src/exit_codes.rs::import.1
+fd	4f8177877446	src/exit_codes.rs::merge_exitcodes()
+fd	4f8177877446	src/exit_codes.rs::mod tests
+fd	4f8177877446	src/exit_codes.rs::mod tests::general_error_if_at_least_one_error()
+fd	4f8177877446	src/exit_codes.rs::mod tests::import.1
+fd	4f8177877446	src/exit_codes.rs::mod tests::success_if_no_error()
+fd	4f8177877446	src/exit_codes.rs::mod tests::success_when_no_results()
+fd	4f8177877446	src/exit_codes.rs::mod tests::{footer}
+fd	4f8177877446	src/exit_codes.rs::mod tests::{header}
+fd	4f8177877446	src/filesystem.rs
+fd	4f8177877446	src/filesystem.rs::osstr_to_bytes()
+fd	4f8177877446	src/filetypes.rs
+fd	4f8177877446	src/filetypes.rs::impl FileTypes
+fd	4f8177877446	src/filetypes.rs::impl FileTypes::should_ignore()
+fd	4f8177877446	src/filter/owner.rs
+fd	4f8177877446	src/filter/owner.rs::impl OwnerFilter
+fd	4f8177877446	src/filter/owner.rs::impl OwnerFilter::matches()
+fd	4f8177877446	src/filter/size.rs
+fd	4f8177877446	src/filter/size.rs::impl SizeFilter
+fd	4f8177877446	src/filter/size.rs::impl SizeFilter::is_within()
+fd	4f8177877446	src/filter/time.rs
+fd	4f8177877446	src/filter/time.rs::impl TimeFilter
+fd	4f8177877446	src/filter/time.rs::impl TimeFilter::applies_to()
+fd	4f8177877446	src/main.rs
+fd	4f8177877446	src/main.rs::build_pattern_regex()
+fd	4f8177877446	src/main.rs::build_regex()
+fd	4f8177877446	src/main.rs::check_path_separator_length()
+fd	4f8177877446	src/main.rs::cli
+fd	4f8177877446	src/main.rs::config
+fd	4f8177877446	src/main.rs::construct_config()
+fd	4f8177877446	src/main.rs::dir_entry
+fd	4f8177877446	src/main.rs::ensure_search_pattern_is_not_a_path()
+fd	4f8177877446	src/main.rs::ensure_single_search_pattern_is_not_a_path()
+fd	4f8177877446	src/main.rs::ensure_use_hidden_option_for_leading_dot_pattern()
+fd	4f8177877446	src/main.rs::error
+fd	4f8177877446	src/main.rs::exec
+fd	4f8177877446	src/main.rs::exit_codes
+fd	4f8177877446	src/main.rs::extract_command()
+fd	4f8177877446	src/main.rs::extract_time_constraints()
+fd	4f8177877446	src/main.rs::filesystem
+fd	4f8177877446	src/main.rs::filetypes
+fd	4f8177877446	src/main.rs::filter
+fd	4f8177877446	src/main.rs::fmt
+fd	4f8177877446	src/main.rs::hyperlink
+fd	4f8177877446	src/main.rs::import.1
+fd	4f8177877446	src/main.rs::import.10
+fd	4f8177877446	src/main.rs::import.11
+fd	4f8177877446	src/main.rs::import.12
+fd	4f8177877446	src/main.rs::import.13
+fd	4f8177877446	src/main.rs::import.14
+fd	4f8177877446	src/main.rs::import.15
+fd	4f8177877446	src/main.rs::import.16
+fd	4f8177877446	src/main.rs::import.17
+fd	4f8177877446	src/main.rs::import.2
+fd	4f8177877446	src/main.rs::import.3
+fd	4f8177877446	src/main.rs::import.4
+fd	4f8177877446	src/main.rs::import.5
+fd	4f8177877446	src/main.rs::import.6
+fd	4f8177877446	src/main.rs::import.7
+fd	4f8177877446	src/main.rs::import.8
+fd	4f8177877446	src/main.rs::import.9
+fd	4f8177877446	src/main.rs::main()
+fd	4f8177877446	src/main.rs::output
+fd	4f8177877446	src/main.rs::print_completions()
+fd	4f8177877446	src/main.rs::regex_helper
+fd	4f8177877446	src/main.rs::run()
+fd	4f8177877446	src/main.rs::sanitize
+fd	4f8177877446	src/main.rs::set_working_dir()
+fd	4f8177877446	src/main.rs::static.1
+fd	4f8177877446	src/main.rs::walk
+fd	4f8177877446	src/walk.rs
+fd	4f8177877446	src/walk.rs::Batch
+fd	4f8177877446	src/walk.rs::BatchSender
+fd	4f8177877446	src/walk.rs::ReceiverBuffer
+fd	4f8177877446	src/walk.rs::ReceiverBuffer::buffer
+fd	4f8177877446	src/walk.rs::ReceiverBuffer::config
+fd	4f8177877446	src/walk.rs::ReceiverBuffer::deadline
+fd	4f8177877446	src/walk.rs::ReceiverBuffer::interrupt_flag
+fd	4f8177877446	src/walk.rs::ReceiverBuffer::mode
+fd	4f8177877446	src/walk.rs::ReceiverBuffer::quit_flag
+fd	4f8177877446	src/walk.rs::ReceiverBuffer::rx
+fd	4f8177877446	src/walk.rs::ReceiverBuffer::stdout
+fd	4f8177877446	src/walk.rs::ReceiverBuffer::{header}
+fd	4f8177877446	src/walk.rs::WorkerResult
+fd	4f8177877446	src/walk.rs::WorkerResult::Entry
+fd	4f8177877446	src/walk.rs::WorkerResult::Error
+fd	4f8177877446	src/walk.rs::WorkerState
+fd	4f8177877446	src/walk.rs::WorkerState::config
+fd	4f8177877446	src/walk.rs::WorkerState::interrupt_flag
+fd	4f8177877446	src/walk.rs::WorkerState::patterns
+fd	4f8177877446	src/walk.rs::WorkerState::quit_flag
+fd	4f8177877446	src/walk.rs::WorkerState::{footer}
+fd	4f8177877446	src/walk.rs::WorkerState::{header}
+fd	4f8177877446	src/walk.rs::impl BatchSender
+fd	4f8177877446	src/walk.rs::impl BatchSender::new()
+fd	4f8177877446	src/walk.rs::impl BatchSender::send()
+fd	4f8177877446	src/walk.rs::impl BatchSender::{footer}
+fd	4f8177877446	src/walk.rs::impl BatchSender::{header}
+fd	4f8177877446	src/walk.rs::impl ReceiverBuffer<'a,W>
+fd	4f8177877446	src/walk.rs::impl ReceiverBuffer<'a,W>::flush()
+fd	4f8177877446	src/walk.rs::impl ReceiverBuffer<'a,W>::poll()
+fd	4f8177877446	src/walk.rs::impl ReceiverBuffer<'a,W>::{footer}
+fd	4f8177877446	src/walk.rs::impl WorkerState
+fd	4f8177877446	src/walk.rs::impl WorkerState::build_overrides()
+fd	4f8177877446	src/walk.rs::impl WorkerState::build_walker()
+fd	4f8177877446	src/walk.rs::impl WorkerState::new()
+fd	4f8177877446	src/walk.rs::impl WorkerState::receive()
+fd	4f8177877446	src/walk.rs::impl WorkerState::scan()
+fd	4f8177877446	src/walk.rs::impl WorkerState::spawn_senders()
+fd	4f8177877446	src/walk.rs::impl WorkerState::{header}
+fd	4f8177877446	src/walk.rs::scan()
+fd	4f8177877446	src/walk.rs::search_str_for_entry()
+log	6e1735597bb2	benches/value.rs
+log	6e1735597bb2	benches/value.rs::custom_to_value_debug()
+log	6e1735597bb2	benches/value.rs::import.1
+log	6e1735597bb2	benches/value.rs::inner_attribute.1
+log	6e1735597bb2	benches/value.rs::inner_attribute.2
+log	6e1735597bb2	benches/value.rs::str_to_value_debug()
+log	6e1735597bb2	benches/value.rs::u8_to_value()
+log	6e1735597bb2	benches/value.rs::u8_to_value_debug()
+log	6e1735597bb2	src/__private_api.rs
+log	6e1735597bb2	src/kv/error.rs
+log	6e1735597bb2	src/kv/key.rs
+log	6e1735597bb2	src/kv/mod.rs
+log	6e1735597bb2	src/kv/source.rs
+log	6e1735597bb2	src/kv/value.rs
+log	6e1735597bb2	src/lib.rs
+log	6e1735597bb2	src/macros.rs
+log	6e1735597bb2	test_max_level_features/main.rs
+log	6e1735597bb2	test_max_level_features/main.rs::Logger
+log	6e1735597bb2	test_max_level_features/main.rs::Logger::generic_type.1
+log	6e1735597bb2	test_max_level_features/main.rs::Logger::{footer}
+log	6e1735597bb2	test_max_level_features/main.rs::Logger::{header}
+log	6e1735597bb2	test_max_level_features/main.rs::State
+log	6e1735597bb2	test_max_level_features/main.rs::State::last_log
+log	6e1735597bb2	test_max_level_features/main.rs::State::{footer}
+log	6e1735597bb2	test_max_level_features/main.rs::State::{header}
+log	6e1735597bb2	test_max_level_features/main.rs::impl Log for Logger
+log	6e1735597bb2	test_max_level_features/main.rs::impl Log for Logger::enabled()
+log	6e1735597bb2	test_max_level_features/main.rs::impl Log for Logger::flush()
+log	6e1735597bb2	test_max_level_features/main.rs::impl Log for Logger::log()
+log	6e1735597bb2	test_max_level_features/main.rs::impl Log for Logger::{footer}
+log	6e1735597bb2	test_max_level_features/main.rs::impl Log for Logger::{header}
+log	6e1735597bb2	test_max_level_features/main.rs::import.1
+log	6e1735597bb2	test_max_level_features/main.rs::import.2
+log	6e1735597bb2	test_max_level_features/main.rs::import.3
+log	6e1735597bb2	test_max_level_features/main.rs::last()
+log	6e1735597bb2	test_max_level_features/main.rs::main()
+log	6e1735597bb2	test_max_level_features/main.rs::set_boxed_logger()
+log	6e1735597bb2	test_max_level_features/main.rs::test()
+log	6e1735597bb2	tests/integration.rs
+log	6e1735597bb2	tests/macros.rs
+log	6e1735597bb2	tests/macros.rs::impl Log for Logger
+log	6e1735597bb2	tests/macros.rs::import.1
+log	6e1735597bb2	tests/macros.rs::macro.1
+ripgrep	4649aa970061	crates/core/flags/complete/bash.rs
+ripgrep	4649aa970061	crates/core/flags/complete/fish.rs
+ripgrep	4649aa970061	crates/core/flags/complete/mod.rs
+ripgrep	4649aa970061	crates/core/flags/complete/powershell.rs
+ripgrep	4649aa970061	crates/core/flags/complete/zsh.rs
+ripgrep	4649aa970061	crates/core/flags/config.rs
+ripgrep	4649aa970061	crates/core/flags/config.rs::args()
+ripgrep	4649aa970061	crates/core/flags/defs.rs
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs::const.1
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs::const.2
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs::format_short_columns()
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs::generate_long()
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs::generate_long_flag()
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs::generate_short()
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs::generate_short_flag()
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs::import.1
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs::import.2
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs::macro.1
+ripgrep	4649aa970061	crates/core/flags/doc/help.rs::remove_roff()
+ripgrep	4649aa970061	crates/core/flags/doc/man.rs
+ripgrep	4649aa970061	crates/core/flags/doc/man.rs::const.1
+ripgrep	4649aa970061	crates/core/flags/doc/man.rs::generate()
+ripgrep	4649aa970061	crates/core/flags/doc/man.rs::generate_flag()
+ripgrep	4649aa970061	crates/core/flags/doc/man.rs::import.1
+ripgrep	4649aa970061	crates/core/flags/doc/man.rs::import.2
+ripgrep	4649aa970061	crates/core/flags/doc/man.rs::macro.1
+ripgrep	4649aa970061	crates/core/flags/doc/man.rs::macro.2
+ripgrep	4649aa970061	crates/core/flags/doc/mod.rs
+ripgrep	4649aa970061	crates/core/flags/doc/mod.rs::help
+ripgrep	4649aa970061	crates/core/flags/doc/mod.rs::man
+ripgrep	4649aa970061	crates/core/flags/doc/mod.rs::render_custom_markup()
+ripgrep	4649aa970061	crates/core/flags/doc/mod.rs::version
+ripgrep	4649aa970061	crates/core/flags/doc/version.rs
+ripgrep	4649aa970061	crates/core/flags/doc/version.rs::compile_cpu_features()
+ripgrep	4649aa970061	crates/core/flags/doc/version.rs::features()
+ripgrep	4649aa970061	crates/core/flags/doc/version.rs::generate_digits()
+ripgrep	4649aa970061	crates/core/flags/doc/version.rs::generate_long()
+ripgrep	4649aa970061	crates/core/flags/doc/version.rs::generate_pcre2()
+ripgrep	4649aa970061	crates/core/flags/doc/version.rs::generate_short()
+ripgrep	4649aa970061	crates/core/flags/doc/version.rs::import.1
+ripgrep	4649aa970061	crates/core/flags/doc/version.rs::runtime_cpu_features()
+ripgrep	4649aa970061	crates/core/flags/doc/version.rs::sign()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::HiArgs
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::HiArgs::threads
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::HiArgs::trim
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::HiArgs::types
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::HiArgs::vimgrep
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::HiArgs::with_filename
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::HiArgs::{footer}
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::buffer_writer()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::from_low_args()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::has_implicit_path()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::haystack_builder()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::matcher()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::matcher_pcre2()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::matcher_rust()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::matches_possible()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::mode()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::path_printer_builder()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::printer()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::printer_json()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::printer_standard()
+ripgrep	4649aa970061	crates/core/flags/hiargs.rs::impl HiArgs::printer_summary()
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::LoggingMode
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::LowArgs
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::LowArgs::logging
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::LowArgs::no_config
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::LowArgs::no_ignore_messages
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::LowArgs::no_messages
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::LowArgs::positional
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::LowArgs::special
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::SpecialMode
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::SpecialMode::HelpLong
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::SpecialMode::HelpShort
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::SpecialMode::VersionLong
+ripgrep	4649aa970061	crates/core/flags/lowargs.rs::SpecialMode::VersionShort
+ripgrep	4649aa970061	crates/core/flags/mod.rs
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Category
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Category::Filter
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Category::Input
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Category::Logging
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Category::OtherBehaviors
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Category::Output
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Category::OutputModes
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Category::Search
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Category::{footer}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Category::{header}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::CompletionType
+ripgrep	4649aa970061	crates/core/flags/mod.rs::CompletionType::Encoding
+ripgrep	4649aa970061	crates/core/flags/mod.rs::CompletionType::Executable
+ripgrep	4649aa970061	crates/core/flags/mod.rs::CompletionType::Filename
+ripgrep	4649aa970061	crates/core/flags/mod.rs::CompletionType::Filetype
+ripgrep	4649aa970061	crates/core/flags/mod.rs::CompletionType::Other
+ripgrep	4649aa970061	crates/core/flags/mod.rs::CompletionType::{footer}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::CompletionType::{header}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::aliases()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::completion_type()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::doc_category()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::doc_choices()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::doc_long()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::doc_short()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::doc_variable()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::is_switch()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::name_long()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::name_negated()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::name_short()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::update()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::{footer}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::Flag::{header}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::FlagValue
+ripgrep	4649aa970061	crates/core/flags/mod.rs::FlagValue::Switch
+ripgrep	4649aa970061	crates/core/flags/mod.rs::FlagValue::Value
+ripgrep	4649aa970061	crates/core/flags/mod.rs::FlagValue::{footer}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::FlagValue::{header}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::impl Category
+ripgrep	4649aa970061	crates/core/flags/mod.rs::impl Category::as_str()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::impl Category::{footer}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::impl Category::{header}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::impl FlagValue
+ripgrep	4649aa970061	crates/core/flags/mod.rs::impl FlagValue::unwrap_switch()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::impl FlagValue::unwrap_value()
+ripgrep	4649aa970061	crates/core/flags/mod.rs::impl FlagValue::{footer}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::impl FlagValue::{header}
+ripgrep	4649aa970061	crates/core/flags/mod.rs::parse
+ripgrep	4649aa970061	crates/core/flags/parse.rs
+ripgrep	4649aa970061	crates/core/flags/parse.rs::BagOfWords
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagInfo
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagInfo::flag
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagInfo::kind
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagInfo::name
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagInfoKind
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagInfoKind::Alias
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagInfoKind::Negated
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagInfoKind::Standard
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagLookup
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagLookup::Match
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagLookup::UnrecognizedLong
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagLookup::UnrecognizedShort
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagMap
+ripgrep	4649aa970061	crates/core/flags/parse.rs::FlagMap::map
+ripgrep	4649aa970061	crates/core/flags/parse.rs::ParseResult
+ripgrep	4649aa970061	crates/core/flags/parse.rs::ParseResult::Err
+ripgrep	4649aa970061	crates/core/flags/parse.rs::ParseResult::Ok
+ripgrep	4649aa970061	crates/core/flags/parse.rs::ParseResult::Special
+ripgrep	4649aa970061	crates/core/flags/parse.rs::Parser
+ripgrep	4649aa970061	crates/core/flags/parse.rs::Parser::info
+ripgrep	4649aa970061	crates/core/flags/parse.rs::Parser::map
+ripgrep	4649aa970061	crates/core/flags/parse.rs::find_similar_names()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl FlagMap
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl FlagMap::find()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl FlagMap::new()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl ParseResult<T>
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl ParseResult<T>::and_then()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl Parser
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl Parser::find_long()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl Parser::find_short()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl Parser::new()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl Parser::parse()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl std::fmt::Display for FlagInfo
+ripgrep	4649aa970061	crates/core/flags/parse.rs::impl std::fmt::Display for FlagInfo::fmt()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::import.1
+ripgrep	4649aa970061	crates/core/flags/parse.rs::import.2
+ripgrep	4649aa970061	crates/core/flags/parse.rs::import.3
+ripgrep	4649aa970061	crates/core/flags/parse.rs::jaccard_index()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::lookup()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::ngrams()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::parse()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::parse_low()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::parse_low_raw()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::set_log_levels()
+ripgrep	4649aa970061	crates/core/flags/parse.rs::suggest()
+ripgrep	4649aa970061	crates/core/logger.rs
+ripgrep	4649aa970061	crates/core/logger.rs::Logger
+ripgrep	4649aa970061	crates/core/logger.rs::impl Logger
+ripgrep	4649aa970061	crates/core/logger.rs::impl Logger::init()
+ripgrep	4649aa970061	crates/core/main.rs
+ripgrep	4649aa970061	crates/core/main.rs::eprint_nothing_searched()
+ripgrep	4649aa970061	crates/core/main.rs::generate()
+ripgrep	4649aa970061	crates/core/main.rs::main()
+ripgrep	4649aa970061	crates/core/main.rs::print_stats()
+ripgrep	4649aa970061	crates/core/main.rs::run()
+ripgrep	4649aa970061	crates/core/main.rs::search()
+ripgrep	4649aa970061	crates/core/main.rs::search_parallel()
+ripgrep	4649aa970061	crates/core/main.rs::special()
+ripgrep	4649aa970061	crates/core/main.rs::static.1
+ripgrep	4649aa970061	crates/core/main.rs::types()
+ripgrep	4649aa970061	crates/core/messages.rs
+ripgrep	4649aa970061	crates/core/messages.rs::set_ignore_messages()
+ripgrep	4649aa970061	crates/core/messages.rs::set_messages()
+ripgrep	4649aa970061	crates/core/search.rs
+ripgrep	4649aa970061	crates/core/search.rs::impl SearchWorker<W>
+ripgrep	4649aa970061	crates/core/search.rs::impl SearchWorker<W>::search()
+ripgrep	4649aa970061	crates/core/search.rs::search_path()
+ripgrep	4649aa970061	crates/core/search.rs::search_reader()
+ripgrep	4649aa970061	crates/globset/src/fnv.rs
+ripgrep	4649aa970061	crates/globset/src/glob.rs
+ripgrep	4649aa970061	crates/globset/src/lib.rs
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSet
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSet::len
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSet::strats
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSet::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSet::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSetMatchStrategy
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSetMatchStrategy::BasenameLiteral
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSetMatchStrategy::Extension
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSetMatchStrategy::Literal
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSetMatchStrategy::Prefix
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSetMatchStrategy::Suffix
+ripgrep	4649aa970061	crates/globset/src/lib.rs::GlobSetMatchStrategy::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::MultiStrategyBuilder
+ripgrep	4649aa970061	crates/globset/src/lib.rs::MultiStrategyBuilder::literals
+ripgrep	4649aa970061	crates/globset/src/lib.rs::MultiStrategyBuilder::longest
+ripgrep	4649aa970061	crates/globset/src/lib.rs::MultiStrategyBuilder::map
+ripgrep	4649aa970061	crates/globset/src/lib.rs::MultiStrategyBuilder::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::MultiStrategyBuilder::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::PatternSetPoolFn
+ripgrep	4649aa970061	crates/globset/src/lib.rs::PrefixStrategy
+ripgrep	4649aa970061	crates/globset/src/lib.rs::PrefixStrategy::matcher
+ripgrep	4649aa970061	crates/globset/src/lib.rs::PrefixStrategy::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RegexSetStrategy
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RegexSetStrategy::map
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RegexSetStrategy::matcher
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RegexSetStrategy::patset
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RegexSetStrategy::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RegexSetStrategy::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RequiredExtensionStrategy
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RequiredExtensionStrategy::generic_type.1
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RequiredExtensionStrategy::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RequiredExtensionStrategy::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RequiredExtensionStrategyBuilder
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RequiredExtensionStrategyBuilder::generic_type.1
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RequiredExtensionStrategyBuilder::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::RequiredExtensionStrategyBuilder::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::SuffixStrategy
+ripgrep	4649aa970061	crates/globset/src/lib.rs::SuffixStrategy::longest
+ripgrep	4649aa970061	crates/globset/src/lib.rs::SuffixStrategy::map
+ripgrep	4649aa970061	crates/globset/src/lib.rs::SuffixStrategy::matcher
+ripgrep	4649aa970061	crates/globset/src/lib.rs::SuffixStrategy::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::SuffixStrategy::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl Candidate<'a>
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl Candidate<'a>::new()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl Candidate<'a>::path_prefix()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl Candidate<'a>::path_suffix()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl Candidate<'a>::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl Candidate<'a>::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::builder()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::empty()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::is_empty()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::is_match()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::is_match_candidate()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::len()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::matches()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::matches_candidate()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::matches_candidate_into()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::matches_into()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::new()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSet::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSetMatchStrategy
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSetMatchStrategy::is_match()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSetMatchStrategy::matches_into()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSetMatchStrategy::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl GlobSetMatchStrategy::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl MultiStrategyBuilder
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl MultiStrategyBuilder::add()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl MultiStrategyBuilder::new()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl MultiStrategyBuilder::prefix()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl MultiStrategyBuilder::regex_set()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl MultiStrategyBuilder::suffix()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl MultiStrategyBuilder::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl MultiStrategyBuilder::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl PrefixStrategy
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl PrefixStrategy::is_match()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl PrefixStrategy::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RegexSetStrategy
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RegexSetStrategy::is_match()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RegexSetStrategy::matches_into()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RegexSetStrategy::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RegexSetStrategy::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RequiredExtensionStrategy
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RequiredExtensionStrategy::is_match()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RequiredExtensionStrategy::matches_into()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RequiredExtensionStrategy::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RequiredExtensionStrategy::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RequiredExtensionStrategyBuilder
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RequiredExtensionStrategyBuilder::add()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RequiredExtensionStrategyBuilder::build()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RequiredExtensionStrategyBuilder::new()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RequiredExtensionStrategyBuilder::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl RequiredExtensionStrategyBuilder::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl SuffixStrategy
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl SuffixStrategy::is_match()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl SuffixStrategy::matches_into()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl SuffixStrategy::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl SuffixStrategy::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl std::fmt::Debug for Candidate<'a>
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl std::fmt::Debug for Candidate<'a>::fmt()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl std::fmt::Debug for Candidate<'a>::{footer}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::impl std::fmt::Debug for Candidate<'a>::{header}
+ripgrep	4649aa970061	crates/globset/src/lib.rs::macro.1
+ripgrep	4649aa970061	crates/globset/src/lib.rs::new_regex()
+ripgrep	4649aa970061	crates/globset/src/lib.rs::new_regex_set()
+ripgrep	4649aa970061	crates/globset/src/pathutil.rs
+ripgrep	4649aa970061	crates/grep/examples/simplegrep.rs
+ripgrep	4649aa970061	crates/grep/examples/simplegrep.rs::search()
+ripgrep	4649aa970061	crates/grep/src/lib.rs
+ripgrep	4649aa970061	crates/matcher/src/lib.rs
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::ByteSet
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Captures
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Captures::get()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::LineMatchKind
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::LineMatchKind::Confirmed
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::LineTerminator
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Match
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Match::end
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Match::start
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::associated_type.1
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::associated_type.2
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::capture_count()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::capture_index()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::captures()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::captures_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::captures_iter()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::captures_iter_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::find()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::find_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::find_candidate_line()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::find_iter()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::find_iter_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::is_match()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::is_match_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::line_terminator()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::new_captures()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::non_matching_bytes()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::replace()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::replace_with_captures()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::replace_with_captures_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::shortest_match()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::shortest_match_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::try_captures_iter()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::try_captures_iter_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::try_find_iter()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::try_find_iter_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::Matcher::{header}
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::Captures
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::Error
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::capture_count()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::capture_index()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::captures()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::captures_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::captures_iter()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::captures_iter_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::find()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::find_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::find_candidate_line()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::find_iter()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::find_iter_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::is_match()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::is_match_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::line_terminator()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::new_captures()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::non_matching_bytes()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::replace()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::replace_with_captures()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::replace_with_captures_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::shortest_match()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::shortest_match_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::try_captures_iter()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::try_captures_iter_at()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::try_find_iter()
+ripgrep	4649aa970061	crates/matcher/src/lib.rs::impl Matcher for &'a M::try_find_iter_at()
+ripgrep	4649aa970061	crates/matcher/tests/test_matcher.rs
+ripgrep	4649aa970061	crates/matcher/tests/test_matcher.rs::captures_iter()
+ripgrep	4649aa970061	crates/matcher/tests/test_matcher.rs::find_iter()
+ripgrep	4649aa970061	crates/matcher/tests/test_matcher.rs::no_captures()
+ripgrep	4649aa970061	crates/matcher/tests/test_matcher.rs::replace()
+ripgrep	4649aa970061	crates/matcher/tests/test_matcher.rs::replace_with_captures()
+ripgrep	4649aa970061	crates/matcher/tests/test_matcher.rs::try_captures_iter()
+ripgrep	4649aa970061	crates/matcher/tests/test_matcher.rs::try_find_iter()
+ripgrep	4649aa970061	crates/matcher/tests/util.rs
+ripgrep	4649aa970061	crates/matcher/tests/util.rs::impl Matcher for RegexMatcher
+ripgrep	4649aa970061	crates/matcher/tests/util.rs::impl Matcher for RegexMatcher::Captures
+ripgrep	4649aa970061	crates/matcher/tests/util.rs::impl Matcher for RegexMatcher::Error
+ripgrep	4649aa970061	crates/matcher/tests/util.rs::impl Matcher for RegexMatcherNoCaps
+ripgrep	4649aa970061	crates/matcher/tests/util.rs::impl Matcher for RegexMatcherNoCaps::Captures
+ripgrep	4649aa970061	crates/matcher/tests/util.rs::impl Matcher for RegexMatcherNoCaps::Error
+ripgrep	4649aa970061	crates/pcre2/src/matcher.rs
+ripgrep	4649aa970061	crates/pcre2/src/matcher.rs::impl Matcher for RegexMatcher
+ripgrep	4649aa970061	crates/pcre2/src/matcher.rs::impl Matcher for RegexMatcher::Captures
+ripgrep	4649aa970061	crates/pcre2/src/matcher.rs::impl Matcher for RegexMatcher::Error
+ripgrep	4649aa970061	crates/pcre2/src/matcher.rs::mod tests
+ripgrep	4649aa970061	crates/pcre2/src/matcher.rs::mod tests::candidate_lines()
+ripgrep	4649aa970061	crates/printer/src/color.rs
+ripgrep	4649aa970061	crates/printer/src/counter.rs
+ripgrep	4649aa970061	crates/printer/src/hyperlink.rs
+ripgrep	4649aa970061	crates/printer/src/json.rs
+ripgrep	4649aa970061	crates/printer/src/json.rs::JSONSink
+ripgrep	4649aa970061	crates/printer/src/json.rs::impl JSON<W>
+ripgrep	4649aa970061	crates/printer/src/json.rs::impl JSON<W>::sink()
+ripgrep	4649aa970061	crates/printer/src/json.rs::impl JSON<W>::sink_with_path()
+ripgrep	4649aa970061	crates/printer/src/json.rs::impl JSONSink<'p,'s,M,W>
+ripgrep	4649aa970061	crates/printer/src/json.rs::impl Sink for JSONSink<'p,'s,M,W>
+ripgrep	4649aa970061	crates/printer/src/json.rs::mod tests
+ripgrep	4649aa970061	crates/printer/src/json.rs::mod tests::always_begin_end_no_match()
+ripgrep	4649aa970061	crates/printer/src/json.rs::mod tests::binary_detection()
+ripgrep	4649aa970061	crates/printer/src/json.rs::mod tests::max_matches()
+ripgrep	4649aa970061	crates/printer/src/json.rs::mod tests::max_matches_after_context()
+ripgrep	4649aa970061	crates/printer/src/json.rs::mod tests::missing_crlf()
+ripgrep	4649aa970061	crates/printer/src/json.rs::mod tests::no_match()
+ripgrep	4649aa970061	crates/printer/src/jsont.rs
+ripgrep	4649aa970061	crates/printer/src/lib.rs
+ripgrep	4649aa970061	crates/printer/src/macros.rs
+ripgrep	4649aa970061	crates/printer/src/path.rs
+ripgrep	4649aa970061	crates/printer/src/standard.rs
+ripgrep	4649aa970061	crates/printer/src/standard.rs::Config
+ripgrep	4649aa970061	crates/printer/src/standard.rs::Config::heading
+ripgrep	4649aa970061	crates/printer/src/standard.rs::PreludeSeparator
+ripgrep	4649aa970061	crates/printer/src/standard.rs::PreludeSeparator::FieldSeparator
+ripgrep	4649aa970061	crates/printer/src/standard.rs::PreludeSeparator::None
+ripgrep	4649aa970061	crates/printer/src/standard.rs::PreludeSeparator::PathTerminator
+ripgrep	4649aa970061	crates/printer/src/standard.rs::PreludeSeparator::{footer}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::PreludeSeparator::{header}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::PreludeWriter
+ripgrep	4649aa970061	crates/printer/src/standard.rs::Standard
+ripgrep	4649aa970061	crates/printer/src/standard.rs::Standard::config
+ripgrep	4649aa970061	crates/printer/src/standard.rs::Standard::matches
+ripgrep	4649aa970061	crates/printer/src/standard.rs::Standard::wtr
+ripgrep	4649aa970061	crates/printer/src/standard.rs::Standard::{footer}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::Standard::{header}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardBuilder
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardBuilder::config
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardBuilder::{footer}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardBuilder::{header}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardImpl
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardImpl::in_color_match
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardImpl::searcher
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardImpl::sink
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardImpl::sunk
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardImpl::{footer}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardImpl::{header}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::StandardSink
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Default for Config
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Default for Config::default()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Default for Config::{footer}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Default for Config::{header}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl PreludeWriter<'a,M,W>
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Sink for StandardSink<'p,'s,M,W>
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<NoColor<W>>
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<NoColor<W>>::new_no_color()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<NoColor<W>>::{footer}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<NoColor<W>>::{header}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+1
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+1::needs_match_granularity()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+1::sink()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+1::sink_with_path()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+1::{footer}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+1::{header}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+2
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+2::get_mut()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+2::has_written()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+2::into_inner()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+2::{footer}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>+2::{header}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>::new()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>::{footer}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl Standard<W>::{header}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::build()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::build_no_color()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::byte_offset()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::color_specs()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::column()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::heading()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::hyperlink()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::max_columns()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::max_columns_preview()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::max_matches()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::new()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::only_matching()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::path()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::per_match()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::per_match_one_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::replacement()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::separator_context()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::separator_field_context()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::separator_field_match()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::separator_search()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::stats()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::trim_ascii()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardBuilder::{header}
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardImpl<'a,M,W>
+ripgrep	4649aa970061	crates/printer/src/standard.rs::impl StandardSink<'p,'s,M,W>
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::byte_offset()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::byte_offset_multi_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::column_number()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::column_number_multi_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::context_break()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::context_break_multiple_heading()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::context_break_multiple_no_heading()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::heading()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::heading_multiple()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::invert()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::invert_context()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::invert_context_multi_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::invert_context_only_matching()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::invert_context_only_matching_multi_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::invert_multi_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::line_number()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::line_number_multi_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_columns()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_columns_multi_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_columns_multi_line_preview()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_columns_preview()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_columns_with_count()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_columns_with_count_preview_no_match()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_columns_with_count_preview_one_match()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_columns_with_count_preview_two_matches()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_matches()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_matches_context()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_matches_multi_line1()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::max_matches_multi_line2()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::no_heading()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::no_heading_multiple()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::only_matching()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::only_matching_max_columns()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::only_matching_max_columns_multi_line1()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::only_matching_max_columns_multi_line2()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::only_matching_max_columns_preview()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::only_matching_max_columns_preview_multi_line1()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::only_matching_max_columns_preview_multi_line2()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::only_matching_multi_line1()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::only_matching_multi_line2()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::path()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::path_terminator()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::per_match()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::per_match_multi_line1()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::per_match_multi_line1_only_first_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::per_match_multi_line2()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::per_match_multi_line2_only_first_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::per_match_multi_line3()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::per_match_multi_line3_only_first_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::regression_after_context_with_match()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::regression_search_empty_with_crlf()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::replacement()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::replacement_max_columns()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::replacement_max_columns_preview1()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::replacement_max_columns_preview2()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::replacement_multi_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::replacement_multi_line_combine_lines()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::replacement_multi_line_diff_line_term()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::replacement_only_matching()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::replacement_passthru()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::replacement_per_match()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::reports_binary()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::reports_match()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::reports_stats()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::reports_stats_multiple()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::separator_field()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::separator_path()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::trim_ascii()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::trim_ascii_multi_line()
+ripgrep	4649aa970061	crates/printer/src/standard.rs::mod tests::trim_ascii_with_line_term()
+ripgrep	4649aa970061	crates/printer/src/summary.rs
+ripgrep	4649aa970061	crates/printer/src/summary.rs::SummarySink
+ripgrep	4649aa970061	crates/printer/src/summary.rs::impl Sink for SummarySink<'p,'s,M,W>
+ripgrep	4649aa970061	crates/printer/src/summary.rs::impl Summary<W>+1
+ripgrep	4649aa970061	crates/printer/src/summary.rs::impl Summary<W>+1::sink()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::impl Summary<W>+1::sink_with_path()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::impl SummarySink<'p,'s,M,W>
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::count_matches()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::count_max_matches()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::count_no_path()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::count_no_path_even_with_path()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::count_path()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::count_path_field_separator()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::count_path_separator()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::count_path_terminator()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::count_path_with_zero()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::count_path_without_zero()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::path_with_match_error()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::path_with_match_found()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::path_with_match_not_found()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::path_without_match_error()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::path_without_match_found()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::path_without_match_not_found()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::quiet()
+ripgrep	4649aa970061	crates/printer/src/summary.rs::mod tests::quiet_with_stats()
+ripgrep	4649aa970061	crates/printer/src/util.rs
+ripgrep	4649aa970061	crates/printer/src/util.rs::Replacer
+ripgrep	4649aa970061	crates/printer/src/util.rs::Space
+ripgrep	4649aa970061	crates/printer/src/util.rs::Space::caps
+ripgrep	4649aa970061	crates/printer/src/util.rs::find_iter_at_in_context()
+ripgrep	4649aa970061	crates/printer/src/util.rs::impl Replacer<M>
+ripgrep	4649aa970061	crates/printer/src/util.rs::impl Replacer<M>::allocate()
+ripgrep	4649aa970061	crates/printer/src/util.rs::impl Replacer<M>::replace_all()
+ripgrep	4649aa970061	crates/printer/src/util.rs::impl fmt::Debug for Replacer<M>
+ripgrep	4649aa970061	crates/printer/src/util.rs::replace_with_captures_in_context()
+ripgrep	4649aa970061	crates/regex/src/matcher.rs
+ripgrep	4649aa970061	crates/regex/src/matcher.rs::impl Matcher for RegexMatcher
+ripgrep	4649aa970061	crates/regex/src/matcher.rs::impl Matcher for RegexMatcher::Captures
+ripgrep	4649aa970061	crates/regex/src/matcher.rs::impl Matcher for RegexMatcher::Error
+ripgrep	4649aa970061	crates/regex/src/matcher.rs::impl Matcher for RegexMatcher::find_candidate_line()
+ripgrep	4649aa970061	crates/searcher/examples/search-stdin.rs
+ripgrep	4649aa970061	crates/searcher/examples/search-stdin.rs::example()
+ripgrep	4649aa970061	crates/searcher/src/line_buffer.rs
+ripgrep	4649aa970061	crates/searcher/src/line_buffer.rs::LineBufferReader
+ripgrep	4649aa970061	crates/searcher/src/line_buffer.rs::impl LineBuffer
+ripgrep	4649aa970061	crates/searcher/src/line_buffer.rs::impl LineBuffer::set_binary_detection()
+ripgrep	4649aa970061	crates/searcher/src/line_buffer.rs::impl LineBufferReader<'b,R>
+ripgrep	4649aa970061	crates/searcher/src/line_buffer.rs::impl LineBufferReader<'b,R>::new()
+ripgrep	4649aa970061	crates/searcher/src/macros.rs
+ripgrep	4649aa970061	crates/searcher/src/searcher/core.rs
+ripgrep	4649aa970061	crates/searcher/src/searcher/core.rs::impl Core<'s,M,S>
+ripgrep	4649aa970061	crates/searcher/src/searcher/core.rs::impl Core<'s,M,S>::find_by_line_fast()
+ripgrep	4649aa970061	crates/searcher/src/searcher/core.rs::impl Core<'s,M,S>::is_line_by_line_fast()
+ripgrep	4649aa970061	crates/searcher/src/searcher/core.rs::impl Core<'s,M,S>::match_by_line_slow()
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::MultiLine
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::ReadByLine
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::SliceByLine
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::impl MultiLine<'s,M,S>
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::impl MultiLine<'s,M,S>::find()
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::impl MultiLine<'s,M,S>::new()
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::impl MultiLine<'s,M,S>::run()
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::impl ReadByLine<'s,M,R,S>
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::impl ReadByLine<'s,M,R,S>::new()
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::impl ReadByLine<'s,M,R,S>::run()
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::impl SliceByLine<'s,M,S>
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::impl SliceByLine<'s,M,S>::new()
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::impl SliceByLine<'s,M,S>::run()
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::mod tests
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::mod tests::big_error_multi_line()
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::mod tests::big_error_one_line()
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::mod tests::regression_2260()
+ripgrep	4649aa970061	crates/searcher/src/searcher/glue.rs::mod tests::scratch()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mmap.rs
+ripgrep	4649aa970061	crates/searcher/src/searcher/mmap.rs::impl MmapChoice
+ripgrep	4649aa970061	crates/searcher/src/searcher/mmap.rs::impl MmapChoice::is_enabled()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mmap.rs::impl MmapChoice::open()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::BinaryDetection
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Config
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Config::binary
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Config::bom_sniffing
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Config::encoding
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Config::heap_limit
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Config::line_term
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Config::mmap
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::ConfigError
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::ConfigError::MismatchedLineTerminators
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::ConfigError::SearchUnavailable
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Searcher
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Searcher::config
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Searcher::decode_buffer
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Searcher::decode_builder
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Searcher::line_buffer
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Searcher::multi_line_buffer
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Searcher::{footer}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::Searcher::{header}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::SearcherBuilder
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::SearcherBuilder::config
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::SearcherBuilder::{footer}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::SearcherBuilder::{header}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Config
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Config::line_buffer()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Config::max_context()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Config::{footer}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Config::{header}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Default for Config
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Default for Config::default()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Default for Config::{footer}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Default for Config::{header}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::after_context()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::before_context()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::binary_detection()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::fill_multi_line_buffer_from_file()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::fill_multi_line_buffer_from_reader()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::invert_match()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::line_number()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::line_terminator()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::multi_line()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::multi_line_with_matcher()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::passthru()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::stop_on_nonmatch()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::{footer}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher+1::{header}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher::check_config()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher::new()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher::search_file()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher::search_file_maybe_path()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher::search_path()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher::search_reader()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher::search_slice()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher::set_binary_detection()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher::slice_needs_transcoding()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher::{footer}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl Searcher::{header}
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder::after_context()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder::before_context()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder::build()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder::heap_limit()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder::invert_match()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder::line_number()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder::line_terminator()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder::memory_map()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder::multi_line()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder::new()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::impl SearcherBuilder::passthru()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::import.4
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::mod tests
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::mod tests::config_error_heap_limit()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::mod tests::config_error_line_terminator()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::mod tests::uft8_bom_sniffing()
+ripgrep	4649aa970061	crates/searcher/src/searcher/mod.rs::slice_has_bom()
+ripgrep	4649aa970061	crates/searcher/src/sink.rs
+ripgrep	4649aa970061	crates/searcher/src/sink.rs::Sink
+ripgrep	4649aa970061	crates/searcher/src/sink.rs::Sink::associated_type.1
+ripgrep	4649aa970061	crates/searcher/src/testutil.rs
+ripgrep	4649aa970061	crates/searcher/src/testutil.rs::impl Matcher for RegexMatcher
+ripgrep	4649aa970061	crates/searcher/src/testutil.rs::impl Matcher for RegexMatcher::Captures
+ripgrep	4649aa970061	crates/searcher/src/testutil.rs::impl Matcher for RegexMatcher::Error
+ripgrep	4649aa970061	crates/searcher/src/testutil.rs::impl Matcher for RegexMatcher::find_candidate_line()
+ripgrep	4649aa970061	crates/searcher/src/testutil.rs::impl TesterConfig
+ripgrep	4649aa970061	crates/searcher/src/testutil.rs::impl TesterConfig::search_reader()
+ripgrep	4649aa970061	crates/searcher/src/testutil.rs::impl TesterConfig::search_slice()
+ripgrep	9d738ad0c009	crates/core/flags/complete/bash.rs
+ripgrep	9d738ad0c009	crates/core/flags/complete/fish.rs
+ripgrep	9d738ad0c009	crates/core/flags/complete/mod.rs
+ripgrep	9d738ad0c009	crates/core/flags/complete/powershell.rs
+ripgrep	9d738ad0c009	crates/core/flags/complete/zsh.rs
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for BlockBuffered
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for BlockBuffered::doc_category()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for BlockBuffered::doc_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for BlockBuffered::doc_short()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for BlockBuffered::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for BlockBuffered::name_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for BlockBuffered::name_negated()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for BlockBuffered::update()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for BlockBuffered::{footer}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for BlockBuffered::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ByteOffset
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ByteOffset::doc_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ByteOffset::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ByteOffset::name_negated()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ByteOffset::{footer}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ByteOffset::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Context
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Context::doc_category()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Context::doc_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Context::doc_short()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Context::doc_variable()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Context::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Context::name_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Context::name_short()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Context::update()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Context::{footer}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Context::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ContextSeparator
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ContextSeparator::doc_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ContextSeparator::doc_variable()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ContextSeparator::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ContextSeparator::{footer}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for ContextSeparator::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for DfaSizeLimit
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for DfaSizeLimit::doc_category()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for DfaSizeLimit::doc_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for DfaSizeLimit::doc_short()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for DfaSizeLimit::doc_variable()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for DfaSizeLimit::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for DfaSizeLimit::name_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for DfaSizeLimit::update()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for DfaSizeLimit::{footer}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for DfaSizeLimit::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Encoding
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Encoding::completion_type()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Encoding::doc_variable()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Encoding::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Encoding::{footer}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Encoding::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Files
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Files::doc_category()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Files::doc_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Files::doc_short()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Files::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Files::name_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Files::update()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Files::{footer}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Files::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for FilesWithMatches
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for FilesWithMatches::doc_category()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for FilesWithMatches::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for FilesWithMatches::update()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for FilesWithMatches::{footer}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for FilesWithMatches::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Glob
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Glob::doc_category()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Glob::doc_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Glob::doc_short()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Glob::doc_variable()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Glob::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Glob::name_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Glob::name_short()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Glob::update()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Glob::{footer}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Glob::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for GlobCaseInsensitive
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for GlobCaseInsensitive::doc_category()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for GlobCaseInsensitive::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for GlobCaseInsensitive::update()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for GlobCaseInsensitive::{footer}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for GlobCaseInsensitive::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Heading
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for Heading::doc_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for HyperlinkFormat
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for HyperlinkFormat::doc_category()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for HyperlinkFormat::doc_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for HyperlinkFormat::doc_short()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for HyperlinkFormat::doc_variable()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for HyperlinkFormat::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for HyperlinkFormat::name_long()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for HyperlinkFormat::update()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for HyperlinkFormat::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for IGlob
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for IGlob::doc_category()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for IGlob::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for IGlob::update()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for IGlob::{footer}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for IGlob::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for JSON
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for JSON::doc_category()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for JSON::is_switch()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::impl Flag for JSON::{header}
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::import.1
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::import.2
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::import.3
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::import.4
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::import.5
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.101
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.102
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.11
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.12
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.17
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.18
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.23
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.24
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.29
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.30
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.35
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.36
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.41
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.42
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.47
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.48
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.5
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.53
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.54
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.59
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.6
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.60
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.65
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.66
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.71
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.72
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.77
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.78
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.83
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.84
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.89
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.90
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.95
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::struct.96
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_block_buffered()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_context()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_dfa_size_limit()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_files()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_glob()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_hyperlink_format()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_invert_match()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_max_columns()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_multiline()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_no_ignore_files()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_no_pcre2_unicode()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_only_matching()
+ripgrep	9d738ad0c009	crates/core/flags/defs.rs::test_pre_glob()
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs::const.1
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs::const.2
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs::format_short_columns()
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs::generate_long()
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs::generate_long_flag()
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs::generate_short()
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs::generate_short_flag()
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs::import.1
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs::import.2
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs::macro.1
+ripgrep	9d738ad0c009	crates/core/flags/doc/help.rs::remove_roff()
+ripgrep	9d738ad0c009	crates/core/flags/doc/man.rs
+ripgrep	9d738ad0c009	crates/core/flags/doc/man.rs::const.1
+ripgrep	9d738ad0c009	crates/core/flags/doc/man.rs::generate()
+ripgrep	9d738ad0c009	crates/core/flags/doc/man.rs::generate_flag()
+ripgrep	9d738ad0c009	crates/core/flags/doc/man.rs::import.1
+ripgrep	9d738ad0c009	crates/core/flags/doc/man.rs::import.2
+ripgrep	9d738ad0c009	crates/core/flags/doc/man.rs::macro.1
+ripgrep	9d738ad0c009	crates/core/flags/doc/man.rs::macro.2
+ripgrep	9d738ad0c009	crates/core/flags/doc/mod.rs
+ripgrep	9d738ad0c009	crates/core/flags/doc/mod.rs::help
+ripgrep	9d738ad0c009	crates/core/flags/doc/mod.rs::man
+ripgrep	9d738ad0c009	crates/core/flags/doc/mod.rs::render_custom_markup()
+ripgrep	9d738ad0c009	crates/core/flags/doc/mod.rs::version
+ripgrep	9d738ad0c009	crates/core/flags/doc/version.rs
+ripgrep	9d738ad0c009	crates/core/flags/doc/version.rs::compile_cpu_features()
+ripgrep	9d738ad0c009	crates/core/flags/doc/version.rs::features()
+ripgrep	9d738ad0c009	crates/core/flags/doc/version.rs::generate_digits()
+ripgrep	9d738ad0c009	crates/core/flags/doc/version.rs::generate_long()
+ripgrep	9d738ad0c009	crates/core/flags/doc/version.rs::generate_short()
+ripgrep	9d738ad0c009	crates/core/flags/doc/version.rs::import.1
+ripgrep	9d738ad0c009	crates/core/flags/doc/version.rs::runtime_cpu_features()
+ripgrep	9d738ad0c009	crates/core/flags/doc/version.rs::sign()
+ripgrep	9d738ad0c009	crates/core/flags/mod.rs
+ripgrep	9d738ad0c009	crates/core/flags/mod.rs::Flag
+ripgrep	9d738ad0c009	crates/core/flags/mod.rs::Flag::doc_category()
+ripgrep	9d738ad0c009	crates/core/flags/parse.rs
+ripgrep	9d738ad0c009	crates/core/main.rs
+ripgrep	9d738ad0c009	crates/core/main.rs::eprint_nothing_searched()
+ripgrep	9d738ad0c009	crates/core/main.rs::files_parallel()
+ripgrep	9d738ad0c009	crates/core/main.rs::flags
+ripgrep	9d738ad0c009	crates/core/main.rs::generate()
+ripgrep	9d738ad0c009	crates/core/main.rs::haystack
+ripgrep	9d738ad0c009	crates/core/main.rs::import.1
+ripgrep	9d738ad0c009	crates/core/main.rs::import.2
+ripgrep	9d738ad0c009	crates/core/main.rs::import.3
+ripgrep	9d738ad0c009	crates/core/main.rs::logger
+ripgrep	9d738ad0c009	crates/core/main.rs::main()
+ripgrep	9d738ad0c009	crates/core/main.rs::messages
+ripgrep	9d738ad0c009	crates/core/main.rs::print_stats()
+ripgrep	9d738ad0c009	crates/core/main.rs::run()
+ripgrep	9d738ad0c009	crates/core/main.rs::search
+ripgrep	9d738ad0c009	crates/core/main.rs::search()
+ripgrep	9d738ad0c009	crates/core/main.rs::search_parallel()
+ripgrep	9d738ad0c009	crates/core/main.rs::special()
+ripgrep	9d738ad0c009	crates/core/main.rs::static.1
+ripgrep	9d738ad0c009	crates/core/main.rs::types()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::Extractor
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::Extractor::limit_class
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::Extractor::limit_literal_len
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::Extractor::limit_repeat
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::Extractor::limit_total
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::Extractor::{footer}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::Extractor::{header}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::InnerLiterals
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::InnerLiterals::seq
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::InnerLiterals::{footer}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::InnerLiterals::{header}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::TSeq
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::TSeq::prefix
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::TSeq::seq
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::TSeq::{footer}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::TSeq::{header}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::class_over_limit_bytes()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::class_over_limit_unicode()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::cross()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::enforce_literal_len()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::extract()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::extract_alternation()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::extract_class_bytes()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::extract_class_unicode()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::extract_concat()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::extract_repetition()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::extract_untagged()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::new()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::union()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::{footer}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl Extractor::{header}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl FromIterator<Literal> for TSeq
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl FromIterator<Literal> for TSeq::from_iter()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl FromIterator<Literal> for TSeq::{footer}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl FromIterator<Literal> for TSeq::{header}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl InnerLiterals
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl InnerLiterals::new()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl InnerLiterals::none()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl InnerLiterals::one_regex()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl InnerLiterals::{footer}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl InnerLiterals::{header}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::choose()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::cross_forward()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::dedup()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::empty()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::has_poisonous_literal()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::infinite()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::is_empty()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::is_exact()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::is_finite()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::is_good()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::is_inexact()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::is_really_good()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::keep_first_bytes()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::len()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::literals()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::make_inexact()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::make_infinite()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::make_not_prefix()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::max_cross_len()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::max_literal_len()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::max_union_len()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::min_literal_len()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::new()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::push()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::singleton()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::sort()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::union()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::{footer}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::impl TSeq::{header}
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::import.1
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::import.2
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::E()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::I()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::anything()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::case_insensitive_alternation()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::class()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::e()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::exact()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::heuristics()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::import.1
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::inexact()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::literal()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::look()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::optimize()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::repetition()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::seq()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::various()
+ripgrep	9d738ad0c009	crates/regex/src/literal.rs::mod tests::{header}
+ripgrep	9d738ad0c009	tests/util.rs
+ripgrep	9d738ad0c009	tests/util.rs::impl TestCommand
+ripgrep	9d738ad0c009	tests/util.rs::impl TestCommand::pipe()
+ripgrep	9d738ad0c009	tests/util.rs::impl TestCommand::stdout()
