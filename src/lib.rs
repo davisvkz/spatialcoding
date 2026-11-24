@@ -17,6 +17,7 @@ pub mod highlight;
 pub mod input;
 pub mod layout;
 pub mod importers;
+pub mod model;
 pub mod namespaces;
 pub mod nodes;
 pub mod search;

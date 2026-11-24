@@ -7,6 +7,10 @@ use egui::{Color32, Pos2, Rect};
 use tree_sitter::Node;
 
 use crate::analysis::cst::parse_tree;
+use crate::analysis::scopes::{
+    BlockKind, MAX_BLOCKS, MAX_DEPTH, callable_initializer, declaration, is_body, name_node,
+    statement_label,
+};
 use crate::analysis::dependencies::LineSpan;
 use crate::edges::edge_store::NameSpan;
 use crate::nodes::file_node::FileNode;
@@ -74,24 +78,14 @@ impl CanvasMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BlockKind {
-    Type,
-    Callable,
-    Value,
-    Statement,
-}
-
-impl BlockKind {
-    fn color(self) -> Color32 {
-        let (r, g, b) = match self {
-            Self::Type => (206, 168, 93),
-            Self::Callable => (113, 160, 231),
-            Self::Value => (185, 141, 219),
-            Self::Statement => (104, 178, 171),
-        };
-        Color32::from_rgb(r, g, b)
-    }
+fn block_color(kind: BlockKind) -> Color32 {
+    let (r, g, b) = match kind {
+        BlockKind::Type => (206, 168, 93),
+        BlockKind::Callable => (113, 160, 231),
+        BlockKind::Value => (185, 141, 219),
+        BlockKind::Statement => (104, 178, 171),
+    };
+    Color32::from_rgb(r, g, b)
 }
 
 struct Block {
@@ -157,107 +151,6 @@ impl Block {
         }
     }
 }
-
-fn binding(node: Node<'_>) -> Option<Node<'_>> {
-    let first = node.named_child(0)?;
-    (node.named_child_count() == 1 && first.kind() == "variable_declarator").then_some(first)
-}
-
-fn name_node(node: Node<'_>) -> Option<Node<'_>> {
-    let name = match node.kind() {
-        "impl_item" => node.child_by_field_name("type"),
-        "lexical_declaration" | "variable_declaration" => {
-            binding(node)?.child_by_field_name("name")
-        }
-        _ => node.child_by_field_name("name"),
-    }?;
-    Some(name)
-}
-
-fn callable_initializer(node: Node<'_>) -> Option<Node<'_>> {
-    binding(node)?.child_by_field_name("value").filter(|n| {
-        matches!(
-            n.kind(),
-            "arrow_function" | "function_expression" | "generator_function"
-        )
-    })
-}
-
-fn declaration(node: Node<'_>) -> Option<(BlockKind, &'static str)> {
-    use BlockKind::*;
-    Some(match node.kind() {
-        "class_declaration" | "abstract_class_declaration" | "class_definition" => (Type, "class"),
-        "struct_item" => (Type, "struct"),
-        "impl_item" => (Type, "impl"),
-        "trait_item" => (Type, "trait"),
-        "interface_declaration" => (Type, "interface"),
-        "enum_item" | "enum_declaration" => (Type, "enum"),
-        "mod_item" | "internal_module" => (Type, "module"),
-        "type_item" | "type_alias_declaration" | "type_declaration" => (Type, "type"),
-        "method_definition" | "method_signature" | "method_declaration" => (Callable, "method"),
-        "function_item"
-        | "function_signature_item"
-        | "function_declaration"
-        | "function_definition"
-        | "generator_function_declaration"
-        | "function_signature" => {
-            let member = node.parent().and_then(|p| p.parent()).is_some_and(|p| {
-                matches!(p.kind(), "impl_item" | "trait_item" | "class_definition")
-            });
-            (Callable, if member { "method" } else { "function" })
-        }
-        "lexical_declaration" | "variable_declaration" if callable_initializer(node).is_some() => {
-            (Callable, "function")
-        }
-        "public_field_definition"
-        | "field_definition"
-        | "field_declaration"
-        | "property_signature" => (Value, "field"),
-        "enum_variant" | "enum_assignment" => (Value, "variant"),
-        "const_item" | "static_item" | "const_declaration" | "var_declaration" => (Value, "value"),
-        _ => return None,
-    })
-}
-
-fn is_body(kind: &str) -> bool {
-    matches!(
-        kind,
-        "source_file"
-            | "program"
-            | "module"
-            | "block"
-            | "statement_list"
-            | "statement_block"
-            | "class_body"
-            | "interface_body"
-            | "enum_body"
-            | "declaration_list"
-            | "field_declaration_list"
-            | "enum_variant_list"
-            | "match_block"
-            | "switch_body"
-            | "switch_case"
-            | "switch_default"
-    )
-}
-
-fn statement_label(kind: &str) -> &'static str {
-    match kind {
-        "let_declaration"
-        | "lexical_declaration"
-        | "variable_declaration"
-        | "short_var_declaration" => "binding",
-        "return_statement" | "return_expression" => "return",
-        "if_expression" | "if_statement" | "elif_clause" => "if",
-        "match_expression" | "switch_statement" | "expression_switch_statement" => "match",
-        "for_expression" | "for_statement" | "for_in_statement" | "while_statement"
-        | "while_expression" | "loop_expression" => "loop",
-        _ => "statement",
-    }
-}
-
-const MAX_BLOCKS: usize = 8_000;
-const MAX_DEPTH: usize = 64;
 
 struct FileBlocks(Vec<Block>);
 
@@ -850,7 +743,7 @@ fn paint_card(
     if !rect.is_positive() || !painter.clip_rect().intersects(rect) || rect.height() < 2.0 {
         return;
     }
-    let color = block.kind.color();
+    let color = block_color(block.kind);
     let border = if active {
         Color32::from_rgb(255, 210, 105)
     } else {
@@ -949,6 +842,39 @@ mod tests {
         let short = Tiles::new(&blocks.0, 2);
         assert!(short.0[1].is_positive());
         assert!(!short.0[2].is_positive() && !short.0[3].is_positive());
+    }
+
+    /// Every tile the semantic canvas draws for a declaration has a construct
+    /// in the model, on the same line and with the same word: the canvas and
+    /// the model read the same declarations.
+    #[test]
+    fn every_declared_block_has_a_construct_on_its_line() {
+        use crate::analysis::scopes::extract;
+
+        let rust = "use a::b;\n/// Doc.\n#[derive(Debug)]\npub struct S {\n    x: u8,\n}\n\nimpl S {\n    pub fn f(&self) -> u8 {\n        let y = 1;\n        y\n    }\n    const N: u8 = 2;\n}\n\ntrait T {\n    fn g(&self);\n}\n\nenum E {\n    A,\n    B { z: u8 },\n}\n\nmod m {\n    pub fn h() {}\n}\n\ntype Alias = u8;\nconst C: u8 = 3;\nstatic D: u8 = 4;\n";
+        let ts = "export class A {\n  x = 1;\n  m(): void {}\n}\nexport interface I { p: string }\nexport const f = () => {\n  return 1;\n};\nenum K { P }\ntype Q = string;\n";
+        let py = "class A:\n    def m(self):\n        pass\n\ndef f():\n    pass\n";
+        for (path, source) in [("lib.rs", rust), ("a.ts", ts), ("a.py", py)] {
+            let blocks = FileBlocks::parse(Path::new(path), source);
+            let constructs = extract(Path::new(path), source);
+            let mut declared = 0;
+            for block in blocks.0.iter().filter(|b| b.kind != BlockKind::Statement) {
+                declared += 1;
+                fn word(label: &'static str) -> &'static str {
+                    if matches!(label, "const" | "static") { "value" } else { label }
+                }
+                assert!(
+                    constructs.iter().any(|c| c.decl_line == block.start
+                        && c.parent.is_some()
+                        && word(c.kind.label()) == block.label),
+                    "{path}: no construct for {} `{}` on line {}",
+                    block.label,
+                    block.name,
+                    block.start
+                );
+            }
+            assert!(declared >= 3, "{path}: the fixture should declare something");
+        }
     }
 
     #[test]
