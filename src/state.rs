@@ -109,6 +109,8 @@ pub struct AppState {
     pub relations: crate::analysis::relations::RelationIndex,
     /// The edge revision and the files' texts `relations` was built from.
     pub relations_stamp: Option<(u64, u64)>,
+    /// The trace tray, when it is open.
+    pub trace: Option<crate::trace::TraceState>,
     /// A direction the Dependency Edges panel's Trace should show next.
     pub trace_request: Option<crate::ui::edges_panel::TraceDirection>,
     /// Files were opened or removed since the last layout; with Auto Layout
@@ -570,6 +572,7 @@ impl Default for AppState {
             constructs: Default::default(),
             relations: Default::default(),
             relations_stamp: None,
+            trace: None,
             trace_request: None,
             layout_dirty: false,
             changes: Default::default(),

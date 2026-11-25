@@ -1427,9 +1427,9 @@ fn package_ghosts_are_the_top_level_constructs_in_their_own_hue() {
 }
 
 #[test]
-fn resting_on_a_block_shows_the_context_bar_and_callers_opens_the_incoming_trace() {
+fn resting_on_a_block_shows_the_context_bar_and_callers_opens_the_trace_tray() {
     use spatialcoding::canvas::semantic::CanvasMode;
-    use spatialcoding::state::RightPanel;
+    use spatialcoding::trace::Direction;
 
     let fx = fixture();
     let path = fx.path("src/scopes.ts");
@@ -1466,7 +1466,7 @@ fn resting_on_a_block_shows_the_context_bar_and_callers_opens_the_incoming_trace
     }
     assert!(app.query_by_label("Callers").is_none());
 
-    // Rest again and press Callers: the method is selected and the Trace shows who uses it.
+    // Rest again and press Callers: the method is selected and the tray reads who uses it.
     app.input_mut().events.push(egui::Event::PointerMoved(read));
     for _ in 0..40 {
         app.step();
@@ -1477,15 +1477,13 @@ fn resting_on_a_block_shows_the_context_bar_and_callers_opens_the_incoming_trace
     }
     let state = app.app_state();
     assert_eq!(state.selection.symbols()[0].span.start, 1, "the method `read` is selected");
-    assert_eq!(state.right_panel, Some(RightPanel::DependencyEdges));
-    assert!(state.trace_request.is_none(), "the panel took the request");
-    assert!(
-        app.get_by_label("Incoming").toggled().is_some_and(|t| t == egui::accesskit::Toggled::True),
-        "Callers means incoming links"
-    );
+    let trace = state.trace.as_ref().expect("the tray is open");
+    assert_eq!(trace.direction(), Direction::Callers);
+    assert!(trace.primary().as_str().ends_with("read()"), "the tray is about the method: {}", trace.primary());
+    assert!(state.trace_request.is_none() && state.right_panel.is_none(), "the Dependency Edges panel is left alone");
     assert!(app.query_by_label("Callers").is_none(), "the bar closes after a choice");
 
-    // Dependencies is the other way: outgoing.
+    // Dependencies is the other way.
     app.input_mut().events.push(egui::Event::PointerMoved(Pos2::new(canvas.right() - 5.0, canvas.bottom() - 5.0)));
     for _ in 0..5 {
         app.step();
@@ -1498,14 +1496,14 @@ fn resting_on_a_block_shows_the_context_bar_and_callers_opens_the_incoming_trace
     for _ in 0..5 {
         app.step();
     }
-    assert!(
-        app.get_by_label("Outgoing").toggled().is_some_and(|t| t == egui::accesskit::Toggled::True),
-        "Dependencies means outgoing links"
-    );
+    let trace = app.app_state().trace.as_ref().expect("the tray stays open");
+    assert_eq!(trace.direction(), Direction::Dependencies);
+    // The method was already selected, which the bar toggles: the tray is still about the method.
+    assert!(trace.primary().as_str().ends_with("read()"), "{}", trace.primary());
 }
 
 #[test]
-fn explore_selects_the_block_and_brings_it_to_the_middle_without_zooming() {
+fn explore_selects_the_block_and_opens_the_tray_on_it_without_zooming() {
     use spatialcoding::canvas::semantic::CanvasMode;
 
     let fx = fixture();
@@ -1524,20 +1522,15 @@ fn explore_selects_the_block_and_brings_it_to_the_middle_without_zooming() {
     for _ in 0..40 {
         app.step();
     }
-    let card = app.app_state().hover_bar.target.as_ref().expect("the bar is up").card;
-    let world = app.app_state().viewport.screen_to_world(card.center());
     app.get_by_label("Explore").click();
     for _ in 0..5 {
         app.step();
     }
     assert_eq!(app.app_state().selection.symbols()[0].span.start, 1);
     assert_eq!(app.app_state().viewport.zoom, zoom);
-    let now = app.app_state().viewport.world_to_screen(world);
-    assert!(
-        (now - canvas.center()).length() < 1.0,
-        "the block's card moved to the middle: {now:?} vs {:?}",
-        canvas.center()
-    );
+    let trace = app.app_state().trace.as_ref().expect("the tray is open on the block");
+    assert!(trace.primary().as_str().ends_with("read()"), "{}", trace.primary());
+    assert!(app.app_state().canvas_rect.height() < canvas.height(), "the tray takes room from the canvas");
 }
 
 /// The wires drawn this frame: the cubic curves (points, width) and the long

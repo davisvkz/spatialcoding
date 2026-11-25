@@ -812,15 +812,8 @@ impl SpatialCodingApp {
         self.state.selection.select_symbol(id, target.symbol.clone(), false);
         ui::symbol_pins::pin(Some(ctx), &mut self.state, id, name.line, name.start_byte, false);
         match action {
-            BarAction::Explore => workspace::center_on_screen_point(&mut self.state, target.card.center()),
-            BarAction::Callers | BarAction::Dependencies => {
-                self.state.trace_request = Some(if action == BarAction::Callers {
-                    ui::edges_panel::TraceDirection::Incoming
-                } else {
-                    ui::edges_panel::TraceDirection::Outgoing
-                });
-                self.state.right_panel = Some(crate::state::RightPanel::DependencyEdges);
-            }
+            BarAction::Explore | BarAction::Callers => open_trace_on_symbol(&mut self.state, id, name.line, crate::trace::Direction::Callers),
+            BarAction::Dependencies => open_trace_on_symbol(&mut self.state, id, name.line, crate::trace::Direction::Dependencies),
         }
         self.state.hover_bar = Default::default();
         ctx.request_repaint();
@@ -1761,7 +1754,7 @@ impl eframe::App for SpatialCodingApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(350));
         }
         crate::workspace::poll_lsp(&mut self.state);
-        if self.state.canvas_mode() != CanvasMode::Classic {
+        if self.state.canvas_mode() != CanvasMode::Classic || self.state.trace.is_some() {
             crate::workspace::refresh_relations(&mut self.state);
         }
         // Syntax trees parsed in the background: take in the finished ones.
@@ -1821,6 +1814,8 @@ impl eframe::App for SpatialCodingApp {
             ui::sidebar_left::draw_sidebar_left(ctx, &mut self.state, &mut self.file_tree);
             ui::sidebar_right::draw_sidebar_right(ctx, &mut self.state);
         }
+
+        ui::trace_tray::draw(ctx, &mut self.state, &mut self.highlighter);
 
         egui::CentralPanel::default()
             .frame(
@@ -2443,6 +2438,14 @@ fn port_color(style: &crate::edges::style::EdgeStyleConfig, port: &Port) -> egui
         color.lerp_to_gamma(egui::Color32::WHITE, 0.35)
     } else {
         color
+    }
+}
+
+/// Opens the trace tray on the construct declared on `line` of node `node`:
+/// the block the hover bar is on, selected or not.
+fn open_trace_on_symbol(state: &mut AppState, node: u64, line: usize, direction: crate::trace::Direction) {
+    if let Some(key) = crate::trace::actions::construct_at(state, node, line) {
+        crate::trace::actions::open(state, key, direction);
     }
 }
 
