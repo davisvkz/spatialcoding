@@ -134,6 +134,13 @@ fn add_file_node(state: &mut AppState, path: &Path, content: String) -> u64 {
         (count / GRID_COLUMNS) as f32 * GRID_STEP.y,
     );
     let file_id = state.node_store.add_file(path.to_path_buf(), content, position);
+    // A file the user placed before comes back where they put it.
+    if let Some(pinned) = state.pins.get(path)
+        && let Some(node) = state.node_store.get_file_mut(file_id)
+    {
+        node.position = pinned;
+        node.pinned = true;
+    }
     let files = &state.settings.files;
     if files.collapse_long
         && let Some(node) = state.node_store.get_file_mut(file_id)
@@ -340,6 +347,34 @@ pub fn apply_layout_keeping_selection(state: &mut AppState) {
             *focus += delta;
         }
     }
+}
+
+/// Pins what the user moved: a file where it is, or every file of a folder
+/// (a folder moves its files). The position goes into the project's pins.
+pub fn pin_moved(state: &mut AppState, id: u64) {
+    let ids: Vec<u64> = if state.node_store.get_file(id).is_some() {
+        vec![id]
+    } else if let Some(folder) = state.node_store.get_folder(id) {
+        let path = folder.path.clone();
+        state.node_store.file_nodes.values().filter(|file| file.path.starts_with(&path)).map(|file| file.id).collect()
+    } else {
+        return;
+    };
+    for id in ids {
+        if let Some(file) = state.node_store.get_file_mut(id) {
+            file.pinned = true;
+            state.pins.pin(&file.path, file.position);
+        }
+    }
+}
+
+/// Forgets every position the user gave and lays the files out again.
+pub fn reset_manual_positions(state: &mut AppState) {
+    state.pins.clear();
+    for file in state.node_store.file_nodes.values_mut() {
+        file.pinned = false;
+    }
+    apply_layout_keeping_selection(state);
 }
 
 /// Reads the relations between constructs from the edges, again only when the

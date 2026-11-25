@@ -56,6 +56,29 @@ impl Item {
     }
 }
 
+/// The order the layout visits and ties are broken in: files before folders
+/// (as `Item` compares), then by **path**, not by node id. Ids follow the order
+/// the files were opened in, so ordering by them would make the same files
+/// lay out differently depending on how they were opened.
+struct Order(HashMap<Item, u32>);
+
+impl Order {
+    fn new(nodes: &NodeStore) -> Self {
+        let mut keyed: Vec<(bool, &std::path::Path, Item)> = nodes
+            .file_nodes
+            .values()
+            .map(|file| (false, file.path.as_path(), Item::File(file.id)))
+            .chain(nodes.folder_nodes.values().map(|folder| (true, folder.path.as_path(), Item::Folder(folder.id))))
+            .collect();
+        keyed.sort_by(|a, b| (a.0, a.1, a.2.id()).cmp(&(b.0, b.1, b.2.id())));
+        Self(keyed.into_iter().enumerate().map(|(rank, (_, _, item))| (item, rank as u32)).collect())
+    }
+
+    fn of(&self, item: Item) -> u32 {
+        self.0.get(&item).copied().unwrap_or(u32::MAX)
+    }
+}
+
 /// One level of the folder tree: the top level (`None`) or a folder.
 type Group = Option<u64>;
 
@@ -85,6 +108,7 @@ struct Context<'a> {
     /// Revealed files of each collapsed card.
     revealed: &'a HashMap<u64, Vec<u64>>,
     connectivity: &'a Connectivity,
+    order: &'a Order,
 }
 
 /// What the edges say about the items of one folder tree.
@@ -113,7 +137,21 @@ fn feeds_layout(edge: &Edge) -> bool {
     edge.kind != EdgeKind::Barrel && edge.change != EdgeChange::Deleted
 }
 
+/// Lays the files out and puts the ones the user pinned back where they put
+/// them. A pinned file still takes its place in the layout (it is counted and
+/// sized like any other); only its final position is the user's.
 pub fn apply_layout(nodes: &mut NodeStore, edges: &EdgeStore, settings: &LayoutSettings) {
+    let pinned: Vec<(u64, egui::Pos2)> =
+        nodes.file_nodes.values().filter(|file| file.pinned).map(|file| (file.id, file.position)).collect();
+    lay_out(nodes, edges, settings);
+    for (id, position) in pinned {
+        if let Some(file) = nodes.get_file_mut(id) {
+            file.position = position;
+        }
+    }
+}
+
+fn lay_out(nodes: &mut NodeStore, edges: &EdgeStore, settings: &LayoutSettings) {
     if nodes.file_nodes.is_empty() {
         return;
     }
@@ -128,8 +166,9 @@ pub fn apply_layout(nodes: &mut NodeStore, edges: &EdgeStore, settings: &LayoutS
     let collapsed = |fid: u64| nodes.layout_collapsed(fid);
     // Revealed files of each card, in a stable order.
     let mut revealed: HashMap<u64, Vec<u64>> = HashMap::new();
+    let order = Order::new(nodes);
     let mut revealed_ids: Vec<u64> = nodes.view.revealed_files.iter().copied().collect();
-    revealed_ids.sort();
+    revealed_ids.sort_by_key(|&id| order.of(Item::File(id)));
     for file in revealed_ids {
         if let Some(card) = nodes.layout_card(file) {
             revealed.entry(card).or_default().push(file);
@@ -246,7 +285,7 @@ pub fn apply_layout(nodes: &mut NodeStore, edges: &EdgeStore, settings: &LayoutS
     for group in groups {
         let items = &children[&group];
         let item_edges = group_edges.get(&group).unwrap_or(&empty);
-        layout_group(group, items, item_edges, Context { nodes, settings, revealed: &revealed, connectivity: &connectivity }, &mut placement);
+        layout_group(group, items, item_edges, Context { nodes, settings, revealed: &revealed, connectivity: &connectivity, order: &order }, &mut placement);
     }
 
     // Top-down: absolute positions.
@@ -276,7 +315,7 @@ pub fn apply_layout(nodes: &mut NodeStore, edges: &EdgeStore, settings: &LayoutS
                     for &file in revealed.get(&id).map(Vec::as_slice).unwrap_or(&[]) {
                         if let Some(node) = nodes.get_file_mut(file) {
                             node.position = Pos2::new(pos.x, y);
-                            y += node.world_rect(settings.node_width, settings.font_size).height() + REVEALED_GAP;
+                            y += node.size(settings.node_width, settings.font_size).y + REVEALED_GAP;
                         }
                     }
                 }
@@ -295,22 +334,23 @@ fn layout_group(
     cx: Context<'_>,
     placement: &mut Placement,
 ) {
-    let Context { nodes, settings, revealed, connectivity } = cx;
+    let Context { nodes, settings, revealed, connectivity, order } = cx;
     if items.is_empty() {
         placement.sizes.insert(group, Vec2::ZERO);
         return;
     }
-    // The order the items were collected in depends on hash maps: sort them,
-    // so the same project always gets the same layout.
+    // The order the items were collected in depends on hash maps: sort them
+    // by path, so the same files always get the same layout, however they
+    // were opened.
     let mut items = items.to_vec();
-    items.sort();
+    items.sort_by_key(|&item| order.of(item));
     let items = items.as_slice();
     let pad = settings.folder_padding;
     let size_of = |item: Item, sizes: &HashMap<Group, Vec2>| -> Vec2 {
         match item {
             Item::File(id) => nodes
                 .get_file(id)
-                .map(|n| n.world_rect(settings.node_width, settings.font_size).size())
+                .map(|n| n.size(settings.node_width, settings.font_size))
                 .unwrap_or(Vec2::new(settings.node_width, 100.0)),
             Item::Folder(id) if nodes.layout_collapsed(id) => {
                 // The card, then its revealed files stacked under it.
@@ -318,7 +358,7 @@ fn layout_group(
                     files.iter().fold(COLLAPSED_FOLDER_SIZE, |acc, &f| {
                         let size = nodes
                             .get_file(f)
-                            .map(|n| n.world_rect(settings.node_width, settings.font_size).size())
+                            .map(|n| n.size(settings.node_width, settings.font_size))
                             .unwrap_or(Vec2::ZERO);
                         Vec2::new(acc.x.max(size.x), acc.y + REVEALED_GAP + size.y)
                     })
@@ -339,7 +379,7 @@ fn layout_group(
     let islands = islands(items, item_edges, &connectivity.open);
     let arrange = |stack_folders: bool, max_columns: usize| -> Vec<Vec<Item>> {
         let edges = item_edges;
-        let ranks = rank_items(items, edges, stack_folders);
+        let ranks = rank_items(items, edges, stack_folders, order);
         let last = max_columns - 1;
         // Islands come after the columns of what connects to the project.
         let first_island = items
@@ -358,7 +398,7 @@ fn layout_group(
             columns[column_of(item)].push(item);
         }
         for column in &mut columns {
-            sort_column(column, settings.sort, |it| connectivity.degrees.get(&it).copied().unwrap_or_default().score());
+            sort_column(column, settings.sort, |it| (connectivity.degrees.get(&it).copied().unwrap_or_default().score(), order.of(it)));
         }
         if settings.barycenter {
             order_by_barycenter(&mut columns, edges);
@@ -599,15 +639,15 @@ fn islands(items: &[Item], item_edges: &HashSet<(Item, Item)>, open: &HashSet<It
 /// source's column instead of the next one, and an edge from a folder to a
 /// file does not rank the file at all, so what a folder merely uses stays
 /// beside the files that use the folders (v2's compact look).
-fn rank_items(items: &[Item], item_edges: &HashSet<(Item, Item)>, stack_folders: bool) -> HashMap<Item, usize> {
+fn rank_items(items: &[Item], item_edges: &HashSet<(Item, Item)>, stack_folders: bool, order: &Order) -> HashMap<Item, usize> {
     let mut ordered: Vec<Item> = items.to_vec();
-    ordered.sort();
+    ordered.sort_by_key(|&item| order.of(item));
     let mut out: HashMap<Item, Vec<Item>> = HashMap::new();
     for &(a, b) in item_edges {
         out.entry(a).or_default().push(b);
     }
     for targets in out.values_mut() {
-        targets.sort();
+        targets.sort_by_key(|&item| order.of(item));
         targets.dedup();
     }
 
@@ -665,11 +705,12 @@ fn rank_items(items: &[Item], item_edges: &HashSet<(Item, Item)>, stack_folders:
     rank
 }
 
-/// Orders a column by `score` (how connected an item is), and by id among
-/// equal ones. Desc puts the most connected on top; Alt and Alt Rev deal the
-/// sorted items out alternately; Off keeps the order the items came in.
-fn sort_column(column: &mut [Item], mode: SortMode, score: impl Fn(Item) -> u32) {
-    let key = |it: &Item| (score(*it), it.id());
+/// Orders a column by a key `(score, order)`: how connected an item is, and
+/// the order of its path among equal ones. Desc puts the most connected on
+/// top; Alt and Alt Rev deal the sorted items out alternately; Off keeps the
+/// order the items came in.
+fn sort_column(column: &mut [Item], mode: SortMode, score: impl Fn(Item) -> (u32, u32)) {
+    let key = |it: &Item| score(*it);
     match mode {
         SortMode::Asc => column.sort_by_key(key),
         SortMode::Desc => column.sort_by_key(|it| std::cmp::Reverse(key(it))),
@@ -707,6 +748,10 @@ fn order_by_barycenter(columns: &mut [Vec<Item>], item_edges: &HashSet<(Item, It
                     })
                     .copied()
                     .collect();
+                // The edges come out of a hash set in any order, and a float
+                // sum depends on its order: sum them sorted.
+                let mut ns = ns;
+                ns.sort_by(f32::total_cmp);
                 let key = if ns.is_empty() { i as f32 } else { ns.iter().sum::<f32>() / ns.len() as f32 };
                 (it, key)
             })
@@ -1206,6 +1251,92 @@ mod tests {
         assert_eq!(degrees(0, 0, 0, 1), 1);
         // An edge between siblings counts in both of its ends' totals and in its sibling counters.
         assert_eq!(degrees(1, 0, 1, 0), 7);
+    }
+
+    /// The position of every file of a project opened in `order`, by path.
+    /// The edges are between paths (a few of them in a cycle), so they are the
+    /// same whatever ids the files get.
+    fn laid_out(paths: &[String], order: &[usize], settings: &LayoutSettings) -> BTreeMap<String, (f32, f32)> {
+        let reordered: Vec<&str> = order.iter().map(|&i| paths[i].as_str()).collect();
+        // Files of different heights (by their name, not by when they open),
+        // so the sums of heights are not all of equal terms.
+        let mut nodes = NodeStore::default();
+        let mut ids = Vec::new();
+        for path in &reordered {
+            let path_buf = PathBuf::from(path);
+            let dir = path_buf.parent().unwrap().to_path_buf();
+            if !nodes.folder_nodes.values().any(|f| f.path == dir) {
+                nodes.add_folder(dir, 0);
+            }
+            let lines = path.bytes().map(usize::from).sum::<usize>() % 9 + 1;
+            ids.push(nodes.add_file(path_buf, "x\n".repeat(lines), UNPLACED));
+        }
+        let id_of = |path: &str| ids[reordered.iter().position(|p| *p == path).unwrap()];
+        let mut edges = EdgeStore::default();
+        let mut again = Xorshift(5);
+        for _ in 0..50 {
+            let (a, b) = (again.next(paths.len()), again.next(paths.len()));
+            if a != b {
+                edges.add(id_of(&paths[a]), id_of(&paths[b]), None);
+            }
+        }
+        apply_layout(&mut nodes, &edges, settings);
+        paths.iter().map(|p| (p.clone(), (pos(&nodes, id_of(p)).x, pos(&nodes, id_of(p)).y))).collect()
+    }
+
+    #[test]
+    fn where_the_files_start_does_not_change_the_layout() {
+        // The size of a node's rectangle is computed from its corners, which
+        // rounds differently far from the origin: the layout must not read it
+        // from there.
+        let paths: Vec<String> = (0..20).map(|i| format!("r/d{}/f{i}.rs", i % 3)).collect();
+        let run = |start: egui::Pos2| {
+            let mut nodes = NodeStore::default();
+            let mut ids = Vec::new();
+            for path in &paths {
+                let path_buf = PathBuf::from(path);
+                let dir = path_buf.parent().unwrap().to_path_buf();
+                if !nodes.folder_nodes.values().any(|f| f.path == dir) {
+                    nodes.add_folder(dir, 0);
+                }
+                let lines = path.bytes().map(usize::from).sum::<usize>() % 11 + 1;
+                ids.push(nodes.add_file(path_buf, "x\n".repeat(lines), start));
+            }
+            let mut edges = EdgeStore::default();
+            let mut again = Xorshift(3);
+            for _ in 0..25 {
+                let (a, b) = (again.next(ids.len()), again.next(ids.len()));
+                if a != b {
+                    edges.add(ids[a], ids[b], None);
+                }
+            }
+            apply_layout(&mut nodes, &edges, &settings(SortMode::Desc, VAlign::Center));
+            ids.iter().map(|&id| pos(&nodes, id)).collect::<Vec<_>>()
+        };
+        let at_origin = run(egui::pos2(0.0, 0.0));
+        assert_eq!(run(egui::pos2(123_456.7, -98_765.4)), at_origin);
+        assert_eq!(run(egui::pos2(-3.3, 4_321.9)), at_origin);
+    }
+
+    #[test]
+    fn the_same_files_opened_in_any_order_lay_out_the_same() {
+        let paths: Vec<String> = (0..30).map(|i| format!("r/d{}/f{i}.rs", i % 5)).collect();
+        let forward: Vec<usize> = (0..paths.len()).collect();
+        let backward: Vec<usize> = forward.iter().rev().copied().collect();
+        let mut shuffled = forward.clone();
+        let mut again = Xorshift(99);
+        for i in (1..shuffled.len()).rev() {
+            shuffled.swap(i, again.next(i + 1));
+        }
+        for sort in [SortMode::Off, SortMode::Asc, SortMode::Desc, SortMode::Alt, SortMode::AltRev] {
+            for barycenter in [false, true] {
+                let settings = LayoutSettings { barycenter, ..settings(sort, VAlign::Center) };
+                let expected = laid_out(&paths, &forward, &settings);
+                for order in [&backward, &shuffled] {
+                    assert_eq!(laid_out(&paths, order, &settings), expected, "{sort:?} barycenter={barycenter}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -19,6 +19,17 @@ pub fn draw_layout_panel(ui: &mut egui::Ui, state: &mut AppState) {
         // selected file stays where it is on screen.
         crate::workspace::apply_layout_keeping_selection(state);
     }
+    // What the user dragged stays where it was dropped, also across sessions.
+    let pinned = state.pins.len();
+    let reset = ui
+        .add_enabled(pinned > 0, egui::Button::new("Reset manual positions"))
+        .on_hover_text("Forget where you dragged files to and lay everything out again");
+    if reset.clicked() {
+        crate::workspace::reset_manual_positions(state);
+    }
+    if pinned > 0 {
+        ui.label(egui::RichText::new(format!("{pinned} file(s) keep the place you gave them.")).small().weak());
+    }
     if !state.layout_settings.auto_layout {
         ui.label(
             egui::RichText::new("Auto Layout is off: files keep their place until you apply a layout.")

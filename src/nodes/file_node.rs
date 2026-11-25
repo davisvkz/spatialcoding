@@ -31,6 +31,9 @@ pub struct FileNode {
     pub collapsed: bool,
     /// Lines shown while `collapsed` (the Max lines setting at open time).
     pub shown_lines: usize,
+    /// The user put the file where it is (by dragging it): a layout leaves it
+    /// there.
+    pub pinned: bool,
 }
 
 impl FileNode {
@@ -47,15 +50,23 @@ impl FileNode {
             language,
             collapsed: false,
             shown_lines: 0,
+            pinned: false,
         }
+    }
+
+    /// The node's size in the world. It does not depend on where the node is:
+    /// the size of its `world_rect` does, by a rounding error that grows with
+    /// the position, and a layout must not.
+    pub fn size(&self, node_width: f32, font_size: f32) -> egui::Vec2 {
+        let height = HEADER_HEIGHT
+            + CODE_PADDING * 2.0
+            + self.visible_lines() as f32 * line_height(font_size);
+        egui::vec2(node_width, height)
     }
 
     /// World-space rect of the node. Independent of zoom/LOD.
     pub fn world_rect(&self, node_width: f32, font_size: f32) -> egui::Rect {
-        let height = HEADER_HEIGHT
-            + CODE_PADDING * 2.0
-            + self.visible_lines() as f32 * line_height(font_size);
-        egui::Rect::from_min_size(self.position, egui::vec2(node_width, height))
+        egui::Rect::from_min_size(self.position, self.size(node_width, font_size))
     }
 
     /// Source lines the node draws: every line, or the first
