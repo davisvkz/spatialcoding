@@ -443,12 +443,17 @@ fn selection_screen_anchor(state: &AppState) -> Option<egui::Pos2> {
 /// Brings the point of the world under `screen_point` to the middle of the
 /// canvas, without changing the zoom; it glides there with Smooth Transition.
 pub fn center_on_screen_point(state: &mut AppState, screen_point: egui::Pos2) {
+    let world = state.viewport.screen_to_world(screen_point);
+    center_on_world_point(state, world);
+}
+
+/// Brings `world` to the middle of the canvas, without changing the zoom.
+pub fn center_on_world_point(state: &mut AppState, world: egui::Pos2) {
     let rect = if state.canvas_rect.is_positive() {
         state.canvas_rect
     } else {
         egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))
     };
-    let world = state.viewport.screen_to_world(screen_point);
     let vp = &mut state.viewport;
     vp.zoom_center = None;
     let target = rect.center().to_vec2() / vp.zoom - world.to_vec2();
@@ -505,6 +510,37 @@ pub fn focus_dependency_endpoint(state: &mut AppState, id: u64, line: Option<usi
         crate::folder_actions::set_many(state, &folders, false);
     }
     focus_open_file(state, id, line);
+}
+
+/// Brings line `line` (0-based) of file node `id` to the middle of the canvas
+/// and marks it, the way a reference jump does, but without changing the zoom,
+/// the detail level or the selection: it is for looking around, not for
+/// reading. A line past the ones the node shows opens the node's code; a
+/// collapsed folder around it opens.
+pub fn pan_to_line(state: &mut AppState, id: u64, line: usize) {
+    let Some(node) = state.node_store.get_file(id) else { return };
+    let line = line.min(node.line_count.saturating_sub(1));
+    if line >= node.code_lines() {
+        expand_file(state, id);
+    }
+    let mut folders = Vec::new();
+    let mut parent = state.node_store.file_folder(id);
+    while let Some(folder) = parent {
+        if state.node_store.get_folder(folder).is_some_and(|node| node.collapsed) {
+            folders.push(folder);
+        }
+        parent = state.node_store.folder_parent(folder);
+    }
+    if !folders.is_empty() {
+        crate::folder_actions::set_many(state, &folders, false);
+    }
+    state.lsp.target = Some(LineHighlight { node_id: id, start_line: line, end_line: line });
+    let Some(node) = state.node_store.get_file(id) else { return };
+    let font_size = state.settings.font_size;
+    let rect = node.world_rect(state.settings.node_width, font_size);
+    let shown = line.min(node.visible_lines().saturating_sub(1));
+    let y = node.line_anchor_y(shown, font_size).unwrap_or(rect.center().y);
+    center_on_world_point(state, egui::pos2(rect.center().x, y));
 }
 
 fn focus_open_file(state: &mut AppState, id: u64, line: Option<usize>) {

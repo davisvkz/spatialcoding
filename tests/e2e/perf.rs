@@ -521,3 +521,67 @@ fn semantic_levels_with_the_whole_repository() {
         report_frames(level.name(), samples);
     }
 }
+
+/// Frame time with the trace tray open, on the whole repository (about 520
+/// files, three edges out of each): the tray on a file, on the directory that
+/// holds most of the code, with a caller picked, and the cost of opening it.
+/// Nothing asserts on the numbers.
+///
+/// `cargo test --release --test e2e perf::trace_tray -- --ignored --nocapture`
+#[test]
+#[ignore = "timing measurement; run with --release --ignored --nocapture"]
+fn trace_tray_with_the_whole_repository() {
+    use spatialcoding::trace::{Direction, actions};
+
+    let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut harness = app();
+    let no_server: Launcher = std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
+    harness.app_state_mut().lsp.manager.set_launcher(no_server);
+    harness.state_mut().open_folder(root.clone());
+    harness.run();
+    let opened = spatialcoding::workspace::open_all_files(harness.app_state_mut()).len();
+    add_synthetic_edges(harness.app_state_mut());
+    spatialcoding::workspace::apply_layout_keeping_selection(harness.app_state_mut());
+    {
+        let state = harness.app_state_mut();
+        let (w, f) = (state.settings.node_width, state.settings.font_size);
+        let mut ids: Vec<u64> = state.node_store.file_nodes.keys().copied().collect();
+        ids.sort_unstable();
+        let middle = state.node_store.file_nodes[&ids[ids.len() / 2]].world_rect(w, f);
+        let spot = crate::common::CANVAS_SPOT;
+        state.viewport.zoom_to(0.6, spot);
+        let zoom = state.viewport.zoom;
+        state.viewport.offset = egui::vec2(spot.x / zoom - middle.center().x, spot.y / zoom - middle.center().y);
+    }
+    println!("{opened} files open");
+    // The relations are built once, as they are when any level is on.
+    harness.step();
+    harness.step();
+
+    let frames = |harness: &mut crate::common::App, label: &str| {
+        for _ in 0..3 {
+            harness.step();
+        }
+        let samples: Vec<Duration> = (0..40)
+            .map(|_| {
+                let start = Instant::now();
+                harness.step();
+                start.elapsed()
+            })
+            .collect();
+        report_frames(label, samples);
+    };
+    frames(&mut harness, "no tray");
+
+    for (label, key) in [("a file", "src/app.rs"), ("a directory", "src/ui"), ("the whole project", ".")] {
+        let start = Instant::now();
+        actions::open(harness.app_state_mut(), spatialcoding::model::ConstructKey::new(key), Direction::Callers);
+        harness.step();
+        println!("tray on {label} ({key}): first frame {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+        frames(&mut harness, &format!("tray on {label}, callers"));
+        spatialcoding::commands::run(harness.app_state_mut(), "trace:dependencies", &serde_json::Value::Null).unwrap();
+        frames(&mut harness, &format!("tray on {label}, dependencies"));
+        spatialcoding::commands::run(harness.app_state_mut(), "trace:nextRow", &serde_json::Value::Null).unwrap();
+        frames(&mut harness, &format!("tray on {label}, a row picked"));
+    }
+}

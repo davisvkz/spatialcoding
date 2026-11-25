@@ -24,7 +24,7 @@ checklist "02 · Nós de arquivo e LOD" \
   "Em Module, olhar uma struct com impl|cada cartão mostra ícone, nome, o tipo em maiúsculas pequenas (STRUCT, METHOD…) e PUBLIC ou CRATE PUBLIC quando houver; métodos irmãos aparecem lado a lado" \
   "Comparar o mesmo construto em Package, Module e Code|a cor do tipo é a mesma nos três; Code mostra as linhas originais do arquivo" \
   "Em Module ou Code, parar o mouse ~0,4 s sobre um método|aparece uma barra acima do cartão com Explore, Callers e Dependencies; ela some ao tirar o mouse e continua ao ir até ela" \
-  "Na barra do método, clicar em Callers e depois em Dependencies|o método fica selecionado e o painel Dependency Edges abre a seção Trace em Incoming e em Outgoing; Explore centraliza o cartão sem mudar o zoom" \
+  "Na barra do método, clicar em Callers e depois em Dependencies|o método fica selecionado e a bandeja Trace abre embaixo do canvas lendo quem o usa e depois o que ele usa; Explore também abre a bandeja, sem mudar o zoom (veja 17-trace-tray.sh)" \
   "Em Module, seguir uma referência (clicar num link do painel LSP ou do Trace)|o canvas vai ao nível Code, com zoom 100%, e leva ao cartão certo" \
   "Em Code, abrir um arquivo com dois métodos curtos na mesma classe ou impl|os dois corpos aparecem dentro de cartões irmãos; o número de linha mantém a posição original no arquivo" \
   "Desligar Semantic blocks|volta ao modo clássico sem mexer na câmera" \

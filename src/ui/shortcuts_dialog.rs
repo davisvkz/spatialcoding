@@ -2,7 +2,7 @@
 //! can never list a key the app does not handle.
 
 /// Groups of the dialog, in order.
-pub const GROUPS: [&str; 5] = ["Viewport", "Canvas", "Selection", "Diff", "General"];
+pub const GROUPS: [&str; 6] = ["Viewport", "Canvas", "Selection", "Diff", "Trace", "General"];
 
 /// Mouse and trackpad gestures, which are not commands.
 fn gestures(group: &str) -> &'static [(&'static str, &'static str)] {

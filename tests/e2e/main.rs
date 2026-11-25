@@ -28,6 +28,7 @@ mod manual_fixtures;
 mod mcp;
 mod panel_chrome;
 mod perf;
+mod trace_tray;
 mod performance_panel;
 mod pins;
 mod search_panel;
