@@ -101,6 +101,8 @@ pub struct AppState {
     pub pending_fit: bool,
     /// The context bar over a block, and what it waits on.
     pub hover_bar: HoverBar,
+    /// The positions the user gave to files, kept for the project.
+    pub pins: crate::layout::pins::PinStore,
     /// The constructs of the open files, read once per text.
     pub constructs: crate::model::ConstructCache,
     /// The relations between constructs, from the edges (see `workspace::refresh_relations`).
@@ -564,6 +566,7 @@ impl Default for AppState {
             pending_focus: None,
             pending_fit: false,
             hover_bar: HoverBar::default(),
+            pins: Default::default(),
             constructs: Default::default(),
             relations: Default::default(),
             relations_stamp: None,

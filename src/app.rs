@@ -34,6 +34,8 @@ pub struct SpatialCodingApp {
     saved_settings: String,
     /// When the settings were last compared with `saved_settings`.
     settings_checked_at: f64,
+    /// When the pins were last written (they are written about once a second).
+    pins_checked_at: f64,
     /// `--layout` was asked: lay out again once the language servers have
     /// answered, since the dependency edges arrive in the background.
     layout_when_indexed: bool,
@@ -68,6 +70,7 @@ impl SpatialCodingApp {
             settings_path: None,
             saved_settings: String::new(),
             settings_checked_at: 0.0,
+            pins_checked_at: 0.0,
             layout_when_indexed: false,
             watcher: None,
             git_watcher: None,
@@ -137,6 +140,21 @@ impl SpatialCodingApp {
         self.settings_path = Some(path);
     }
 
+    /// The directory the pins files go in, next to the settings; `None` when
+    /// the settings are not kept.
+    fn layouts_dir(&self) -> Option<PathBuf> {
+        Some(self.settings_path.as_ref()?.parent()?.join("layouts"))
+    }
+
+    /// Writes the pins when they changed, at most about once a second.
+    fn save_pins_if_changed(&mut self, now: f64) {
+        if now - self.pins_checked_at < 1.0 {
+            return;
+        }
+        self.pins_checked_at = now;
+        self.state.pins.save_if_changed();
+    }
+
     /// Writes the settings when they changed, at most about once a second.
     fn save_settings_if_changed(&mut self, now: f64) {
         let Some(path) = &self.settings_path else {
@@ -183,6 +201,9 @@ impl SpatialCodingApp {
         recents.retain(|d| d != &dir);
         recents.insert(0, dir.clone());
         recents.truncate(MAX_RECENT_FOLDERS);
+        // The positions the user gave in this project come back with it.
+        let layouts = self.layouts_dir();
+        self.state.pins = crate::layout::pins::PinStore::for_root(&dir, layouts);
         self.state.loaded_dir = Some(dir);
     }
 
@@ -583,6 +604,10 @@ impl SpatialCodingApp {
             if let Some(id) = self.state.selection.primary {
                 let delta = response.drag_delta() / self.state.viewport.zoom;
                 self.state.node_store.translate_node(id, delta);
+                // Where the user drops it is where it stays.
+                if delta != egui::Vec2::ZERO {
+                    workspace::pin_moved(&mut self.state, id);
+                }
             }
         }
     }
@@ -1717,6 +1742,11 @@ fn start_watcher(dir: &std::path::Path, ctx: &egui::Context) -> Option<crate::fs
 }
 
 impl eframe::App for SpatialCodingApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // What was dragged in the last second is not lost.
+        self.state.pins.save_if_changed();
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         profiling::function_scope!();
         input::handle_shortcuts(ctx, &mut self.state);
@@ -1823,6 +1853,7 @@ impl eframe::App for SpatialCodingApp {
 
         let now = ctx.input(|i| i.time);
         self.save_settings_if_changed(now);
+        self.save_pins_if_changed(now);
         profiling::finish_frame!();
     }
 }

@@ -18,6 +18,8 @@ struct FileSnap {
     x: i32,
     y: i32,
     collapsed: bool,
+    /// The user put it there (see `FileNode::pinned`).
+    pinned: bool,
 }
 
 /// What undo restores.
@@ -38,6 +40,7 @@ impl Snapshot {
                 x: (n.position.x * 2.0).round() as i32,
                 y: (n.position.y * 2.0).round() as i32,
                 collapsed: n.collapsed,
+                pinned: n.pinned,
             })
             .collect();
         files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -62,6 +65,14 @@ impl Snapshot {
             if let Some(node) = state.node_store.file_nodes.values_mut().find(|n| n.path == snap.path) {
                 node.position = egui::pos2(snap.x as f32 / 2.0, snap.y as f32 / 2.0);
                 node.collapsed = snap.collapsed;
+                node.pinned = snap.pinned;
+                // The pins follow: a restored pinned file is pinned where it
+                // is now, and one that was not pinned loses its pin.
+                if snap.pinned {
+                    state.pins.pin(&node.path, node.position);
+                } else {
+                    state.pins.unpin(&node.path);
+                }
             }
         }
         for (path, collapsed) in &self.folders {
@@ -172,7 +183,7 @@ mod tests {
 
     fn snap(files: &[(&str, i32)]) -> Snapshot {
         Snapshot {
-            files: files.iter().map(|(p, x)| FileSnap { path: (*p).into(), x: *x, y: 0, collapsed: false }).collect(),
+            files: files.iter().map(|(p, x)| FileSnap { path: (*p).into(), x: *x, y: 0, collapsed: false, pinned: false }).collect(),
             folders: Vec::new(),
         }
     }

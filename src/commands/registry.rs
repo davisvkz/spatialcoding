@@ -293,6 +293,16 @@ fn build() -> Vec<Command> {
         .when(has_nodes)
         .anchor("layout"),
     );
+    v.push(
+        cmd("layout:resetPositions", "Reset manual positions", |s, _| {
+            let forgotten = s.pins.len();
+            workspace::reset_manual_positions(s);
+            Ok(serde_json::json!({ "forgotten": forgotten }))
+        })
+        .group("Canvas")
+        .when(has_nodes)
+        .anchor("layout"),
+    );
     v.push(cmd("layout:toggleAutoLayout", "Toggle auto layout", |s, _| {
         s.layout_settings.auto_layout = !s.layout_settings.auto_layout;
         ok()

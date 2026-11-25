@@ -1,0 +1,267 @@
+//! The positions the user gave to files, remembered for the project.
+//!
+//! Dragging a file (or a folder, which drags its files) **pins** it where it
+//! was dropped. The layout computes the rest and puts the pinned files back,
+//! so a position survives opening and closing other files, and, when the app
+//! keeps its settings, it survives a restart: the pins of a project are in a
+//! file of their own, `layouts/<16 hex of the root's SHA-256>.json` next to
+//! the settings, so that positions, which change all the time, do not make
+//! `settings.json` change.
+//!
+//! A pin is keyed by the file's path from the project root, with `/`, the
+//! same text a [`ConstructKey`](crate::model::ConstructKey) of a file starts
+//! with, so it does not depend on where the project is on disk or on the ids
+//! the files got when they were opened.
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// The version of the pins file.
+pub const VERSION: u32 = 1;
+
+/// A file's path from `root`, with `/` on every platform; `None` for a path
+/// outside the root.
+pub fn relative_to(root: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    let parts: Vec<String> = relative
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+#[derive(Serialize, Deserialize)]
+struct PinsFile {
+    version: u32,
+    /// Where the project was when the file was written; for a person reading it.
+    root: String,
+    files: BTreeMap<String, [f32; 2]>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct PinStore {
+    root: Option<PathBuf>,
+    pins: BTreeMap<String, [f32; 2]>,
+    /// The directory the pins file goes in; `None` keeps them in memory only.
+    directory: Option<PathBuf>,
+    changed: bool,
+}
+
+impl PinStore {
+    /// The pins of the project at `root`, read from `directory` when there is
+    /// one. A file that is missing or unreadable gives no pins; pins of files
+    /// that are no longer in the project are dropped.
+    pub fn for_root(root: &Path, directory: Option<PathBuf>) -> Self {
+        let mut store = Self { root: Some(root.to_owned()), directory, ..Self::default() };
+        if let Some(file) = store.file() {
+            match std::fs::read_to_string(&file) {
+                Ok(text) => match serde_json::from_str::<PinsFile>(&text) {
+                    Ok(read) if read.version <= VERSION => {
+                        store.pins = read.files.into_iter().filter(|(relative, _)| root.join(relative).exists()).collect();
+                    }
+                    Ok(read) => log::warn!("the pins file {} is of a newer version ({})", file.display(), read.version),
+                    Err(error) => log::warn!("the pins file {} is not readable: {error}", file.display()),
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => log::warn!("the pins file {} could not be read: {error}", file.display()),
+            }
+        }
+        store
+    }
+
+    /// The pins file of the project at `root` in `directory`.
+    pub fn file_for(directory: &Path, root: &Path) -> PathBuf {
+        let digest = Sha256::digest(root.to_string_lossy().as_bytes());
+        let name: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+        directory.join(format!("{name}.json"))
+    }
+
+    fn file(&self) -> Option<PathBuf> {
+        Some(Self::file_for(self.directory.as_ref()?, self.root.as_ref()?))
+    }
+
+    /// The pinned position of the file at `path`, if it is pinned.
+    pub fn get(&self, path: &Path) -> Option<egui::Pos2> {
+        let key = relative_to(self.root.as_ref()?, path)?;
+        self.pins.get(&key).map(|[x, y]| egui::pos2(*x, *y))
+    }
+
+    /// Pins the file at `path` at `position`. A file outside the project is
+    /// not pinned.
+    pub fn pin(&mut self, path: &Path, position: egui::Pos2) {
+        let Some(key) = self.root.as_ref().and_then(|root| relative_to(root, path)) else { return };
+        let value = [position.x, position.y];
+        if self.pins.insert(key, value) != Some(value) {
+            self.changed = true;
+        }
+    }
+
+    pub fn unpin(&mut self, path: &Path) {
+        if let Some(key) = self.root.as_ref().and_then(|root| relative_to(root, path))
+            && self.pins.remove(&key).is_some()
+        {
+            self.changed = true;
+        }
+    }
+
+    /// Forgets every pin of the project.
+    pub fn clear(&mut self) {
+        if !self.pins.is_empty() {
+            self.pins.clear();
+            self.changed = true;
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.pins.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pins.is_empty()
+    }
+
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
+    /// Whether the pins differ from what was last written.
+    pub fn is_changed(&self) -> bool {
+        self.changed
+    }
+
+    /// Writes the pins when they changed and there is somewhere to write them:
+    /// to a temporary file first, then over the real one, so a crash does not
+    /// leave half a file. A failure is logged and tried again later.
+    pub fn save_if_changed(&mut self) {
+        if !self.changed {
+            return;
+        }
+        let (Some(file), Some(root)) = (self.file(), self.root.as_ref()) else {
+            self.changed = false;
+            return;
+        };
+        let text = serde_json::to_string_pretty(&PinsFile {
+            version: VERSION,
+            root: root.to_string_lossy().into_owned(),
+            files: self.pins.clone(),
+        })
+        .unwrap_or_default();
+        let result = (|| {
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let temporary = file.with_extension("json.tmp");
+            std::fs::write(&temporary, text)?;
+            std::fs::rename(&temporary, &file)
+        })();
+        match result {
+            Ok(()) => self.changed = false,
+            Err(error) => log::warn!("could not write the pins file {}: {error}", file.display()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("project");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(root.join("src/b.rs"), "fn b() {}\n").unwrap();
+        (dir, root)
+    }
+
+    #[test]
+    fn a_path_is_relative_to_the_root_with_slashes() {
+        let root = Path::new("/work/project");
+        assert_eq!(relative_to(root, Path::new("/work/project/src/a.rs")).as_deref(), Some("src/a.rs"));
+        assert_eq!(relative_to(root, Path::new("/work/project/Cargo.toml")).as_deref(), Some("Cargo.toml"));
+        assert_eq!(relative_to(root, Path::new("/work/other/a.rs")), None);
+        assert_eq!(relative_to(root, Path::new("/work/project")), None, "the root is not a file");
+    }
+
+    #[test]
+    fn a_pin_is_found_by_path_and_changes_only_when_it_moves() {
+        let (_dir, root) = project();
+        let mut pins = PinStore::for_root(&root, None);
+        assert!(pins.is_empty() && !pins.is_changed());
+        let a = root.join("src/a.rs");
+        pins.pin(&a, egui::pos2(10.0, 20.0));
+        assert_eq!(pins.get(&a), Some(egui::pos2(10.0, 20.0)));
+        assert!(pins.is_changed());
+        pins.save_if_changed();
+        assert!(!pins.is_changed(), "nothing to write to: forgotten");
+        pins.pin(&a, egui::pos2(10.0, 20.0));
+        assert!(!pins.is_changed(), "the same place is not a change");
+        pins.pin(&a, egui::pos2(11.0, 20.0));
+        assert!(pins.is_changed());
+        assert_eq!(pins.get(&root.join("src/b.rs")), None);
+        pins.pin(Path::new("/elsewhere/c.rs"), egui::pos2(1.0, 1.0));
+        assert_eq!(pins.len(), 1, "a file outside the project is not pinned");
+        pins.unpin(&a);
+        assert!(pins.is_empty());
+    }
+
+    #[test]
+    fn pins_survive_a_restart_and_the_ones_of_vanished_files_do_not() {
+        let (dir, root) = project();
+        let layouts = dir.path().join("layouts");
+        let mut pins = PinStore::for_root(&root, Some(layouts.clone()));
+        pins.pin(&root.join("src/a.rs"), egui::pos2(100.0, -50.5));
+        pins.pin(&root.join("src/b.rs"), egui::pos2(0.0, 7.0));
+        pins.save_if_changed();
+        assert!(!pins.is_changed());
+        let file = PinStore::file_for(&layouts, &root);
+        assert!(file.exists() && !file.with_extension("json.tmp").exists());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"src/a.rs\"") && text.contains("\"version\": 1"), "{text}");
+
+        let again = PinStore::for_root(&root, Some(layouts.clone()));
+        assert_eq!(again.get(&root.join("src/a.rs")), Some(egui::pos2(100.0, -50.5)));
+        assert_eq!(again.len(), 2);
+
+        std::fs::remove_file(root.join("src/b.rs")).unwrap();
+        let after = PinStore::for_root(&root, Some(layouts));
+        assert_eq!(after.len(), 1, "b.rs is gone");
+        assert!(after.get(&root.join("src/b.rs")).is_none());
+    }
+
+    #[test]
+    fn a_project_has_its_own_file_and_a_bad_one_gives_no_pins() {
+        let (dir, root) = project();
+        let layouts = dir.path().join("layouts");
+        let one = PinStore::file_for(&layouts, &root);
+        assert_eq!(one, PinStore::file_for(&layouts, &root), "the same root, the same file");
+        assert_ne!(one, PinStore::file_for(&layouts, &root.join("src")));
+        assert_eq!(one.extension().unwrap(), "json");
+        assert_eq!(one.file_stem().unwrap().len(), 16);
+
+        std::fs::create_dir_all(&layouts).unwrap();
+        std::fs::write(&one, "{ not json").unwrap();
+        assert!(PinStore::for_root(&root, Some(layouts.clone())).is_empty());
+        std::fs::write(&one, r#"{"version": 99, "root": "x", "files": {"src/a.rs": [1.0, 2.0]}}"#).unwrap();
+        assert!(PinStore::for_root(&root, Some(layouts)).is_empty(), "a newer version is not guessed at");
+    }
+
+    #[test]
+    fn clearing_forgets_every_pin_and_writes_that_down() {
+        let (dir, root) = project();
+        let layouts = dir.path().join("layouts");
+        let mut pins = PinStore::for_root(&root, Some(layouts.clone()));
+        pins.pin(&root.join("src/a.rs"), egui::pos2(1.0, 2.0));
+        pins.save_if_changed();
+        pins.clear();
+        assert!(pins.is_changed());
+        pins.save_if_changed();
+        assert!(PinStore::for_root(&root, Some(layouts)).is_empty());
+    }
+}
