@@ -7,12 +7,14 @@
 //!
 //! The model knows nothing about the UI: it is built from file texts.
 
+pub mod cache;
 pub mod construct;
 #[cfg(test)]
 mod golden;
 pub mod hierarchy;
 pub mod key;
 
+pub use cache::{ConstructCache, FileConstructs, Job};
 pub use construct::{Access, Construct, ConstructKind, Hue, ScopeVariant};
 pub use hierarchy::Model;
 pub use key::{ConstructKey, Segment};

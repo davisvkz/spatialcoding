@@ -1513,6 +1513,42 @@ impl SpatialCodingApp {
         }
     }
 
+    /// What the wires of a semantic level need of this frame: the nodes on the
+    /// screen they must not cross, and the edges on a cycle. `None` at Classic.
+    fn wire_context(&self) -> Option<edge_renderer::WireContext> {
+        let mode = self.state.canvas_mode();
+        if mode == CanvasMode::Classic {
+            return None;
+        }
+        let store = &self.state.node_store;
+        let viewport = &self.state.viewport;
+        let canvas = self.state.canvas_rect;
+        let obstacles = if mode == CanvasMode::Architecture {
+            store
+                .view
+                .zoom_collapsed
+                .iter()
+                .filter_map(|id| store.get_folder(*id))
+                .map(|folder| viewport.world_to_screen_rect(folder.bounds))
+                .filter(|rect| rect.intersects(canvas))
+                .collect()
+        } else {
+            let (width, font) = (self.state.settings.node_width, self.state.settings.font_size);
+            store
+                .file_nodes
+                .values()
+                .filter(|node| !store.view.hidden_files.contains(&node.id))
+                .map(|node| viewport.world_to_screen_rect(node.world_rect(width, font)))
+                .filter(|rect| rect.intersects(canvas))
+                .collect()
+        };
+        Some(edge_renderer::WireContext {
+            obstacles,
+            cycles: self.state.relations.cycle_edges().clone(),
+            wire_count: self.state.edge_store.len(),
+        })
+    }
+
     fn draw_edges(
         &mut self,
         painter: &egui::Painter,
@@ -1520,6 +1556,7 @@ impl SpatialCodingApp {
         layer: edge_renderer::EdgeLayer,
     ) {
         profiling::function_scope!();
+        let wires = self.wire_context();
         // LSP "Dim Dependency Edges": while a symbol is active.
         let symbol_active =
             !self.state.selection.symbols().is_empty() || !self.state.lsp.pins.is_empty();
@@ -1611,6 +1648,7 @@ impl SpatialCodingApp {
                     || self.state.canvas_mode() == CanvasMode::Architecture,
                 over_cards: matches!(self.state.canvas_mode(), CanvasMode::Module | CanvasMode::Code),
                 symbol_dim,
+                wires,
             },
             layer,
         );
@@ -1693,6 +1731,9 @@ impl eframe::App for SpatialCodingApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(350));
         }
         crate::workspace::poll_lsp(&mut self.state);
+        if self.state.canvas_mode() != CanvasMode::Classic {
+            crate::workspace::refresh_relations(&mut self.state);
+        }
         // Syntax trees parsed in the background: take in the finished ones.
         self.state.cst.poll(ctx, &self.state.node_store);
         self.follow_disk();

@@ -476,6 +476,24 @@ fn semantic_levels_with_the_whole_repository() {
         state.viewport.offset = egui::vec2(spot.x / zoom - middle.center().x, spot.y / zoom - middle.center().y);
     }
     println!("{opened} files open");
+    // The relations between constructs: reading every file's constructs and
+    // joining the edges (cold), then only joining the edges (warm).
+    for pass in ["cold", "warm"] {
+        let state = harness.app_state_mut();
+        if pass == "cold" {
+            state.constructs = Default::default();
+        }
+        state.relations_stamp = None;
+        let start = Instant::now();
+        spatialcoding::workspace::refresh_relations(state);
+        println!(
+            "relations {pass}: {} relations from {} edges, {} cycle edges, {:.1} ms",
+            state.relations.len(),
+            state.edge_store.len(),
+            state.relations.cycle_edges().len(),
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+    }
     for level in [
         CanvasMode::Classic,
         CanvasMode::Architecture,

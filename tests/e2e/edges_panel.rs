@@ -421,3 +421,41 @@ fn a_rust_use_through_a_facade_gets_a_hop_and_a_shortcut_in_the_app() {
     assert!(from_main.contains(&(fx.path("src/models/mod.rs"), EdgeKind::Barrel)), "{from_main:?}");
     assert!(from_main.contains(&(fx.path("src/models/order.rs"), EdgeKind::ReExport)), "{from_main:?}");
 }
+
+#[test]
+fn the_relations_between_constructs_follow_the_open_files_and_their_edges() {
+    use spatialcoding::analysis::relations::{Evidence, RelationKind};
+    use spatialcoding::model::ConstructKey;
+
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    // The app reads the relations at the semantic levels only.
+    app.app_state_mut().settings.canvas_mode = spatialcoding::canvas::semantic::CanvasMode::Package;
+    assert!(app.app_state().relations.is_empty());
+    let importer = app.open(&fx.path("src/main.rs"));
+    app.run();
+    assert!(app.app_state().relations.is_empty(), "util.rs is not open: nothing to relate");
+
+    app.open(&fx.path("src/util.rs"));
+    app.settle_edges();
+    let state = app.app_state();
+    let relation = state
+        .relations
+        .between(&ConstructKey::new("src/main.rs::util"), &ConstructKey::new("src/util.rs"), RelationKind::Import)
+        .unwrap_or_else(|| panic!("the `mod util;` line relates to the file: {:?}", state.relations.relations()));
+    assert_eq!(relation.evidence, Evidence::Syntax);
+    let place = &relation.occurrences[0];
+    assert_eq!((place.node, place.line), (importer, 0));
+    let text = std::fs::read_to_string(fx.path("src/main.rs")).unwrap();
+    assert_eq!(&text[place.bytes.clone()], "util", "the name in `mod util;`");
+    // The fake language server also finds `main` calling `hello`.
+    let users: Vec<_> = state.relations.inbound(&ConstructKey::new("src/util.rs")).iter().map(|r| r.source.to_string()).collect();
+    assert!(users.contains(&"src/main.rs::util".to_owned()), "{users:?}");
+    assert!(!state.relations.outbound(&ConstructKey::new("src/main.rs")).is_empty());
+    assert!(state.relations.inbound(&ConstructKey::new("src/main.rs")).is_empty(), "nothing uses main.rs");
+
+    // Closing the file takes the edge, and the relation, away.
+    spatialcoding::workspace::remove_nodes(app.app_state_mut(), &[importer]);
+    app.settle_edges();
+    assert!(app.app_state().relations.is_empty());
+}
