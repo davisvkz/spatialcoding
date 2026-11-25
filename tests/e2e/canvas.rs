@@ -1539,3 +1539,247 @@ fn explore_selects_the_block_and_brings_it_to_the_middle_without_zooming() {
         canvas.center()
     );
 }
+
+/// The wires drawn this frame: the cubic curves (points, width) and the long
+/// polylines (the loops of a cycle).
+type Curve = ([Pos2; 4], f32, egui::epaint::ColorMode);
+
+fn drawn_wires(app: &App) -> (Vec<Curve>, Vec<Vec<Pos2>>) {
+    let shapes = frame_shapes(app);
+    let curves = shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::CubicBezier(b) => Some((b.points, b.stroke.width, b.stroke.color.clone())),
+            _ => None,
+        })
+        .collect();
+    let loops = shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Path(p) if p.points.len() >= 8 && p.stroke.width >= 1.0 => Some(p.points.clone()),
+            _ => None,
+        })
+        .collect();
+    (curves, loops)
+}
+
+/// `main.rs` and `util.rs` placed `gap` world pixels apart, main on the left
+/// (`forward`) or on the right, at the semantic `level` and `zoom`.
+fn two_files_at(fx: &Fixture, level: spatialcoding::canvas::semantic::CanvasMode, zoom: f32, gap: f32, forward: bool) -> (App, u64, u64) {
+    let mut app = app_with(fx);
+    let main = app.open(&fx.path("src/main.rs"));
+    let util = app.open(&fx.path("src/util.rs"));
+    app.settle_edges();
+    {
+        let state = app.app_state_mut();
+        let (left, right) = if forward { (main, util) } else { (util, main) };
+        state.node_store.get_file_mut(left).unwrap().position = Pos2::new(0.0, 0.0);
+        state.node_store.get_file_mut(right).unwrap().position = Pos2::new(gap, 0.0);
+        state.right_panel = None;
+        state.settings.canvas_mode = level;
+    }
+    app.show_at(Pos2::new(gap / 2.0, 100.0), Pos2::new(700.0, 300.0));
+    app.app_state_mut().viewport.zoom_to(zoom, Pos2::new(700.0, 300.0));
+    app.run();
+    (app, main, util)
+}
+
+fn screen_rect(app: &App, id: u64) -> egui::Rect {
+    screen_rect_in(app.app_state(), id)
+}
+
+fn screen_rect_in(s: &spatialcoding::state::AppState, id: u64) -> egui::Rect {
+    s.viewport.world_to_screen_rect(s.node_store.get_file(id).unwrap().world_rect(s.settings.node_width, s.settings.font_size))
+}
+
+#[test]
+fn semantic_wires_are_two_pixels_wide_on_the_screen_at_any_zoom() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    for level in [CanvasMode::Package, CanvasMode::Module, CanvasMode::Code] {
+        for zoom in [0.3_f32, 1.0] {
+            let (app, _main, _util) = two_files_at(&fx, level, zoom, 1100.0, true);
+            let (curves, loops) = drawn_wires(&app);
+            assert!(loops.is_empty(), "a forward wire is not a loop");
+            assert!(!curves.is_empty(), "{level:?} at {zoom}: a direct wire joins the two files");
+            for (points, width, _) in &curves {
+                assert_eq!(*width, 2.0, "{level:?} at {zoom}");
+                // The handles are 64 px, not a share of the distance.
+                assert!(((points[1].x - points[0].x) - 64.0).abs() < 1.0 || (points[3] - points[0]).length() < 128.0, "{points:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wire_that_goes_back_is_a_loop_in_the_semantic_levels_and_still_a_curve_in_classic() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    let (mut app, main, util) = two_files_at(&fx, CanvasMode::Module, 0.6, 1100.0, false);
+    let (curves, loops) = drawn_wires(&app);
+    assert!(!loops.is_empty(), "the importer is to the right of its dependency: a loop");
+    let importer = screen_rect(&app, main);
+    let exported = screen_rect(&app, util);
+    let _ = (importer, exported);
+    assert!(
+        loops.iter().all(|l| {
+            let (first, last) = (l[0], l[l.len() - 1]);
+            l.iter().any(|p| p.x > first.x + 20.0) && l.iter().any(|p| p.x < last.x - 20.0)
+        }),
+        "a loop leaves its start to the right and comes in from the left of its end"
+    );
+    assert!(
+        curves.iter().all(|(_, _, color)| !matches!(color, egui::epaint::ColorMode::Solid(c) if c.r() > 0xc0 && c.g() < 0x60)),
+        "no red backwards curve"
+    );
+
+    // The plain canvas keeps its red curve.
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Classic, None);
+    app.run();
+    let (curves, loops) = drawn_wires(&app);
+    assert!(loops.is_empty());
+    assert!(!curves.is_empty(), "Classic draws curves");
+}
+
+#[test]
+fn a_very_long_wire_shows_only_its_two_ends() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    let (app, main, util) = two_files_at(&fx, CanvasMode::Module, 0.6, 6000.0, true);
+    let canvas = app.app_state().canvas_rect;
+    let (curves, loops) = drawn_wires(&app);
+    assert!(loops.is_empty());
+    assert!(!curves.is_empty() && curves.len() % 2 == 0, "two stubs a wire: {}", curves.len());
+    for (points, _, _) in &curves {
+        assert!((points[3] - points[0]).length() < 0.5 * canvas.width(), "a stub is a short piece: {points:?}");
+    }
+    let (importer, exported) = (screen_rect(&app, main), screen_rect(&app, util));
+    assert!(curves.iter().any(|(p, _, _)| (p[0].x - importer.right()).abs() < 2.0), "a stub leaves the importer");
+    assert!(curves.iter().any(|(p, _, _)| (p[3].x - exported.left()).abs() < 2.0), "a stub enters the dependency");
+}
+
+#[test]
+fn a_wire_that_would_cross_a_third_file_is_drawn_as_two_ends() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    let (mut app, main, util) = two_files_at(&fx, CanvasMode::Module, 0.3, 2400.0, true);
+    let (before, _) = drawn_wires(&app);
+    assert!(before.iter().any(|(p, _, _)| (p[3] - p[0]).length() > 300.0), "one wire joins them");
+    // Put another file between them, level with them, so the wire runs through it.
+    let middle = app.open(&fx.path("web/a.ts"));
+    app.settle_edges();
+    {
+        let state = app.app_state_mut();
+        state.layout_dirty = false;
+        state.node_store.get_file_mut(main).unwrap().position = Pos2::new(0.0, 0.0);
+        state.node_store.get_file_mut(util).unwrap().position = Pos2::new(2400.0, 0.0);
+        state.node_store.get_file_mut(middle).unwrap().position = Pos2::new(1000.0, 0.0);
+    }
+    app.run();
+    let (importer, exported) = (screen_rect(&app, main), screen_rect(&app, util));
+    let (curves, _) = drawn_wires(&app);
+    let on = |rect: egui::Rect, at: Pos2| rect.expand(25.0).contains(at);
+    assert!(
+        !curves.iter().any(|(p, _, _)| on(importer, p[0]) && on(exported, p[3])),
+        "no single wire runs through the file in between: {:?}",
+        curves.iter().map(|c| c.0).collect::<Vec<_>>()
+    );
+    assert!(curves.iter().any(|(p, _, _)| on(importer, p[0])), "a stub still leaves the importer");
+    assert!(curves.iter().any(|(p, _, _)| on(exported, p[3])), "a stub still enters the dependency");
+}
+
+/// The color of a curve a fraction of the way along it, whatever way it is painted.
+fn color_at(mode: &egui::epaint::ColorMode, points: &[Pos2; 4], t: f32) -> egui::Color32 {
+    match mode {
+        egui::epaint::ColorMode::Solid(color) => *color,
+        egui::epaint::ColorMode::UV(paint) => {
+            let rect = egui::Rect::from_two_pos(points[0], points[3]);
+            paint(rect, Pos2::new(rect.left() + rect.width() * t, rect.center().y))
+        }
+    }
+}
+
+#[test]
+fn selecting_a_file_keeps_its_wires_and_greys_the_others() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    let (mut app, main, util) = two_files_at(&fx, CanvasMode::Package, 0.4, 1100.0, true);
+    // A second pair of files, apart from the first, with their own wire.
+    let app_ts = app.open(&fx.path("web/app.ts"));
+    let a_ts = app.open(&fx.path("web/a.ts"));
+    app.settle_edges();
+    {
+        let state = app.app_state_mut();
+        state.node_store.get_file_mut(app_ts).unwrap().position = Pos2::new(0.0, 900.0);
+        state.node_store.get_file_mut(a_ts).unwrap().position = Pos2::new(1100.0, 900.0);
+        state.selection.select(main);
+    }
+    app.run();
+    let (importer, other) = (screen_rect(&app, main), screen_rect(&app, app_ts));
+    let (curves, _) = drawn_wires(&app);
+    let from_main: Vec<_> = curves.iter().filter(|(p, _, _)| (p[0].y - importer.center().y).abs() < importer.height()).collect();
+    let from_app: Vec<_> = curves.iter().filter(|(p, _, _)| (p[0].y - other.center().y).abs() < other.height() && p[0].y > importer.bottom()).collect();
+    assert!(!from_main.is_empty() && !from_app.is_empty(), "both pairs have a wire: {} / {}", from_main.len(), from_app.len());
+    for (points, _, color) in &from_main {
+        let start = color_at(color, points, 0.0);
+        assert!(start.b() > start.r() + 40 && start.a() == 255, "the selection's wire is blue at full strength: {start:?}");
+    }
+    for (points, _, color) in &from_app {
+        let start = color_at(color, points, 0.0);
+        assert!(start.r().abs_diff(start.b()) < 40 && start.a() < 200, "the other wire is grey and half seen: {start:?}");
+    }
+    let _ = util;
+}
+
+#[test]
+fn constructs_in_a_ring_are_all_cycles_even_where_the_wire_goes_forward() {
+    use spatialcoding::analysis::dependencies::LineSpan;
+    use spatialcoding::canvas::semantic::CanvasMode;
+    use spatialcoding::edges::edge_store::{EdgeKind, NameSpan};
+
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    let mut ids = Vec::new();
+    for (name, next) in [("ra", "rb"), ("rb", "rc"), ("rc", "ra")] {
+        let path = fx.path(&format!("src/{name}.rs"));
+        std::fs::write(&path, format!("pub fn f() {{ {next}::f(); }}\n")).unwrap();
+        ids.push(app.open(&path));
+    }
+    app.settle_edges();
+    {
+        let state = app.app_state_mut();
+        state.edge_store.clear();
+        // Each file's `f` uses the next file's `f`: a ring.
+        for i in 0..3 {
+            state.edge_store.add_full(
+                ids[i],
+                ids[(i + 1) % 3],
+                Some("function".into()),
+                None,
+                Some(LineSpan { start: 0, end: 0 }),
+                Some(LineSpan { start: 0, end: 0 }),
+                Some(NameSpan { line: 0, start_byte: 7, end_byte: 8 }),
+                Some(NameSpan { line: 0, start_byte: 16, end_byte: 17 }),
+                EdgeKind::Direct,
+            );
+        }
+        for (i, x) in [0.0, 1000.0, 2000.0].into_iter().enumerate() {
+            state.node_store.get_file_mut(ids[i]).unwrap().position = Pos2::new(x, 0.0);
+        }
+        state.right_panel = None;
+        state.settings.canvas_mode = CanvasMode::Module;
+        state.relations_stamp = None;
+    }
+    app.show_at(Pos2::new(1000.0, 100.0), Pos2::new(700.0, 300.0));
+    app.app_state_mut().viewport.zoom_to(0.3, Pos2::new(700.0, 300.0));
+    app.run();
+    assert_eq!(app.app_state().relations.cycle_edges().len(), 3, "the ring is a cycle of constructs");
+    let (curves, loops) = drawn_wires(&app);
+    assert_eq!(loops.len(), 3, "all three wires are loops, though two of them go forward: {} curves", curves.len());
+    assert!(curves.is_empty());
+}

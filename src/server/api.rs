@@ -145,6 +145,7 @@ fn query(state: &AppState, what: &str) -> Result<Value, String> {
             "zoom": state.viewport.zoom,
             "level": crate::nodes::lod::LodLevel::from_zoom(state.viewport.zoom).number(),
             "detail_level": state.canvas_mode().name(),
+            "relations": state.relations.len(),
             "pins": state.lsp.pins.len(),
             "notes": state.notes.all().len(),
         }),

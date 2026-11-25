@@ -342,6 +342,36 @@ pub fn apply_layout_keeping_selection(state: &mut AppState) {
     }
 }
 
+/// Reads the relations between constructs from the edges, again only when the
+/// edges or the text of a file have changed since the last time. Reading the
+/// constructs of a project takes a while, so the app only asks for it at the
+/// semantic levels, where the wires and the context bar use it.
+pub fn refresh_relations(state: &mut AppState) {
+    let fingerprint = state
+        .node_store
+        .file_nodes
+        .values()
+        .fold(0u64, |acc, node| acc ^ node.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ node.content_hash.rotate_left(17));
+    let stamp = (state.edge_store.revision(), fingerprint);
+    if state.relations_stamp == Some(stamp) {
+        return;
+    }
+    let root = state.loaded_dir.clone();
+    // The files the edges mention, read several at a time.
+    let mentioned: HashSet<u64> = state.edge_store.all_edges().flat_map(|e| [e.source_node, e.target_node]).collect();
+    let jobs: Vec<crate::model::Job<'_>> = mentioned
+        .iter()
+        .filter_map(|&id| state.node_store.get_file(id))
+        .map(|node| crate::model::Job { id: node.id, hash: node.content_hash, path: &node.path, text: &node.content })
+        .collect();
+    state.constructs.fill(&jobs, root.as_deref());
+    let files: HashMap<u64, _> = mentioned.iter().filter_map(|&id| state.constructs.read(id).map(|c| (id, c))).collect();
+    let nodes = &state.node_store;
+    state.constructs.retain(|id| nodes.get_file(id).is_some());
+    state.relations = crate::analysis::relations::RelationIndex::build(state.edge_store.all_edges(), &|id| files.get(&id).cloned());
+    state.relations_stamp = Some(stamp);
+}
+
 /// Chooses the semantic detail level and shows it at the level's preset zoom.
 /// What the user is looking at stays where it is on screen: the point under
 /// `pointer` when given, else the selected symbol or file when it is in view,
@@ -655,6 +685,7 @@ fn apply_dependency_edges(state: &mut AppState) {
                 kind,
             );
             state.edge_store.set_relationship(id, link.relationship);
+            state.edge_store.set_evidence(id, link.evidence);
             state.edge_store.set_change(id, change);
         }
     }

@@ -101,6 +101,12 @@ pub struct AppState {
     pub pending_fit: bool,
     /// The context bar over a block, and what it waits on.
     pub hover_bar: HoverBar,
+    /// The constructs of the open files, read once per text.
+    pub constructs: crate::model::ConstructCache,
+    /// The relations between constructs, from the edges (see `workspace::refresh_relations`).
+    pub relations: crate::analysis::relations::RelationIndex,
+    /// The edge revision and the files' texts `relations` was built from.
+    pub relations_stamp: Option<(u64, u64)>,
     /// A direction the Dependency Edges panel's Trace should show next.
     pub trace_request: Option<crate::ui::edges_panel::TraceDirection>,
     /// Files were opened or removed since the last layout; with Auto Layout
@@ -558,6 +564,9 @@ impl Default for AppState {
             pending_focus: None,
             pending_fit: false,
             hover_bar: HoverBar::default(),
+            constructs: Default::default(),
+            relations: Default::default(),
+            relations_stamp: None,
             trace_request: None,
             layout_dirty: false,
             changes: Default::default(),

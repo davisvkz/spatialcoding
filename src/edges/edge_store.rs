@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::analysis::dependencies::LineSpan;
+use crate::analysis::dependencies::{LineSpan, LinkEvidence};
 use crate::edges::geometry;
 use crate::edges::style::{EdgeStyleConfig, RelationshipType};
 use crate::nodes::file_node::FileNode;
@@ -72,6 +72,8 @@ pub struct Edge {
     pub source_name_span: Option<NameSpan>,
     /// Classification for the re-export / barrel toggles.
     pub kind: EdgeKind,
+    /// What found the link: the syntax of the files, or a language server.
+    pub evidence: LinkEvidence,
 }
 
 impl Edge {
@@ -244,6 +246,9 @@ pub struct SpanHighlight {
 pub struct EdgeStore {
     edges: HashMap<u64, Edge>,
     next_id: u64,
+    /// Counts every change to the set of edges or to what an edge says, so a
+    /// cache built from the edges knows when it is out of date.
+    revision: u64,
 }
 
 impl Default for EdgeStore {
@@ -251,19 +256,33 @@ impl Default for EdgeStore {
         Self {
             edges: HashMap::new(),
             next_id: 1,
+            revision: 0,
         }
     }
 }
 
 impl EdgeStore {
+    /// A number that changes whenever the edges do.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn set_change(&mut self, id: u64, change: EdgeChange) {
         if let Some(edge) = self.edges.get_mut(&id) {
             edge.change = change;
+            self.revision += 1;
         }
     }
     pub fn set_relationship(&mut self, id: u64, relationship: RelationshipType) {
         if let Some(edge) = self.edges.get_mut(&id) {
             edge.relationship = relationship;
+            self.revision += 1;
+        }
+    }
+    pub fn set_evidence(&mut self, id: u64, evidence: LinkEvidence) {
+        if let Some(edge) = self.edges.get_mut(&id) {
+            edge.evidence = evidence;
+            self.revision += 1;
         }
     }
     pub fn add(&mut self, source: u64, target: u64, label: Option<String>) -> u64 {
@@ -311,6 +330,7 @@ impl EdgeStore {
     ) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
+        self.revision += 1;
         self.edges.insert(
             id,
             Edge {
@@ -326,6 +346,7 @@ impl EdgeStore {
                 name_span,
                 source_name_span,
                 kind,
+                evidence: LinkEvidence::LocalSyntax,
             },
         );
         id
@@ -406,7 +427,9 @@ impl EdgeStore {
     }
 
     pub fn remove(&mut self, id: u64) {
-        self.edges.remove(&id);
+        if self.edges.remove(&id).is_some() {
+            self.revision += 1;
+        }
     }
 
     pub fn edges_for_node(&self, node_id: u64) -> Vec<u64> {
@@ -417,12 +440,21 @@ impl EdgeStore {
             .collect()
     }
 
+    pub fn len(&self) -> usize {
+        self.edges.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.edges.is_empty()
+    }
+
     pub fn all_edges(&self) -> impl Iterator<Item = &Edge> {
         self.edges.values()
     }
 
     pub fn clear(&mut self) {
         self.edges.clear();
+        self.revision += 1;
     }
 }
 
@@ -496,6 +528,32 @@ mod tests {
         let edge = store.all_edges().find(|e| e.id == e1).unwrap();
         assert_eq!((edge.source_node, edge.target_node), (1, 2));
         assert_eq!(edge.label.as_deref(), Some("Import"));
+    }
+
+    #[test]
+    fn the_revision_moves_with_every_change_and_the_evidence_is_kept() {
+        let mut store = EdgeStore::default();
+        let start = store.revision();
+        let id = store.add(1, 2, None);
+        let added = store.revision();
+        assert!(added > start);
+        assert_eq!(store.all_edges().next().unwrap().evidence, LinkEvidence::LocalSyntax);
+        store.set_evidence(id, LinkEvidence::LanguageServer);
+        assert_eq!(store.all_edges().next().unwrap().evidence, LinkEvidence::LanguageServer);
+        let evidence = store.revision();
+        assert!(evidence > added);
+        store.set_change(id, EdgeChange::Added);
+        store.set_relationship(id, RelationshipType::Imports);
+        let changed = store.revision();
+        assert!(changed > evidence + 1);
+        store.set_change(99, EdgeChange::Added);
+        store.remove(99);
+        assert_eq!(store.revision(), changed, "an edge that is not there changes nothing");
+        store.remove(id);
+        assert!(store.revision() > changed);
+        let removed = store.revision();
+        store.clear();
+        assert!(store.revision() > removed);
     }
 
     #[test]

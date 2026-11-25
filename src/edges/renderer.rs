@@ -7,6 +7,7 @@ use crate::edges::edge_store::{EdgeChange, EdgeKind, EdgeStore, EdgeVisibility, 
 use crate::edges::geometry::{self, bezier_points, cubic};
 use crate::edges::ports::{PortSide, SOURCE_SIDE, TARGET_SIDE};
 use crate::edges::style::{self, EdgeStyle, EdgeStyleConfig, OpacityMode};
+use crate::edges::wires::{self, WireColors, WireKind};
 use crate::nodes::file_node::{FileNode, HEADER_HEIGHT};
 use crate::nodes::lod::LodLevel;
 use crate::nodes::node_store::NodeStore;
@@ -21,6 +22,21 @@ pub struct CollapseRouting {
     /// LSP "Dim Dependency Edges": while a symbol is active, edges not
     /// linked to it keep only `1 - dim` of their opacity.
     pub symbol_dim: Option<f32>,
+    /// The wires of the semantic levels (see [`wires`]); `None` draws the
+    /// classic edges.
+    pub wires: Option<WireContext>,
+}
+
+/// What the wires of a semantic level need to know about the frame.
+#[derive(Default, Clone)]
+pub struct WireContext {
+    /// The nodes on the screen a wire must not cross (files, or at
+    /// Architecture the folder cards).
+    pub obstacles: Vec<Rect>,
+    /// The edges that sit on a cycle between constructs.
+    pub cycles: HashSet<u64>,
+    /// How many edges there are, to thin the stroke when there are very many.
+    pub wire_count: usize,
 }
 
 /// An edge end after collapse routing: a shown file or a collapsed folder.
@@ -209,7 +225,7 @@ pub fn draw_edges(
             };
             let override_color = if diff_color.is_some() {
                 diff_color
-            } else if backwards {
+            } else if backwards && collapse.wires.is_none() {
                 Some(rgb(if selected_edge {
                     style::SELECTED_BACKWARDS_COLOR
                 } else {
@@ -235,6 +251,52 @@ pub fn draw_edges(
                     )
                 }
             });
+            if let Some(context) = &collapse.wires {
+                // The semantic levels: a wire is direct, a bridge or a cycle,
+                // 2 px wide on the screen whatever the zoom. What is not part
+                // of the selection is grey and half seen.
+                let lowlight = !nothing_selected && emphasize_selection && !is_connected;
+                let strength = symbol_dimmed(if lowlight { 128 } else { 255 }, is_connected, collapse.symbol_dim);
+                if strength < 2 {
+                    continue;
+                }
+                let curve = wires::direct_curve(src_screen, src_dir, tgt_screen, tgt_dir);
+                let kind = wires::classify(
+                    world_backwards || context.cycles.contains(&edge.id),
+                    curve,
+                    clip.width(),
+                    &context.obstacles,
+                );
+                let colors = match (override_color, kind) {
+                    (Some(color), _) => WireColors { start: color, end: color },
+                    (None, _) if lowlight => WireColors::lowlight(),
+                    (None, WireKind::Cycle) => WireColors::cycle(),
+                    (None, _) => WireColors::normal(),
+                };
+                let width = wires::stroke_px(context.wire_count);
+                let arrow_from = paint_wire(painter, kind, curve, src_screen, tgt_screen, colors, strength, width);
+                if config.show_connection_markers {
+                    let marker = style::MARKER_COLOR.gamma_multiply(0.5);
+                    let line_h = crate::nodes::file_node::line_height(font_size);
+                    let radius = |proxy: bool| geometry::marker_radius(line_h, proxy, zoom);
+                    painter.circle_filled(src_screen, radius(src_proxy.is_some()), marker);
+                    painter.circle_filled(tgt_screen, radius(tgt_proxy.is_some()), marker);
+                }
+                if arrow_head_visible(config, is_connected, nothing_selected) {
+                    arrows.push(ArrowJob {
+                        from: arrow_from,
+                        tip: tgt_screen,
+                        color: colors.end.gamma_multiply(strength as f32 / 255.0),
+                        length: geometry::arrow_length(zoom, config.min_size_pct, config.scale_arrow_heads),
+                        priority: geometry::arrow_priority(
+                            selected_edge,
+                            false,
+                            selected_edge && !selection.symbols().is_empty(),
+                        ),
+                    });
+                }
+                continue;
+            }
             let color = base_color.gamma_multiply(alpha as f32 / 255.0);
             let width = geometry::edge_width_px(selected_edge, backwards, zoom);
             let stroke = Stroke::new(width, color);
@@ -318,6 +380,55 @@ pub fn draw_edges(
     for index in geometry::arrows_to_draw(&tips) {
         let a = &arrows[index];
         draw_arrow_head(painter, a.from, a.tip, a.color, a.length);
+    }
+}
+
+/// Paints one wire of a semantic level and returns the point the arrow head
+/// points from. A direct wire is one cubic with a color that runs along it; a
+/// bridge is its two ends; a cycle is the loop of [`wires::cycle_path`].
+#[allow(clippy::too_many_arguments)]
+fn paint_wire(
+    painter: &egui::Painter,
+    kind: WireKind,
+    curve: [Pos2; 4],
+    src: Pos2,
+    tgt: Pos2,
+    colors: WireColors,
+    strength: u8,
+    width: f32,
+) -> Pos2 {
+    use egui::epaint::{CubicBezierShape, PathStroke};
+
+    let fade = strength as f32 / 255.0;
+    // A color that runs along the wire from left to right; a solid one when
+    // both ends are the same.
+    let stroke = |colors: WireColors| {
+        if colors.start == colors.end {
+            PathStroke::new(width, colors.start.gamma_multiply(fade))
+        } else {
+            PathStroke::new_uv(width, move |rect: Rect, at: Pos2| {
+                colors.at((at.x - rect.left()) / rect.width().max(1.0)).gamma_multiply(fade)
+            })
+        }
+    };
+    match kind {
+        WireKind::Direct => {
+            painter.add(CubicBezierShape::from_points_stroke(curve, false, Color32::TRANSPARENT, stroke(colors)));
+            cubic(curve, 0.97)
+        }
+        WireKind::Bridge => {
+            let [first, last] = wires::bridge_stubs(curve);
+            let solid = |color: Color32| PathStroke::new(width, color.gamma_multiply(fade));
+            painter.add(CubicBezierShape::from_points_stroke(first, false, Color32::TRANSPARENT, solid(colors.start)));
+            painter.add(CubicBezierShape::from_points_stroke(last, false, Color32::TRANSPARENT, solid(colors.end)));
+            cubic(last, 0.9)
+        }
+        WireKind::Cycle => {
+            let path = wires::cycle_path(src, tgt);
+            let from = path[path.len().saturating_sub(2)];
+            painter.add(egui::Shape::line(path, stroke(colors)));
+            from
+        }
     }
 }
 
