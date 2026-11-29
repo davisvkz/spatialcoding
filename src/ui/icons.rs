@@ -14,6 +14,7 @@ use crate::ui::theme::Theme;
 const LUCIDE_TTF: &[u8] = include_bytes!("../../assets/fonts/lucide.ttf");
 const INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.otf");
 const INTER_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium.otf");
+const JETBRAINS_MONO: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono.ttf");
 
 /// Family of the medium-weight UI font used by panel titles and CTAs.
 pub const MEDIUM_FAMILY: &str = "inter-medium";
@@ -34,9 +35,20 @@ pub fn install(ctx: &egui::Context) {
     fonts
         .font_data
         .insert("inter-medium".to_owned(), FontData::from_static(INTER_MEDIUM).into());
+    fonts.font_data.insert(
+        "jetbrains-mono".to_owned(),
+        FontData::from_static(JETBRAINS_MONO).into(),
+    );
     fonts
         .families
         .insert(FontFamily::Name(ICON_FAMILY.into()), vec!["lucide".into()]);
+    // JetBrains Mono (OFL) is the code face of the design; egui's built-in
+    // monospace stays behind it for glyphs it lacks.
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .insert(0, "jetbrains-mono".into());
     // Inter leads the Proportional stack (v2's UI font); egui's default fonts
     // stay behind it for glyphs Inter lacks. Lucide is appended as a fallback
     // so an icon char embedded in a normal label renders instead of a tofu.
@@ -66,7 +78,7 @@ pub fn rail_icon_button(ui: &mut egui::Ui, ch: &str, label: &str, selected: bool
     let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = if selected {
-            Some(theme.control_active.gamma_multiply(0.55))
+            Some(theme.control_active)
         } else if response.hovered() {
             Some(theme.control_bg)
         } else {

@@ -1,3 +1,4 @@
+pub mod card_style;
 pub mod ghosts;
 pub mod minimap;
 pub mod renderer;

@@ -3,6 +3,10 @@
 
 use egui::Color32;
 
+use crate::canvas::scope_palette::scope_palette;
+use crate::model::Hue;
+use crate::ui::tokens::{tokens, with_alpha};
+
 #[derive(Debug, Clone)]
 pub struct Theme {
     /// Top bar and rails behind everything.
@@ -43,35 +47,39 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// The dark theme, every color read from [`tokens`].
     pub fn dark() -> Self {
+        let t = tokens();
+        let file = scope_palette(Hue::File);
+        let directory = scope_palette(Hue::Directory);
         Self {
-            chrome_bg: Color32::from_rgb(0x09, 0x09, 0x0b),
-            canvas_bg: Color32::from_rgb(0x09, 0x09, 0x09),
-            canvas_frame_border: Color32::from_rgba_unmultiplied(0x27, 0x27, 0x2a, 178),
-            panel_bg: Color32::from_rgb(0x09, 0x09, 0x0b),
-            panel_border: Color32::from_rgba_unmultiplied(0x27, 0x27, 0x2a, 140),
-            text_primary: Color32::from_rgb(0xd4, 0xd4, 0xd8),
-            text_secondary: Color32::from_rgb(0xa1, 0xa1, 0xaa),
-            text_muted: Color32::from_rgb(0x71, 0x71, 0x7a),
-            rail_icon: Color32::from_rgb(0x96, 0x96, 0x9b),
-            control_bg: Color32::from_rgb(0x1d, 0x1d, 0x1f),
-            control_border: Color32::from_rgba_unmultiplied(0x52, 0x52, 0x5b, 153),
-            control_active: Color32::from_rgb(0x3f, 0x3f, 0x46),
-            cta_bg: Color32::WHITE,
-            cta_fg: Color32::from_rgb(0x18, 0x18, 0x1b),
-            accent: Color32::from_rgb(0xf5, 0xc5, 0x42),
-            selection: Color32::from_rgb(0x3b, 0x82, 0xf6),
-            node_bg: Color32::from_rgb(0x0c, 0x0c, 0x0e),
-            node_border: Color32::from_rgba_unmultiplied(0x71, 0x71, 0x7a, 128),
-            selected_border: Color32::from_rgb(0x60, 0xA5, 0xFA),
-            node_header: Color32::from_rgb(0x2a, 0x2a, 0x2a),
+            chrome_bg: t.bg0,
+            canvas_bg: t.bg2,
+            canvas_frame_border: with_alpha(t.border1, 178),
+            panel_bg: t.scope_bg,
+            panel_border: with_alpha(t.border1, 200),
+            text_primary: t.fg2,
+            text_secondary: t.fg3,
+            text_muted: t.fg4,
+            rail_icon: t.fg3,
+            control_bg: t.bg3,
+            control_border: with_alpha(t.border1, 200),
+            control_active: t.bg4,
+            cta_bg: t.fg1,
+            cta_fg: t.bg0,
+            accent: t.warning,
+            selection: t.wire_start,
+            node_bg: file.bg,
+            node_border: with_alpha(file.border, 230),
+            selected_border: t.focus,
+            node_header: file.bg,
             folder_bg: Color32::TRANSPARENT,
-            folder_border: Color32::from_rgba_unmultiplied(0x52, 0x52, 0x5b, 140),
-            edge_color: Color32::from_rgba_premultiplied(0xaa, 0xaa, 0xaa, 40),
-            grid_dot: Color32::from_rgba_premultiplied(0x44, 0x44, 0x44, 60),
-            minimap_bg: Color32::from_rgba_unmultiplied(0x16, 0x16, 0x18, 235),
-            minimap_viewport: Color32::from_rgba_premultiplied(0xf5, 0xc5, 0x42, 80),
-            line_number: Color32::from_rgb(0x3f, 0x3f, 0x46),
+            folder_border: with_alpha(directory.border, 150),
+            edge_color: with_alpha(t.fg3, 40),
+            grid_dot: with_alpha(t.bg4, 200),
+            minimap_bg: with_alpha(t.scope_bg, 235),
+            minimap_viewport: with_alpha(t.warning, 80),
+            line_number: t.fg5,
         }
     }
 }
@@ -113,8 +121,8 @@ pub fn apply_style(ctx: &egui::Context, theme: &Theme) {
         w.inactive.fg_stroke = Stroke::new(1.0_f32, theme.text_secondary);
         w.inactive.corner_radius = radius;
 
-        w.hovered.bg_fill = Color32::from_rgb(0x27, 0x27, 0x2a);
-        w.hovered.weak_bg_fill = Color32::from_rgb(0x27, 0x27, 0x2a);
+        w.hovered.bg_fill = tokens().bg4;
+        w.hovered.weak_bg_fill = tokens().bg4;
         w.hovered.bg_stroke = Stroke::new(1.0_f32, theme.control_border);
         w.hovered.fg_stroke = Stroke::new(1.0_f32, theme.text_primary);
         w.hovered.corner_radius = radius;
@@ -141,7 +149,7 @@ pub fn apply_style(ctx: &egui::Context, theme: &Theme) {
             (TextStyle::Body, FontId::new(11.0, proportional.clone())),
             (TextStyle::Button, FontId::new(10.5, proportional.clone())),
             (TextStyle::Small, FontId::new(9.5, proportional)),
-            (TextStyle::Monospace, FontId::new(11.0, FontFamily::Monospace)),
+            (TextStyle::Monospace, FontId::new(11.5, FontFamily::Monospace)),
         ]
         .into();
     });

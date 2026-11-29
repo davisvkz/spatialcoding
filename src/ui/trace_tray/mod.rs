@@ -7,6 +7,7 @@
 
 mod card;
 mod column;
+mod ribbon;
 
 use egui::{Color32, Frame, Layout, RichText, Vec2};
 
@@ -61,7 +62,11 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, highlighter: &mut Highlig
     let available = ctx.available_rect().height();
 
     let panel = egui::TopBottomPanel::bottom("trace_tray")
-        .frame(Frame::NONE.fill(theme.panel_bg).stroke(egui::Stroke::new(1.0_f32, theme.panel_border)));
+        // The tray is framed in the focus color, as the design's trace overlay.
+        .frame(Frame::NONE.fill(theme.panel_bg).stroke(egui::Stroke::new(
+            1.5_f32,
+            crate::ui::tokens::with_alpha(crate::ui::tokens::tokens().focus, 140),
+        )));
     let panel = match tray {
         TrayMode::Minimized => panel.resizable(false).exact_height(HEADER_HEIGHT),
         TrayMode::Maximized => panel.resizable(false).exact_height((available - MAXIMIZED_MARGIN).max(MIN_HEIGHT)),
@@ -94,7 +99,9 @@ fn header(ui: &mut egui::Ui, view: &View, tray: TrayMode, acts: &mut Vec<Act>) {
     let trace = view.trace;
     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), HEADER_HEIGHT), Layout::left_to_right(egui::Align::Center), |ui| {
         ui.add_space(8.0);
-        ui.label(RichText::new("TRACE").strong().size(11.0).color(view.theme.text_secondary));
+        ui.label(
+            RichText::new("TRACE").monospace().strong().size(10.5).extra_letter_spacing(1.4).color(view.theme.text_secondary),
+        );
         ui.add_space(6.0);
         let (at, of) = trace.position();
         ui.add_enabled_ui(trace.can_go_back(), |ui| {

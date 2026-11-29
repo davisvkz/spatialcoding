@@ -19,7 +19,9 @@ use crate::state::AppState;
 use crate::ui::icons;
 use crate::workspace;
 
-const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xef, 0x44, 0x44);
+fn error_color() -> egui::Color32 {
+    crate::ui::tokens::tokens().danger
+}
 
 /// Lines of a file node to highlight on the canvas. 0-based, inclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -345,7 +347,7 @@ fn draw_pins(ui: &mut egui::Ui, state: &mut AppState, action: &mut Option<Action
                     ui.weak("…");
                 }
                 PinFetch::Failed(e) => {
-                    ui.colored_label(egui::Color32::from_rgb(0xef, 0x44, 0x44), "failed").on_hover_text(e);
+                    ui.colored_label(crate::ui::tokens::tokens().danger, "failed").on_hover_text(e);
                 }
                 PinFetch::Done(_) => {}
             }
@@ -460,7 +462,7 @@ fn draw_symbols(
             ui.label("Loading symbols\u{2026}");
         }
         Some(Fetch::Done(Err(err))) => {
-            ui.colored_label(ERROR_COLOR, err);
+            ui.colored_label(error_color(), err);
         }
         Some(Fetch::Done(Ok(symbols))) if symbols.is_empty() => {
             ui.label("No symbols.");
@@ -749,7 +751,7 @@ pub fn draw_language_servers(ctx: &egui::Context, state: &mut AppState) {
                                 ui.label("Building…");
                             }
                             Some(InstallState::Failed(error)) => {
-                                ui.colored_label(ERROR_COLOR, "Failed").on_hover_text(error);
+                                ui.colored_label(error_color(), "Failed").on_hover_text(error);
                                 if install_button(ui, state, server, "Retry") {
                                     to_install = Some(server);
                                 }

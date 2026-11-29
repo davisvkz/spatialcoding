@@ -1,4 +1,6 @@
 pub mod theme;
+pub mod tokens;
+pub mod widgets;
 pub mod icons;
 pub mod panel;
 pub mod panel_menus;

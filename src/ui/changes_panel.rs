@@ -19,17 +19,21 @@ use crate::ui::diff_view::DiffMode;
 use crate::ui::panel::segmented;
 use crate::state::AppState;
 use crate::ui::icons;
+use crate::canvas::scope_palette::scope_palette;
+use crate::model::Hue;
 use crate::ui::theme::Theme;
+use crate::ui::tokens::{tokens, with_alpha};
+use crate::ui::widgets;
 
 const ROW_HEIGHT: f32 = 22.0;
 
 /// Status colors, as in the diff window and `git status`.
 pub fn kind_color(kind: ChangeKind) -> Color32 {
     match kind {
-        ChangeKind::Modified => Color32::from_rgb(0xe3, 0xb3, 0x41),
-        ChangeKind::Added => Color32::from_rgb(0x56, 0xd3, 0x64),
-        ChangeKind::Deleted => Color32::from_rgb(0xf8, 0x51, 0x49),
-        ChangeKind::Untracked => Color32::from_rgb(0x60, 0xa5, 0xfa),
+        ChangeKind::Modified => tokens().diff_mod_hi,
+        ChangeKind::Added => tokens().diff_add_hi,
+        ChangeKind::Deleted => tokens().diff_del_hi,
+        ChangeKind::Untracked => tokens().diff_mov_hi,
     }
 }
 
@@ -231,26 +235,36 @@ fn commit_label(c: &Commit) -> String {
 fn draw_commit_source(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme) {
     let view = &mut state.changes_view;
     let Some(commits) = view.commits.as_ref().and_then(|c| c.value.as_ref()) else {
-        ui.weak("Reading the history…");
+        empty(ui, theme, "Reading the history…");
         return;
     };
     let commits = match commits {
         Ok(commits) => commits.clone(),
         Err(message) => {
-            ui.weak(format!("Git is unavailable here: {message}"));
+            empty(ui, theme, format!("Git is unavailable here: {message}"));
             return;
         }
     };
     if commits.is_empty() {
-        ui.weak("No commits yet");
+        empty(ui, theme, "No commits yet");
         return;
     }
     match view.source {
         ChangesSource::Commits => {
-            for commit in &commits {
+            // The ref the history starts from: the branch and its tip.
+            ui.horizontal(|ui| {
+                ui.label(icons::icon(icons::GIT_BRANCH, 12.0).color(theme.text_secondary));
+                if let Some(branch) = state.changes.branch() {
+                    ui.label(egui::RichText::new(branch).monospace().size(11.5).color(theme.text_primary));
+                }
+                if let Some(tip) = commits.first() {
+                    ui.label(egui::RichText::new(format!("HEAD {}", tip.short)).monospace().size(11.0).color(theme.text_muted));
+                }
+            });
+            ui.add_space(4.0);
+            for (index, commit) in commits.iter().enumerate() {
                 let selected = view.commit.as_deref() == Some(commit.hash.as_str());
-                let response = ui.selectable_label(selected, commit_label(commit)).on_hover_text(format!("{} · {}", commit.author, commit.when));
-                if response.clicked() {
+                if commit_row(ui, theme, commit, selected, index == 0).clicked() {
                     view.commit = Some(commit.hash.clone());
                 }
             }
@@ -275,7 +289,77 @@ fn draw_commit_source(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme) {
             ui.weak("Net changes between the two commits, along the first-parent history.");
         }
     }
-    let _ = theme;
+}
+
+/// A line of the commit list: the short hash, the subject, a `HEAD` pill on
+/// the tip and a button that copies the full hash. Its accessible name is
+/// `"{short}  {subject}"`, as before; the author and the age are its tooltip.
+fn commit_row(ui: &mut egui::Ui, theme: &Theme, commit: &Commit, selected: bool, tip: bool) -> egui::Response {
+    const HEIGHT: f32 = 30.0;
+    let t = tokens();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEIGHT), egui::Sense::click());
+    let name = commit_label(commit);
+    response.widget_info(move || egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, name.clone()));
+    let copy_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 14.0, rect.center().y), egui::vec2(22.0, 22.0));
+    let copy = ui.interact(copy_rect, response.id.with("copy-sha"), egui::Sense::click());
+    copy.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Copy SHA"));
+    if copy.clicked() {
+        ui.ctx().copy_text(commit.hash.clone());
+    }
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, 4.0, with_alpha(t.focus, 36));
+        widgets::row_bar(painter, rect, t.focus);
+    } else if response.hovered() || copy.hovered() {
+        painter.rect_filled(rect, 4.0, theme.control_bg);
+    }
+    let mid = rect.center().y;
+    let sha_color = scope_palette(Hue::Method).text;
+    let sha = painter.text(
+        egui::pos2(rect.left() + 10.0, mid),
+        Align2::LEFT_CENTER,
+        &commit.short,
+        FontId::monospace(11.0),
+        sha_color,
+    );
+    let mut right = copy_rect.left() - 4.0;
+    if tip {
+        let label = painter.layout_no_wrap("HEAD".to_owned(), FontId::monospace(9.5), t.success);
+        let pill = egui::Rect::from_center_size(
+            egui::pos2(right - label.size().x * 0.5 - 6.0, mid),
+            label.size() + egui::vec2(10.0, 4.0),
+        );
+        painter.rect(pill, 999.0, with_alpha(t.success, 30), egui::Stroke::new(1.0_f32, with_alpha(t.success, 110)), egui::StrokeKind::Inside);
+        painter.galley(pill.center() - label.size() * 0.5, label, t.success);
+        right = pill.left() - 6.0;
+    }
+    let clip = painter.with_clip_rect(egui::Rect::from_min_max(
+        egui::pos2(sha.right() + 8.0, rect.top()),
+        egui::pos2(right, rect.bottom()),
+    ));
+    clip.text(
+        egui::pos2(sha.right() + 8.0, mid),
+        Align2::LEFT_CENTER,
+        &commit.subject,
+        FontId::proportional(12.0),
+        theme.text_primary,
+    );
+    ui.painter().text(
+        copy_rect.center(),
+        Align2::CENTER_CENTER,
+        icons::COPY,
+        FontId::new(12.0, egui::FontFamily::Name(icons::ICON_FAMILY.into())),
+        if copy.hovered() { theme.text_primary } else { theme.text_muted },
+    );
+    response.on_hover_text(format!("{} · {}", commit.author, commit.when))
+}
+
+/// A state with nothing to list, centered and muted.
+fn empty(ui: &mut egui::Ui, theme: &Theme, text: impl Into<String>) {
+    ui.add_space(8.0);
+    ui.vertical_centered(|ui| {
+        ui.label(egui::RichText::new(text.into()).size(11.5).color(theme.text_muted));
+    });
 }
 
 pub fn draw_changes_panel(ui: &mut egui::Ui, state: &mut AppState) {
@@ -322,7 +406,7 @@ pub fn draw_changes_panel(ui: &mut egui::Ui, state: &mut AppState) {
 /// The files of the chosen commit or range.
 fn draw_compared_files(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme, root: &std::path::Path) {
     let Some((compared, fetch)) = state.changes_view.files.as_ref() else {
-        ui.weak(match state.changes_view.source {
+        empty(ui, theme, match state.changes_view.source {
             ChangesSource::Commits => "Choose a commit",
             _ => "Choose the two commits to compare",
         });
@@ -331,17 +415,17 @@ fn draw_compared_files(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme, r
     let compared = compared.clone();
     let entries = match &fetch.value {
         None => {
-            ui.weak("Reading the changes…");
+            empty(ui, theme, "Reading the changes…");
             return;
         }
         Some(Err(message)) => {
-            ui.weak(format!("Git is unavailable here: {message}"));
+            empty(ui, theme, format!("Git is unavailable here: {message}"));
             return;
         }
         Some(Ok(entries)) => entries.clone(),
     };
     if entries.is_empty() {
-        ui.weak("No files differ");
+        empty(ui, theme, "No files differ");
         return;
     }
     let single = state.changes_view.source == ChangesSource::Commits;
@@ -353,7 +437,7 @@ fn draw_compared_files(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme, r
             continue;
         }
         ui.add_space(4.0);
-        ui.label(egui::RichText::new(format!("{} ({})", kind.label(), files.len())).size(10.5).color(theme.text_muted));
+        widgets::caps_label(ui, &format!("{} ({})", kind.label(), files.len()), theme.text_muted);
         for path in files {
             let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
             if change_row(ui, theme, kind, &relative).clicked() {
@@ -380,7 +464,7 @@ fn draw_local(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme, root: &std
             Some(name) => format!("On branch {name}"),
             None => "No branch".to_owned(),
         };
-        ui.label(egui::RichText::new(branch).size(11.0).color(theme.text_secondary));
+        widgets::chip(ui, &branch, theme.text_secondary);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if icons::tool_icon_button(ui, icons::REFRESH, "Refresh changes").clicked() {
                 let now = ui.input(|i| i.time);
@@ -392,17 +476,17 @@ fn draw_local(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme, root: &std
 
     match &state.changes.status {
         ChangesStatus::Idle | ChangesStatus::Loading => {
-            ui.weak("Reading changes…");
+            empty(ui, &theme, "Reading changes…");
             return;
         }
         ChangesStatus::Unavailable(message) => {
-            ui.weak(format!("Git is unavailable here: {message}"));
+            empty(ui, &theme, format!("Git is unavailable here: {message}"));
             return;
         }
         ChangesStatus::Ready => {}
     }
     if state.changes.entries().is_empty() {
-        ui.weak("No changes: the working tree matches HEAD");
+        empty(ui, &theme, "No changes: the working tree matches HEAD");
         return;
     }
 
@@ -414,7 +498,7 @@ fn draw_local(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme, root: &std
             continue;
         }
         ui.add_space(4.0);
-        ui.label(egui::RichText::new(format!("{} ({})", kind.label(), files.len())).size(10.5).color(theme.text_muted));
+        widgets::caps_label(ui, &format!("{} ({})", kind.label(), files.len()), theme.text_muted);
         for path in files {
             let relative = path.strip_prefix(&root).unwrap_or(path).to_string_lossy().into_owned();
             if change_row(ui, &theme, kind, &relative).clicked() {

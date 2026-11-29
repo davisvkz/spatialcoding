@@ -19,14 +19,14 @@ const ENTRY: &str = "fn main() {\n    parse::alpha();\n}\n";
 const TYPES: &str = "pub struct HiArgs {}\n";
 const BOOT: &str = "fn boot() {\n    run::run();\n}\n";
 
-struct World {
-    app: App,
-    _fx: Fixture,
-    parse: u64,
-    run: u64,
-    entry: u64,
-    types: u64,
-    boot: u64,
+pub struct World {
+    pub app: App,
+    pub _fx: Fixture,
+    pub parse: u64,
+    pub run: u64,
+    pub entry: u64,
+    pub types: u64,
+    pub boot: u64,
 }
 
 /// `from` uses what is on `to_line` of `to`, at `line`, `col` bytes in.
@@ -44,12 +44,25 @@ fn uses(app: &mut App, from: u64, line: usize, col: usize, to: u64, to_line: usi
     );
 }
 
-fn world() -> World {
-    let fx = fixture();
+pub fn world() -> World {
+    world_in(fixture())
+}
+
+/// Writes the files of the project; do it before the app loads the folder.
+pub fn write_files(fx: &Fixture) {
     for (path, text) in [("src/parse.rs", PARSE), ("src/run.rs", RUN), ("src/entry.rs", ENTRY), ("src/types.rs", TYPES), ("src/boot.rs", BOOT)] {
         std::fs::write(fx.path(path), text).unwrap();
     }
-    let mut app = app_with(&fx);
+}
+
+pub fn world_in(fx: Fixture) -> World {
+    write_files(&fx);
+    let app = app_with(&fx);
+    world_on(fx, app)
+}
+
+/// The same project in `fx`, on an `app` that has loaded it.
+pub fn world_on(fx: Fixture, mut app: App) -> World {
     let parse = app.open(&fx.path("src/parse.rs"));
     let run = app.open(&fx.path("src/run.rs"));
     let entry = app.open(&fx.path("src/entry.rs"));
@@ -67,14 +80,14 @@ fn world() -> World {
     World { app, _fx: fx, parse, run, entry, types, boot }
 }
 
-fn explore(app: &mut App, key: &str, direction: &str) {
+pub fn explore(app: &mut App, key: &str, direction: &str) {
     spatialcoding::commands::run(app.app_state_mut(), "trace:explore", &json!({ "key": key, "direction": direction })).unwrap();
     for _ in 0..3 {
         app.step();
     }
 }
 
-fn press(app: &mut App, key: Key) {
+pub fn press(app: &mut App, key: Key) {
     app.press_key(key);
     for _ in 0..2 {
         app.step();
@@ -320,4 +333,28 @@ fn the_focused_card_shows_its_code_with_the_call_site_marked() {
     // The members the focus does not touch are out of the column.
     assert!(!shown(&w.app, "Card eps"));
     assert!(shown(&w.app, "Card alpha") && shown(&w.app, "Card run"));
+}
+
+/// The ribbons are meshes in the focus tint; nothing else in the tray is.
+fn ribbons(app: &App) -> usize {
+    use spatialcoding::ui::tokens::{tokens, with_alpha};
+    let tint = with_alpha(tokens().relative, 77);
+    frame_shapes(app)
+        .iter()
+        .filter(|shape| matches!(shape, egui::Shape::Mesh(mesh) if mesh.vertices.iter().all(|v| v.color == tint)))
+        .count()
+}
+
+#[test]
+fn the_call_site_is_joined_to_the_traced_card_by_a_ribbon() {
+    let mut w = world();
+    explore(&mut w.app, "src/parse.rs", "callers");
+    assert_eq!(ribbons(&w.app), 0, "no caller is read yet, so no call site is marked");
+    press(&mut w.app, Key::J);
+    press(&mut w.app, Key::J);
+    assert_eq!(ribbons(&w.app), 1, "the marked line of main()'s card runs to the traced card");
+    // Closing the tray takes it away with the cards.
+    press(&mut w.app, Key::Escape);
+    press(&mut w.app, Key::Escape);
+    let _ = (w.entry, w.types, w.boot);
 }

@@ -197,6 +197,39 @@ fn the_commits_source_lists_history_and_a_commit_shows_its_files_and_diff() {
 }
 
 #[test]
+fn a_commit_row_copies_its_full_hash_and_marks_the_tip() {
+    let fx = history_fixture();
+    let mut app = app_with_git_status(&fx);
+    let commits = {
+        let repo = spatialcoding::git::repo::GitRepo::open(&fx.root).unwrap();
+        spatialcoding::git::history::commits(&repo, 10).unwrap()
+    };
+    app.get_by_label("Changes").click();
+    app.run();
+    app.get_by_label("Commits").click();
+    wait_for(&mut app, |a| a.query_by_label_contains("edit util and a").is_some());
+    // One copy button per commit, each beside its own row.
+    let copies: Vec<_> = app.get_all_by_label("Copy SHA").collect();
+    assert_eq!(copies.len(), commits.len());
+    copies[0].click();
+    app.step();
+    let copied: Vec<String> = app
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(copied, [commits[0].hash.clone()], "the full hash of the tip, not the short one");
+    // The ref line names the tip.
+    let head = format!("HEAD {}", commits[0].short);
+    assert!(app.query_by_label(&head).is_some(), "the line of the ref says {head}");
+}
+
+#[test]
 fn the_commit_range_source_shows_net_changes_between_two_commits() {
     let fx = history_fixture();
     let mut app = app_with_git_status(&fx);
