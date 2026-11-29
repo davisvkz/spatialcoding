@@ -3,6 +3,7 @@
 
 use crate::state::{AppState, Tool};
 use crate::ui::icons;
+use crate::ui::tokens::tokens;
 use crate::canvas::semantic::CanvasMode;
 
 /// Height of the top bar, as in v2.
@@ -112,13 +113,95 @@ pub fn draw_toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                 if enabled { CanvasMode::Classic } else { CanvasMode::for_zoom(state.viewport.zoom) };
         }
         if state.canvas_mode() != CanvasMode::Classic {
+            detail_bar(ui, state, &theme);
+        }
+    });
+}
+
+/// The detail bar: a pill with the four levels as segments, the `f` / `g`
+/// key hints at its ends and the camera's zoom out and zoom in. The level
+/// buttons keep their labels, so they are found by name like any button.
+fn detail_bar(ui: &mut egui::Ui, state: &mut AppState, theme: &crate::ui::theme::Theme) {
+    let t = tokens();
+    let current = state.canvas_mode();
+    let mut zoom = 1.0_f32;
+    egui::Frame::NONE
+        .fill(t.bg0)
+        .stroke(egui::Stroke::new(1.0_f32, theme.control_border))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(4, 1))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            key_hint(ui, theme, "‹ f");
             for (level, label) in CanvasMode::LEVELS {
-                if ui.selectable_label(state.canvas_mode() == level, label).clicked() {
+                if level_segment(ui, theme, label, current == level).clicked() {
                     crate::workspace::set_detail_level(state, level, None);
                 }
             }
+            key_hint(ui, theme, "g ›");
+            separator(ui, theme);
+            if zoom_button(ui, theme, "−", "Zoom out").clicked() {
+                zoom = 0.8;
+            }
+            if zoom_button(ui, theme, "+", "Zoom in").clicked() {
+                zoom = 1.25;
+            }
+        });
+    if zoom != 1.0 {
+        let canvas = if state.canvas_rect.is_positive() {
+            state.canvas_rect
+        } else {
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))
+        };
+        state.viewport.zoom_by(zoom, canvas.center());
+    }
+}
+
+/// One level of the detail bar: the label on a lighter pill when chosen.
+fn level_segment(ui: &mut egui::Ui, theme: &crate::ui::theme::Theme, label: &str, selected: bool) -> egui::Response {
+    let font = egui::FontId::proportional(11.0);
+    let color = if selected { tokens().fg1 } else { theme.text_secondary };
+    let width = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), color).size().x + 22.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        if selected {
+            ui.painter().rect_filled(rect, 6.0, theme.control_active);
+        } else if response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, theme.control_bg);
         }
+        let color = if response.hovered() && !selected { theme.text_primary } else { color };
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, color);
+    }
+    let name = label.to_owned();
+    response.widget_info(move || {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, name.clone())
     });
+    response
+}
+
+/// A small mono hint of the key that steps the level (`f` less, `g` more).
+fn key_hint(ui: &mut egui::Ui, theme: &crate::ui::theme::Theme, text: &str) {
+    ui.label(egui::RichText::new(text).monospace().size(10.0).color(theme.text_muted));
+}
+
+/// A 22x22 frameless button of the detail bar, named `label`.
+fn zoom_button(ui: &mut egui::Ui, theme: &crate::ui::theme::Theme, glyph: &str, label: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        if response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, theme.control_bg);
+        }
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            egui::FontId::proportional(13.0),
+            if response.hovered() { theme.text_primary } else { theme.text_secondary },
+        );
+    }
+    let name = label.to_owned();
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name.clone()));
+    response.on_hover_text(label.to_owned())
 }
 
 /// The folder selector: folder glyph, name and a chevron in a 150x22 pill.

@@ -1410,7 +1410,7 @@ fn package_ghosts_are_the_top_level_constructs_in_their_own_hue() {
         .collect();
     assert!(module_texts.iter().any(|s| s == "Circle"));
     // The same hue colors the struct's card at Module and at Code.
-    let outline = scope_palette(Hue::Type).color.gamma_multiply(0.56);
+    let outline = scope_palette(Hue::Type).border;
     let outlines = |app: &App| -> Vec<egui::Color32> {
         frame_shapes(app)
             .into_iter()

@@ -1,0 +1,212 @@
+//! Image snapshots of the design, one per detail level, to compare with the
+//! "Componentes Etchpad" canvas by eye and to notice a change of look.
+//!
+//! They render with wgpu, so they need a GPU or a software Vulkan driver
+//! (lavapipe) and are ignored by default, like `perf.rs`:
+//!
+//! ```text
+//! UPDATE_SNAPSHOTS=1 cargo test --test e2e snapshots -- --ignored   # write
+//! cargo test --test e2e snapshots -- --ignored                       # compare
+//! ```
+//!
+//! Images go to `tests/snapshots/`. The project is written to a fixed folder
+//! so no random name ends up in a picture.
+
+use std::path::PathBuf;
+
+use egui::{Pos2, Vec2};
+use egui_kittest::Harness;
+use spatialcoding::app::SpatialCodingApp;
+use spatialcoding::canvas::semantic::CanvasMode;
+
+use crate::common::*;
+use crate::fake_lsp;
+
+const LIB: &str = "\
+/// GlobSet represents a group of globs that can be matched together in a
+/// single pass.
+#[derive(Clone, Debug)]
+pub struct GlobSet {
+    len: usize,
+    strats: Vec<Strategy>,
+}
+
+impl GlobSet {
+    pub fn new() -> GlobSet {
+        GlobSet { len: 0, strats: Vec::new() }
+    }
+
+    pub fn add(&mut self, index: usize) {
+        self.len += index;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+pub trait Matcher {
+    fn find_at(&self, hay: &[u8]) -> Option<usize>;
+}
+
+pub enum ParseResult {
+    Special(u8),
+    Ok(u8),
+    Err(String),
+}
+";
+
+const UTIL: &str = "pub fn run(set: &GlobSet) -> bool {\n    set.is_empty()\n}\n";
+
+/// The project in a folder of a fixed name, rewritten each time.
+fn project() -> PathBuf {
+    let root = std::env::temp_dir().join("etchpad-snap");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/lib.rs"), LIB).unwrap();
+    std::fs::write(root.join("src/util.rs"), UTIL).unwrap();
+    std::fs::canonicalize(root).unwrap()
+}
+
+/// The app rendered with wgpu in a window of `size`.
+fn rendered(size: Vec2) -> App {
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_step_dt(DEFAULT_STEP_DT)
+        .wgpu()
+        .build_eframe(|cc| SpatialCodingApp::new(cc));
+    harness.state_mut().state_mut().lsp.manager.set_launcher(fake_lsp::launcher());
+    harness.run();
+    harness
+}
+
+/// The project open, `lib.rs` shown at `level`.
+fn at_level(level: CanvasMode) -> App {
+    let root = project();
+    let mut app = rendered(Vec2::new(1400.0, 900.0));
+    app.state_mut().open_folder(root.clone());
+    app.run();
+    let id = app.open(&root.join("src/lib.rs"));
+    app.open(&root.join("src/util.rs"));
+    app.show_at(app.node_position(id), Pos2::new(420.0, 160.0));
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), level, None);
+    app.run();
+    app
+}
+
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn architecture() {
+    at_level(CanvasMode::Architecture).snapshot("etchpad_architecture");
+}
+
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn package() {
+    at_level(CanvasMode::Package).snapshot("etchpad_package");
+}
+
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn module() {
+    at_level(CanvasMode::Module).snapshot("etchpad_module");
+}
+
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn code() {
+    at_level(CanvasMode::Code).snapshot("etchpad_code");
+}
+
+/// Steps frames until `done` holds, while a worker thread answers.
+fn wait_for(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !done(app) {
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        app.step();
+    }
+    app.step();
+    app.step();
+}
+
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn search_panel() {
+    use egui_kittest::kittest::Queryable as _;
+    let root = project();
+    let mut app = rendered(Vec2::new(1400.0, 900.0));
+    app.state_mut().open_folder(root.clone());
+    app.run();
+    app.open(&root.join("src/lib.rs"));
+    app.get_by_label("Search").click();
+    app.run();
+    app.get_by_role(egui::accesskit::Role::TextInput).focus();
+    app.run();
+    type_text(&mut app, "GlobSet");
+    wait_for(&mut app, "search results", |a| a.query_all_by_label_contains("lib.rs:").next().is_some());
+    app.snapshot("etchpad_search");
+}
+
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn trace_tray() {
+    use egui::Key;
+    let fx = fixture_named("etchpad-snap-trace");
+    crate::trace_tray::write_files(&fx);
+    let mut app = rendered(Vec2::new(1400.0, 900.0));
+    app.state_mut().open_folder(fx.root.clone());
+    app.run();
+    let mut world = crate::trace_tray::world_on(fx, app);
+    crate::trace_tray::explore(&mut world.app, "src/parse.rs", "callers");
+    crate::trace_tray::press(&mut world.app, Key::J);
+    crate::trace_tray::press(&mut world.app, Key::J);
+    world.app.snapshot("etchpad_trace_tray");
+}
+
+/// A repository whose commits have the same hashes on every run: fixed
+/// author, dates and content.
+fn git_project() -> Fixture {
+    use std::process::Command;
+    let fx = fixture_named("etchpad-snap-git");
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&fx.root)
+            .args(["-c", "user.name=Etchpad", "-c", "user.email=etchpad@example.com"])
+            .args(args)
+            .env("GIT_AUTHOR_DATE", "2026-01-01T12:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2026-01-01T12:00:00Z")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-q", "-b", "trunk"]);
+    git(&["add", "Cargo.toml", "README.md", "src", "web"]);
+    git(&["commit", "-qm", "init"]);
+    std::fs::write(fx.path("src/main.rs"), "mod util;\n\nfn main() {\n    util::hello();\n    second();\n}\n").unwrap();
+    git(&["commit", "-qam", "edit main"]);
+    std::fs::write(fx.path("src/util.rs"), "pub fn hello() {}\npub fn extra() {}\n").unwrap();
+    git(&["commit", "-qam", "edit util"]);
+    // An edit that is not committed, for the local changes.
+    std::fs::write(fx.path("web/a.ts"), "export const a = 2;\n").unwrap();
+    fx
+}
+
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn changes_panel() {
+    use egui_kittest::kittest::Queryable as _;
+    let fx = git_project();
+    let mut app = rendered(Vec2::new(1400.0, 900.0));
+    app.state_mut().open_folder(fx.root.clone());
+    app.run();
+    wait_for(&mut app, "git status", |a| a.app_state().changes.is_known());
+    app.get_by_label("Changes").click();
+    app.run();
+    wait_for(&mut app, "the changes", |a| a.query_by_label("web/a.ts").is_some());
+    app.snapshot("etchpad_changes_local");
+    app.get_by_label("Commits").click();
+    wait_for(&mut app, "the history", |a| a.query_by_label_contains("edit util").is_some());
+    app.snapshot("etchpad_changes_commits");
+}

@@ -159,6 +159,8 @@ pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, car
             Row::Line(line) => {
                 if card.marked == Some(*line) {
                     painter.rect_filled(row_rect, 0.0, theme.accent.gamma_multiply(0.28));
+                    // Where the ribbon of the call site leaves from.
+                    super::ribbon::remember(ui, super::ribbon::MARKED_LINE, row_rect);
                 }
                 painter.text(
                     Pos2::new(rect.left() + GUTTER, top + ROW / 2.0),

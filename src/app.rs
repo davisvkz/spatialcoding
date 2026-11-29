@@ -863,7 +863,7 @@ impl SpatialCodingApp {
         let hidden = &store.view.hidden_folders;
         let zoom = self.state.viewport.zoom;
         let root = self.state.loaded_dir.clone().unwrap_or_default();
-        let diff_color = egui::Color32::from_rgb(0xe2, 0xb3, 0x4a);
+        let diff_color = crate::ui::tokens::tokens().diff_mod_hi;
         let mut ids = store.all_folder_ids();
         // Outer folders first, so their labels claim space before nested ones.
         ids.sort_by_key(|&id| (store.folder_depth(id, &root), id));
@@ -915,14 +915,17 @@ impl SpatialCodingApp {
                 && (settings.hide_folders || (settings.merge_empty && is_pass_through(store, id))) {
                 continue;
             }
-            // v2 folders: unfilled square outline, dim name just above it.
+            // Directory: the h90 recipe, a tinted fill with a 2 px outline
+            // and its name in mono just above it.
+            let dir = scope_palette(Hue::Directory);
             let selected = self.state.selection.is_selected(id);
-            let border = if selected { theme.selected_border } else if changed { diff_color } else { theme.folder_border };
-            painter.rect_filled(screen_rect, 0.0, theme.folder_bg);
+            let border = if selected { theme.selected_border } else if changed { diff_color } else { dir.border };
+            let width = (2.0 * zoom).clamp(1.0, 2.0);
+            painter.rect_filled(screen_rect, 0.0, dir.bg.gamma_multiply(fog.max(0.35)));
             painter.rect_stroke(
                 screen_rect,
                 0.0,
-                egui::Stroke::new(if selected { 2.0_f32 } else { 1.0 }, border.gamma_multiply(if selected { 1.0 } else { fog })),
+                egui::Stroke::new(if selected { width + 1.0 } else { width }, border.gamma_multiply(if selected { 1.0 } else { fog.max(0.35) })),
                 egui::StrokeKind::Outside,
             );
             if !settings.show_folder_names {
@@ -945,9 +948,9 @@ impl SpatialCodingApp {
             let Some(text) = crate::namespaces::folder_text(settings.namespace_view, &base, namespace.as_deref()) else {
                 continue;
             };
-            let color = if changed { diff_color } else { theme.text_muted }.gamma_multiply(fog);
+            let color = if changed { diff_color } else { dir.text }.gamma_multiply(fog);
             let galley_width = painter
-                .layout_no_wrap(text.clone(), egui::FontId::proportional(label_px), color)
+                .layout_no_wrap(text.clone(), egui::FontId::monospace(label_px), color)
                 .size()
                 .x;
             let anchor = screen_rect.left_top() - egui::vec2(0.0, 3.0);
@@ -971,7 +974,7 @@ impl SpatialCodingApp {
                 rect.left_bottom(),
                 egui::Align2::LEFT_BOTTOM,
                 text,
-                egui::FontId::proportional(px),
+                egui::FontId::monospace(px),
                 color,
             );
         }
@@ -997,12 +1000,13 @@ impl SpatialCodingApp {
         }
         let rounding = (6.0 * zoom).clamp(1.0, 6.0);
         let selected = self.state.selection.is_selected(folder.id);
-        let border = if selected { theme.selected_border } else if changed { diff_color } else { theme.folder_border.gamma_multiply(1.6) };
-        painter.rect_filled(screen_rect, rounding, theme.node_bg.gamma_multiply(fog.max(0.5)));
+        let dir = scope_palette(Hue::Directory);
+        let border = if selected { theme.selected_border } else if changed { diff_color } else { dir.border };
+        painter.rect_filled(screen_rect, rounding, dir.bg.gamma_multiply(fog.max(0.5)));
         painter.rect_stroke(
             screen_rect,
             rounding,
-            egui::Stroke::new(if selected { 2.0_f32 } else { 1.0 }, border.gamma_multiply(if selected { 1.0 } else { fog })),
+            egui::Stroke::new(if selected { 3.0_f32 } else { (2.0 * zoom).clamp(1.0, 2.0) }, border.gamma_multiply(if selected { 1.0 } else { fog })),
             egui::StrokeKind::Outside,
         );
         let inside = files.len();
@@ -1043,9 +1047,9 @@ impl SpatialCodingApp {
         // Sized by the card, so the name stays readable in the overview: about
         // a third of its height, shrunk to fit its width, at most 16 px.
         let mut name_px = (screen_rect.height() * 0.34).min(16.0);
-        let name_color = theme.text_primary.gamma_multiply(fog);
+        let name_color = dir.text.gamma_multiply(fog);
         let name_width = painter
-            .layout_no_wrap(folder.label.clone(), egui::FontId::proportional(name_px), name_color)
+            .layout_no_wrap(folder.label.clone(), egui::FontId::monospace(name_px), name_color)
             .size()
             .x;
         let room = screen_rect.width() - 24.0 * zoom.min(1.0);
@@ -1063,7 +1067,7 @@ impl SpatialCodingApp {
             egui::pos2(text_x, center_y - if has_detail { 1.0 } else { -name_px * 0.5 }),
             egui::Align2::LEFT_BOTTOM,
             &folder.label,
-            egui::FontId::proportional(name_px),
+            egui::FontId::monospace(name_px),
             name_color,
         );
         if has_detail {
@@ -1188,7 +1192,7 @@ impl SpatialCodingApp {
             let cards = matches!(mode, CanvasMode::Code | CanvasMode::Module) && self.semantic_blocks.has_blocks(node.id);
             let selected = self.state.selection.is_selected(node.id);
             let border_color = if selected { theme.selected_border } else { theme.node_border };
-            let border_width: f32 = 1.0;
+            let border_width: f32 = (1.5 * zoom).clamp(1.0, 1.5);
             let rounding = (4.0 * zoom).clamp(1.0, 4.0);
 
             // v2 Code Canvas style: no interior header bar; the file name
@@ -1282,6 +1286,11 @@ impl SpatialCodingApp {
                 egui::Stroke::new(border_width, border_color),
                 egui::StrokeKind::Outside,
             );
+            if cards {
+                // The folded corner of a file card.
+                let file_colors = scope_palette(Hue::File);
+                crate::canvas::card_style::paint_file_fold(painter, screen_rect, zoom, theme.canvas_bg, file_colors.border);
+            }
 
             // Reserve the top of the body as padding (where the header bar used to sit),
             // so code lines line up with the edge anchors driven by HEADER_HEIGHT.
@@ -1291,7 +1300,7 @@ impl SpatialCodingApp {
             );
             if cards && names.show_names && header_rect.height() >= 8.0 {
                 let header = painter.with_clip_rect(header_rect.intersect(painter.clip_rect()));
-                header.rect_filled(header_rect, 0.0, theme.control_bg);
+                header.rect_filled(header_rect, 0.0, scope_palette(Hue::File).well);
                 draw_fitted_label(
                     &header,
                     &format!("{}  ·  file", node.file_name()),

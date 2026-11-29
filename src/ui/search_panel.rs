@@ -16,6 +16,8 @@ use crate::search::files::{search_paths, PathHit};
 use crate::state::AppState;
 use crate::ui::panel::segmented;
 use crate::ui::theme::Theme;
+use crate::ui::tokens::{tokens, with_alpha};
+use crate::ui::widgets;
 
 /// Seconds the query must rest before a folder-wide search starts.
 const DEBOUNCE_SECONDS: f64 = 0.25;
@@ -279,7 +281,7 @@ pub fn draw_search_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 }
                 SearchMode::Code => {
                     if let Some(error) = &search.error {
-                        ui.colored_label(egui::Color32::from_rgb(0xef, 0x44, 0x44), format!("Invalid pattern: {error}"));
+                        ui.colored_label(tokens().danger, format!("Invalid pattern: {error}"));
                     }
                     Some(search.content.iter().cloned().map(Row::Content).collect())
                 }
@@ -318,7 +320,7 @@ pub fn draw_search_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     if group.is_empty() {
                         continue;
                     }
-                    ui.label(egui::RichText::new(format!("{title} ({})", group.len())).strong().size(11.0));
+                    widgets::caps_label(ui, &format!("{title} ({})", group.len()), theme.text_secondary);
                     for row in group {
                         let active = index == search.active;
                         let response = match row {
@@ -350,10 +352,17 @@ pub fn draw_search_panel(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn summary(ui: &mut egui::Ui, theme: &Theme, count: usize, cut: bool, noun: &str) {
-    let plural = if count == 1 { "" } else { "s" };
+    // "match" takes "es"; "result" takes "s".
+    let many = if noun.ends_with("ch") { format!("{noun}es") } else { format!("{noun}s") };
     let more = if cut { "+" } else { "" };
-    let text = if count == 0 { format!("No {noun}s found") } else { format!("{count}{more} {noun}{plural}") };
-    ui.label(egui::RichText::new(text).size(10.5).color(theme.text_muted));
+    let text = if count == 0 {
+        format!("No {many} found")
+    } else if count == 1 {
+        format!("{count}{more} {noun}")
+    } else {
+        format!("{count}{more} {many}")
+    };
+    widgets::caps_label(ui, &text, theme.text_muted);
     ui.add_space(2.0);
 }
 
@@ -362,7 +371,10 @@ fn allocate_row(ui: &mut egui::Ui, theme: &Theme, label: String, active: bool) -
         ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), egui::Sense::click());
     response.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.clone()));
     if active {
-        ui.painter().rect_filled(rect, 4.0, theme.control_active);
+        // The active row: the focus color as a fill and a bar on its edge.
+        let focus = tokens().focus;
+        ui.painter().rect_filled(rect, 4.0, with_alpha(focus, 36));
+        widgets::row_bar(ui.painter(), rect, focus);
     } else if response.hovered() {
         ui.painter().rect_filled(rect, 4.0, theme.control_bg);
     }
@@ -379,7 +391,7 @@ fn marked_text(
     marked: &dyn Fn(usize) -> bool,
     size: f32,
 ) {
-    let font = FontId::proportional(size);
+    let font = FontId::monospace(size);
     let mut job = egui::text::LayoutJob::default();
     for (i, ch) in text.chars().enumerate() {
         let color = if marked(i) { theme.accent } else { theme.text_primary };
@@ -398,7 +410,7 @@ fn muted(ui: &egui::Ui, theme: &Theme, pos: egui::Pos2, clip_right: f32, text: &
         egui::pos2(pos.x, pos.y - 10.0),
         egui::pos2(clip_right, pos.y + 10.0),
     ));
-    painter.text(pos, Align2::LEFT_CENTER, text, FontId::proportional(10.0), theme.text_muted);
+    painter.text(pos, Align2::LEFT_CENTER, text, FontId::monospace(10.0), theme.text_muted);
 }
 
 fn path_row(ui: &mut egui::Ui, theme: &Theme, hit: &PathHit, active: bool) -> egui::Response {

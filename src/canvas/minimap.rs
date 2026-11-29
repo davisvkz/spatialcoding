@@ -1,6 +1,7 @@
 use egui::{Color32, Pos2, Rect, Ui, Vec2};
 
 use super::viewport::Viewport;
+use crate::ui::tokens::{tokens, with_alpha};
 
 #[derive(Clone)]
 pub struct Minimap {
@@ -55,11 +56,12 @@ impl Minimap {
 
         // v2 minimap: dark rounded card, light blocks for nodes and a white
         // rounded outline for the viewport.
-        painter.rect_filled(minimap_rect, 10.0, Color32::from_rgba_unmultiplied(0x16, 0x16, 0x18, 235));
+        let t = tokens();
+        painter.rect_filled(minimap_rect, 10.0, with_alpha(t.scope_bg, 235));
         painter.rect_stroke(
             minimap_rect,
             10.0,
-            egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0x27, 0x27, 0x2a, 178)),
+            egui::Stroke::new(1.0_f32, with_alpha(t.border1, 178)),
             egui::StrokeKind::Inside,
         );
 
@@ -83,7 +85,7 @@ impl Minimap {
             let min = map_to_minimap(r.min);
             let max = map_to_minimap(r.max);
             let mapped = Rect::from_min_max(min, max);
-            painter.rect_filled(mapped, 1.0, Color32::from_rgba_unmultiplied(0xa1, 0xa1, 0xaa, 90));
+            painter.rect_filled(mapped, 1.0, with_alpha(t.fg3, 90));
         }
 
         let visible = viewport.visible_world_rect(canvas_rect);

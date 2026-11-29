@@ -7,10 +7,12 @@
 //! rested on the block for [`DELAY`] seconds and stays while the pointer is on
 //! the bar.
 
-use egui::{Pos2, Rect, Vec2};
+use egui::{Color32, Pos2, Rect, Vec2};
 
 use crate::state::{AppState, HoverBar, HoverTarget};
 use crate::ui::icons;
+use crate::ui::theme::Theme;
+use crate::ui::tokens::tokens;
 
 /// Seconds the pointer rests on a block before the bar appears.
 pub const DELAY: f64 = 0.4;
@@ -89,25 +91,72 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, now: f64) -> Option<(BarA
         return None;
     }
     let canvas = state.canvas_rect;
-    let size = Vec2::new(3.0 * 26.0 + 14.0, 32.0);
+    let widths: Vec<f32> = BarAction::ALL.iter().map(|(_, _, label)| button_width(ctx, label)).collect();
+    let size = Vec2::new(widths.iter().sum::<f32>() + BUTTON_GAP * (widths.len() - 1) as f32 + 8.0, 32.0);
     let pos = bar_position(target.card, canvas, size);
     let mut pressed = None;
+    let t = tokens();
     let area = egui::Area::new(egui::Id::new("hover_bar"))
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (action, glyph, label) in BarAction::ALL {
-                        if icons::toolbar_icon_button(ui, glyph, label, false).clicked() {
-                            pressed = Some(action);
+            egui::Frame::NONE
+                .fill(t.bg0)
+                .stroke(egui::Stroke::new(1.0_f32, state.theme.control_border))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::same(3))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = BUTTON_GAP;
+                        for ((action, glyph, label), width) in BarAction::ALL.into_iter().zip(&widths) {
+                            if bar_button(ui, &state.theme, glyph, label, *width).clicked() {
+                                pressed = Some(action);
+                            }
                         }
-                    }
+                    });
                 });
-            });
         });
     state.hover_bar.bar = Some(area.response.rect);
     pressed.map(|action| (action, target))
+}
+
+/// Space between two buttons of the bar.
+const BUTTON_GAP: f32 = 2.0;
+
+/// Width of a button: its icon, the label and the padding around them.
+fn button_width(ctx: &egui::Context, label: &str) -> f32 {
+    let text = ctx.fonts(|fonts| {
+        fonts.layout_no_wrap(label.to_owned(), egui::FontId::proportional(11.0), Color32::WHITE).size().x
+    });
+    text.ceil() + 34.0
+}
+
+/// One button of the bar: the icon and its label, named by the label.
+fn bar_button(ui: &mut egui::Ui, theme: &Theme, glyph: &str, label: &str, width: f32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 26.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        if response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, theme.control_bg);
+        }
+        let mid = rect.center().y;
+        ui.painter().text(
+            egui::pos2(rect.left() + 9.0, mid),
+            egui::Align2::LEFT_CENTER,
+            glyph,
+            egui::FontId::new(12.0, egui::FontFamily::Name(icons::ICON_FAMILY.into())),
+            theme.text_secondary,
+        );
+        ui.painter().text(
+            egui::pos2(rect.left() + 26.0, mid),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(11.0),
+            if response.hovered() { tokens().fg1 } else { theme.text_primary },
+        );
+    }
+    let name = label.to_owned();
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name.clone()));
+    response
 }
 
 #[cfg(test)]

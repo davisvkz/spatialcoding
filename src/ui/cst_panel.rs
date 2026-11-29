@@ -15,7 +15,9 @@ use crate::state::{AppState, CstSettings};
 use crate::ui::icons;
 use crate::ui::panel::{switch, Section};
 
-const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xef, 0x44, 0x44);
+fn error_color() -> egui::Color32 {
+    crate::ui::tokens::tokens().danger
+}
 
 /// The CST row under the pointer in the current frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -823,7 +825,7 @@ pub fn draw_cst_panel(ui: &mut egui::Ui, state: &mut AppState) {
         tree.node_count
     ));
     if tree.truncated {
-        ui.colored_label(ERROR_COLOR, "Large file: only the first nodes are shown.");
+        ui.colored_label(error_color(), "Large file: only the first nodes are shown.");
     }
     ui.weak(format!(
         "{} tree rows",
@@ -915,7 +917,7 @@ fn draw_node(
 ) {
     let mut text = egui::RichText::new(row_label(node)).monospace();
     if node.is_error {
-        text = text.color(ERROR_COLOR);
+        text = text.color(error_color());
     } else if !node.named {
         text = text.weak();
     }

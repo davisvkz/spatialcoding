@@ -16,7 +16,9 @@ use crate::edges::edge_store::NameSpan;
 use crate::model::{Access, Construct, ConstructKind};
 use crate::ui::icons;
 
-use super::scope_palette::{ScopePalette, oklch, scope_palette};
+use super::card_style;
+use super::scope_palette::{ScopePalette, scope_palette};
+use crate::ui::tokens::{LevelGeometry, tokens};
 use crate::nodes::file_node::FileNode;
 use crate::nodes::selection::SelectedSymbol;
 
@@ -848,21 +850,22 @@ fn paint_card(
     }
     let palette = construct.and_then(|c| c.hue).map(scope_palette);
     let color = palette.map_or_else(|| block_color(block.kind), |palette| palette.color);
-    let border = if active {
-        Color32::from_rgb(255, 210, 105)
-    } else {
-        color.gamma_multiply(0.56)
-    };
-    let alpha = if block.kind == BlockKind::Statement {
-        0.06
-    } else {
-        0.11
+    let geometry = LevelGeometry::for_mode(area.mode);
+    let outline_width = geometry.px(geometry.scope_border, area.zoom).max(1.0);
+    // A construct with a hue is a solid card of its recipe; a block without
+    // one (a statement, a plain row) keeps the old translucent tint.
+    let (fill, outline) = match palette {
+        Some(palette) => (palette.bg, palette.border),
+        None => {
+            let alpha = if block.kind == BlockKind::Statement { 0.06 } else { 0.11 };
+            (color.gamma_multiply(alpha), color.gamma_multiply(0.56))
+        }
     };
     painter.rect(
         rect,
         2.0,
-        color.gamma_multiply(alpha),
-        egui::Stroke::new(if active { 1.5_f32 } else { 1.0 }, border),
+        fill,
+        egui::Stroke::new(outline_width, outline),
         egui::StrokeKind::Inside,
     );
     let header = Rect::from_min_max(
@@ -872,8 +875,32 @@ fn paint_card(
             (rect.top() + header_height).min(rect.bottom()),
         ),
     );
-    if block.kind != BlockKind::Statement {
-        painter.rect_filled(header.shrink(1.0), 1.0, color.gamma_multiply(0.16));
+    match (palette, construct) {
+        (Some(palette), Some(construct)) if block.kind != BlockKind::Statement => {
+            let stripe = card_style::stripe_width(construct.kind, geometry, area.zoom);
+            // The code sits in a darker well under the signature row.
+            if area.mode == CanvasMode::Code && rect.height() > header_height * 1.5 {
+                let inset = geometry.px(geometry.inset, area.zoom);
+                let well = Rect::from_min_max(
+                    Pos2::new(rect.left() + stripe.max(outline_width) + inset * 0.5, header.bottom()),
+                    Pos2::new(rect.right() - inset * 0.5, rect.bottom() - inset * 0.5),
+                );
+                if well.is_positive() {
+                    painter.rect_filled(well, 2.0, palette.well);
+                }
+            }
+            card_style::paint_stripe(painter, rect, stripe, palette.border);
+            if card_style::is_constructor(construct) {
+                card_style::paint_hatch(painter, rect, area.zoom);
+            }
+        }
+        _ if block.kind != BlockKind::Statement => {
+            painter.rect_filled(header.shrink(1.0), 1.0, color.gamma_multiply(0.16));
+        }
+        _ => {}
+    }
+    if active {
+        card_style::paint_focus_ring(painter, rect, area.zoom);
     }
     if area.mode == CanvasMode::Module && header.height() >= 5.5 {
         let label_clip = painter.with_clip_rect(header.intersect(painter.clip_rect()));
@@ -920,9 +947,10 @@ fn paint_display_card(painter: &egui::Painter, header: Rect, zoom: f32, construc
         Access::CratePublic => Some("CRATE PUBLIC"),
         Access::Private | Access::Unknown => None,
     };
-    let success = oklch(0.72, 0.16, 145.0);
+    let success = tokens().success;
     let name_font = egui::FontId::proportional(name_size);
-    let white = Color32::from_white_alpha(235);
+    // The name is in the construct's own text color, as in the design.
+    let white = palette.text;
     if two_lines {
         let name_at = egui::pos2(x, header.top() + height * 0.32);
         painter.text(name_at, egui::Align2::LEFT_CENTER, name, name_font, white);

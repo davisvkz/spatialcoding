@@ -4,14 +4,18 @@
 
 use std::ops::RangeInclusive;
 
+use egui::text::{LayoutJob, TextFormat};
 use egui::{Layout, RichText, Vec2};
 
 use super::card::{self, Body, Card};
-use super::{Act, View, groups, muted};
+use super::{Act, View, groups, muted, ribbon};
+use crate::canvas::scope_palette::scope_palette;
 use crate::highlight::syntect_hl::Highlighter;
-use crate::model::{Construct, ConstructKey, ConstructKind};
+use crate::model::{Construct, ConstructKey, ConstructKind, Hue};
 use crate::trace::{DirGroup, Direction, Fold, Members, totals, visible_members};
 use crate::ui::icons;
+use crate::ui::tokens::{tokens, with_alpha};
+use crate::ui::widgets;
 
 const COLUMN_WIDTH: f32 = 340.0;
 const TRAIL_WIDTH: f32 = 150.0;
@@ -22,7 +26,8 @@ pub(super) fn columns(ui: &mut egui::Ui, view: &View, highlighter: &mut Highligh
     let frame = view.trace.frame();
     let callers = groups(view, Direction::Callers);
     let dependencies = groups(view, Direction::Dependencies);
-    egui::ScrollArea::horizontal().id_salt("trace-columns").auto_shrink([false, false]).show(ui, |ui| {
+    ribbon::clear(ui);
+    let scrolled = egui::ScrollArea::horizontal().id_salt("trace-columns").auto_shrink([false, false]).show(ui, |ui| {
         ui.horizontal_top(|ui| {
             ui.add_space(6.0);
             for (index, step) in frame.trail.iter().enumerate().take(frame.primary) {
@@ -45,6 +50,14 @@ pub(super) fn columns(ui: &mut egui::Ui, view: &View, highlighter: &mut Highligh
             }
         });
     });
+    // The ribbon of the call site, once every card has said where it is: it
+    // reaches the traced construct's card from its callers, and the focused
+    // dependency's card from the traced one.
+    let reached = match frame.direction {
+        Direction::Callers => ribbon::PRIMARY_CARD,
+        Direction::Dependencies => ribbon::FOCUSED_CARD,
+    };
+    ribbon::paint(ui, ui.painter(), scrolled.inner_rect, reached);
 }
 
 /// A column of fixed size that scrolls on its own.
@@ -152,18 +165,37 @@ fn primary_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter,
                 }
                 None => {}
             }
-            ui.label(RichText::new(notice).size(11.5).color(muted(view)));
-            if members.narrowed_to.is_some() && ui.button("Show all members").clicked() {
-                acts.push(Act::ClearFocus);
-            }
+            // The notice sits in a dashed frame of the relative-focus color.
+            widgets::dashed_frame(ui, tokens().relative, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(notice).monospace().size(11.0).color(muted(view)));
+                    if members.narrowed_to.is_some()
+                        && ui.add(egui::Button::new(RichText::new("Show all members").monospace().size(10.5))).clicked()
+                    {
+                        acts.push(Act::ClearFocus);
+                    }
+                });
+            });
         }
         ui.add_space(4.0);
         let shown: Vec<ConstructKey> = if members.total == 0 { vec![primary.clone()] } else { members.shown };
+        // The card the call site reaches: the construct it calls when its card
+        // is listed, the traced one otherwise.
+        let landing = view
+            .sites
+            .get(frame.call_site)
+            .map(|site| &site.to)
+            .filter(|to| shown.contains(to))
+            .unwrap_or(primary)
+            .clone();
         for key in &shown {
             let emphasized = key == primary || frame.scope.as_ref().is_some_and(|scope| view.scene.relations().is_within(scope, key));
             match card_for(view, key, trace.options.traced, emphasized) {
                 Some(card) => {
-                    card::draw(ui, view.theme, highlighter, &card);
+                    let response = card::draw(ui, view.theme, highlighter, &card);
+                    if *key == landing {
+                        ribbon::remember(ui, ribbon::PRIMARY_CARD, response.rect);
+                    }
                 }
                 None => {
                     ui.label(RichText::new(view.scene.name(key)).color(muted(view)));
@@ -186,24 +218,54 @@ fn breadcrumb(ui: &mut egui::Ui, view: &View, primary: &ConstructKey, acts: &mut
         at = parent;
     }
     chain.reverse();
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        let last = chain.len() - 1;
-        for (index, key) in chain.iter().enumerate() {
-            let name = view.scene.name(key);
-            if index == last {
-                ui.label(RichText::new(name).size(11.0).color(view.theme.text_secondary));
-                continue;
+    // The chain is a band of the directory colors, in mono, as in the design.
+    let directory = scope_palette(Hue::Directory);
+    egui::Frame::NONE.fill(directory.well).corner_radius(4.0).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let last = chain.len() - 1;
+            for (index, key) in chain.iter().enumerate() {
+                let name = view.scene.name(key);
+                if index == last {
+                    ui.label(RichText::new(name).monospace().size(11.0).color(directory.text));
+                    continue;
+                }
+                let response = ui.add(egui::Button::new(RichText::new(&name).monospace().size(11.0).color(muted(view))).frame(false));
+                let accessible = format!("Widen to {name}");
+                response.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, accessible.clone()));
+                if response.on_hover_text(format!("Read {} instead", key.as_str())).clicked() {
+                    acts.push(Act::Widen(key.clone()));
+                }
+                ui.label(RichText::new("\u{203a}").size(11.0).color(muted(view)));
             }
-            let response = ui.add(egui::Button::new(RichText::new(&name).size(11.0).color(muted(view))).frame(false));
-            let accessible = format!("Widen to {name}");
-            response.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, accessible.clone()));
-            if response.on_hover_text(format!("Read {} instead", key.as_str())).clicked() {
-                acts.push(Act::Widen(key.clone()));
-            }
-            ui.label(RichText::new("\u{203a}").size(11.0).color(muted(view)));
-        }
+        });
     });
+}
+
+/// A caption in spaced mono, painted: it is not a widget, so the label of
+/// the same words on the tabs stays the only one in the accessibility tree.
+fn caption(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+    let mut job = LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        TextFormat { font_id: egui::FontId::monospace(10.5), color, extra_letter_spacing: 1.2, ..Default::default() },
+    );
+    let galley = ui.painter().layout_job(job);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), galley.size().y + 6.0), egui::Sense::hover());
+    ui.painter().galley(egui::pos2(rect.left() + 2.0, rect.top() + 2.0), galley, color);
+}
+
+/// Placeholder bars for what is still being read: the shape of the answer,
+/// without a number that could be wrong.
+fn skeleton(ui: &mut egui::Ui) {
+    let fill = tokens().bg4;
+    for width in [0.7, 0.5, 0.62] {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width() * width, 10.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 5.0, fill);
+        ui.add_space(4.0);
+    }
 }
 
 fn connected_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter, groups: &[DirGroup], height: f32, acts: &mut Vec<Act>) {
@@ -211,14 +273,19 @@ fn connected_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighte
     let callers = frame.direction == Direction::Callers;
     fixed(ui, "trace-connected", COLUMN_WIDTH, height, |ui| {
         let (calls, items) = totals(groups);
+        let side = if callers { "CALLERS" } else { "DEPENDENCIES" };
+        // Never "0" while the answers are still coming.
+        caption(ui, &if view.loading && groups.is_empty() { format!("{side} \u{b7} \u{2026}") } else { format!("{side} \u{b7} {items}") }, muted(view));
         if groups.is_empty() {
-            // Never "0" while the answers are still coming.
-            let text = if view.loading {
-                "Loading\u{2026}".to_owned()
+            if view.loading {
+                skeleton(ui);
+                ui.label(RichText::new("Loading\u{2026}").color(muted(view)));
             } else {
-                format!("No {} in the {} open files", if callers { "callers" } else { "dependencies" }, view.scene.file_count())
-            };
-            ui.label(RichText::new(text).color(muted(view)));
+                ui.add_space(8.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new(format!("No {} in the {} open files", if callers { "callers" } else { "dependencies" }, view.scene.file_count())).color(muted(view)));
+                });
+            }
             return;
         }
         let summary = if callers {
@@ -229,7 +296,16 @@ fn connected_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighte
         ui.label(RichText::new(summary).strong().size(12.0));
         ui.label(RichText::new(format!("in the {} open files", view.scene.file_count())).size(10.5).color(muted(view)));
         if view.loading {
-            ui.label(RichText::new("Loading\u{2026} more may come").size(10.5).color(muted(view)));
+            // A partial answer: what is listed is real, and there may be more.
+            let warning = tokens().warning;
+            egui::Frame::NONE
+                .fill(with_alpha(warning, 26))
+                .stroke(egui::Stroke::new(1.0_f32, with_alpha(warning, 110)))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::symmetric(6, 2))
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Loading\u{2026} more may come").size(10.5).color(warning));
+                });
         }
         ui.add_space(4.0);
         for dir in groups {
@@ -269,7 +345,8 @@ fn item_row(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter, item:
     }
     if selected && let Some(card) = card_for(view, &item.key, view.trace.options.connected, false) {
         ui.add_space(2.0);
-        card::draw(ui, view.theme, highlighter, &card);
+        let response = card::draw(ui, view.theme, highlighter, &card);
+        ribbon::remember(ui, ribbon::FOCUSED_CARD, response.rect);
         ui.add_space(4.0);
     }
 }
@@ -282,8 +359,11 @@ fn gutter(ui: &mut egui::Ui, view: &View, height: f32, acts: &mut Vec<Act>) {
         }
         ui.add_space(24.0);
         if view.sites.is_empty() {
-            let text = if view.loading { "Loading\u{2026}" } else { "No call sites" };
-            ui.label(RichText::new(text).size(11.0).color(muted(view)));
+            if view.loading {
+                ui.label(RichText::new("Loading\u{2026}").size(11.0).color(muted(view)));
+            } else {
+                widgets::chip(ui, "No call sites", muted(view));
+            }
             return;
         }
         let at = view.trace.frame().call_site.min(view.sites.len() - 1);
@@ -293,7 +373,7 @@ fn gutter(ui: &mut egui::Ui, view: &View, height: f32, acts: &mut Vec<Act>) {
             if icons::tool_icon_button(ui, icons::CHEVRON_UP, "Previous call site").clicked() {
                 acts.push(Act::Site(-1));
             }
-            ui.label(RichText::new(format!("Call site {}/{}", at + 1, view.sites.len())).size(11.0)).on_hover_text(title);
+            widgets::kbd(ui, &format!("Call site {}/{}", at + 1, view.sites.len()), view.theme.text_primary).on_hover_text(title);
             if icons::tool_icon_button(ui, icons::CHEVRON_DOWN, "Next call site").clicked() {
                 acts.push(Act::Site(1));
             }

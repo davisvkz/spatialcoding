@@ -163,12 +163,14 @@ pub struct WireColors {
 impl WireColors {
     /// A wire at rest: blue to purple.
     pub fn normal() -> Self {
-        Self { start: oklch(0.623, 0.188, 259.8), end: oklch(0.623, 0.189, 300.0) }
+        let t = crate::ui::tokens::tokens();
+        Self { start: t.wire_start, end: t.wire_end }
     }
 
     /// A cycle ends a little bluer.
     pub fn cycle() -> Self {
-        Self { start: oklch(0.623, 0.188, 259.8), end: oklch(0.623, 0.189, 275.8) }
+        let t = crate::ui::tokens::tokens();
+        Self { start: t.wire_start, end: t.wire_cycle_end }
     }
 
     /// A wire that is not part of what is selected: grey, and half seen.

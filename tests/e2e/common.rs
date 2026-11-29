@@ -41,6 +41,23 @@ impl Fixture {
 pub fn fixture() -> Fixture {
     let dir = tempfile::Builder::new().prefix("demo-proj").tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
+    populate(&root);
+    let name = root.file_name().unwrap().to_string_lossy().into_owned();
+    Fixture { _dir: dir, root, name }
+}
+
+/// Like [`fixture`], but the project folder is called `name` (inside a
+/// folder of its own, so two tests never share it): for pictures, where a
+/// random name would make every run differ.
+pub fn fixture_named(name: &str) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap().join(name);
+    std::fs::create_dir_all(&root).unwrap();
+    populate(&root);
+    Fixture { _dir: dir, root, name: name.to_owned() }
+}
+
+fn populate(root: &Path) {
     let write = |rel: &str, content: &[u8]| {
         let p = root.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -55,8 +72,6 @@ pub fn fixture() -> Fixture {
     write("assets/logo.png", b"\x89PNG\r\n\x1a\n\0\0\0");
     write(".hidden/secret.txt", b"hidden\n");
     write("target/debug/out.txt", b"build output\n");
-    let name = root.file_name().unwrap().to_string_lossy().into_owned();
-    Fixture { _dir: dir, root, name }
 }
 
 /// kittest's default frame time: long enough that animations finish in one frame.

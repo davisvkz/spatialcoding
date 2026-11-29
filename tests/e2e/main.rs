@@ -37,6 +37,7 @@ mod shell;
 mod shortcuts;
 mod showcase;
 mod sidebar_right;
+mod snapshots;
 mod startup;
 mod toolbar;
 mod watcher;

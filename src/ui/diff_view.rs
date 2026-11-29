@@ -12,6 +12,7 @@ use crate::git::diff::{DiffLine, DiffLoader, DiffSource, DiffStatus, FileDiff, H
 use crate::state::{AppState, CharDiff, DiffSettings};
 use crate::ui::panel::segmented;
 use crate::ui::theme::Theme;
+use crate::ui::tokens::{tokens, with_alpha};
 
 const ROW_HEIGHT: f32 = 18.0;
 const GUTTER: f32 = 42.0;
@@ -267,17 +268,17 @@ impl DiffViewState {
 }
 
 fn added_color() -> Color32 {
-    Color32::from_rgb(0x56, 0xd3, 0x64)
+    tokens().diff_add_hi
 }
 
 fn removed_color() -> Color32 {
-    Color32::from_rgb(0xf8, 0x51, 0x49)
+    tokens().diff_del_hi
 }
 
 fn tint(kind: LineKind) -> Option<Color32> {
     match kind {
-        LineKind::Added => Some(Color32::from_rgba_unmultiplied(0x2e, 0xa0, 0x43, 46)),
-        LineKind::Removed => Some(Color32::from_rgba_unmultiplied(0xf8, 0x51, 0x49, 46)),
+        LineKind::Added => Some(with_alpha(tokens().diff_add, 50)),
+        LineKind::Removed => Some(with_alpha(tokens().diff_del, 50)),
         LineKind::Context => None,
     }
 }
@@ -504,8 +505,8 @@ fn unified_row(ui: &mut egui::Ui, theme: &Theme, shown: &Shown) {
 /// Background of the changed characters of a line.
 fn mark_color(kind: LineKind) -> Color32 {
     match kind {
-        LineKind::Added => Color32::from_rgba_unmultiplied(0x2e, 0xa0, 0x43, 110),
-        LineKind::Removed => Color32::from_rgba_unmultiplied(0xf8, 0x51, 0x49, 110),
+        LineKind::Added => with_alpha(tokens().diff_add, 120),
+        LineKind::Removed => with_alpha(tokens().diff_del, 120),
         LineKind::Context => Color32::TRANSPARENT,
     }
 }

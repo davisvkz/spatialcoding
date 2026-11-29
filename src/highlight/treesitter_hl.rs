@@ -21,29 +21,48 @@ const MAX_BYTES: usize = 2 * 1024 * 1024;
 enum Class {
     Text,
     Keyword,
+    /// A function or method name.
     Function,
-    Constant,
+    /// A type, a constructor, a path segment and the constants.
+    Type,
+    Field,
+    Macro,
+    /// `self` and the other builtin variables.
+    SelfValue,
+    Number,
+    Lifetime,
     String,
     Comment,
 }
 
 impl Class {
+    /// The design's syntax palette (`ui::tokens`).
     fn rgb(self) -> (u8, u8, u8) {
-        match self {
-            Class::Text => (0xd4, 0xd4, 0xd8),
-            Class::Keyword => (0xff, 0x7b, 0x72),
-            Class::Function => (0xd2, 0xa8, 0xff),
-            Class::Constant => (0x79, 0xc0, 0xff),
-            Class::String => (0xa5, 0xd6, 0xff),
-            Class::Comment => (0x8b, 0x94, 0x9e),
-        }
+        let t = crate::ui::tokens::tokens();
+        let color = match self {
+            Class::Text => t.fg2,
+            Class::Keyword => t.syn_keyword,
+            Class::Function => crate::canvas::scope_palette::scope_palette(crate::model::Hue::Method).text,
+            Class::Type => t.syn_type,
+            Class::Field => t.syn_field,
+            Class::Macro => t.syn_macro,
+            Class::SelfValue => t.syn_self,
+            Class::Number => t.syn_number,
+            Class::Lifetime => t.syn_lifetime,
+            Class::String => t.syn_string,
+            Class::Comment => t.syn_comment,
+        };
+        (color.r(), color.g(), color.b())
     }
 
     /// Class of a highlight capture name such as `keyword.control` or
     /// `function.method`. `None` leaves the span uncolored.
     fn of_capture(name: &str) -> Option<Class> {
         if matches!(name, "variable.builtin" | "variable.language") {
-            return Some(Class::Keyword);
+            return Some(Class::SelfValue);
+        }
+        if name.starts_with("function.macro") || name == "macro" {
+            return Some(Class::Macro);
         }
         let head = name.split('.').next().unwrap_or(name);
         match head {
@@ -51,12 +70,11 @@ impl Class {
             "variable" | "punctuation" | "none" => Some(Class::Text),
             "keyword" | "operator" | "include" | "repeat" | "conditional" | "exception"
             | "storageclass" | "attribute" => Some(Class::Keyword),
-            "function" | "constructor" | "type" | "tag" | "namespace" | "module" => {
-                Some(Class::Function)
-            }
-            "constant" | "property" | "number" | "boolean" | "float" | "field" | "label" => {
-                Some(Class::Constant)
-            }
+            "function" | "tag" => Some(Class::Function),
+            "constructor" | "type" | "namespace" | "module" | "constant" => Some(Class::Type),
+            "property" | "field" => Some(Class::Field),
+            "number" | "boolean" | "float" => Some(Class::Number),
+            "label" => Some(Class::Lifetime),
             "string" | "escape" | "character" | "regex" => Some(Class::String),
             "comment" => Some(Class::Comment),
             _ => None,
@@ -202,13 +220,28 @@ mod tests {
     }
 
     #[test]
-    fn typescript_gets_github_dark_colors() {
+    fn typescript_gets_the_design_palette() {
         let src = "// note\nexport function compose(a: number) {\n  return 'x'\n}\n";
         let lines = highlight("compose.ts", src).expect("typescript is supported");
-        assert_eq!(color_of(&lines, "export"), Some((0xff, 0x7b, 0x72)), "keyword");
-        assert_eq!(color_of(&lines, "compose"), Some((0xd2, 0xa8, 0xff)), "function");
-        assert_eq!(color_of(&lines, "// note"), Some((0x8b, 0x94, 0x9e)), "comment");
-        assert_eq!(color_of(&lines, "'x'"), Some((0xa5, 0xd6, 0xff)), "string");
+        let rgb = |class: Class| Some(class.rgb());
+        assert_eq!(color_of(&lines, "export"), rgb(Class::Keyword), "keyword");
+        assert_eq!(color_of(&lines, "compose"), rgb(Class::Function), "function");
+        assert_eq!(color_of(&lines, "// note"), rgb(Class::Comment), "comment");
+        assert_eq!(color_of(&lines, "'x'"), rgb(Class::String), "string");
+        // The classes are told apart, and comments are the design's green.
+        let t = crate::ui::tokens::tokens();
+        assert_eq!(Class::Comment.rgb(), (t.syn_comment.r(), t.syn_comment.g(), t.syn_comment.b()));
+        assert_ne!(Class::Keyword.rgb(), Class::Function.rgb());
+    }
+
+    #[test]
+    fn rust_self_macros_and_fields_get_their_own_colors() {
+        let src = "struct A { n: u8 }\nimpl A { fn f(&self) -> u8 { debug!(\"x\"); self.n } }\n";
+        let lines = highlight("a.rs", src).expect("rust is supported");
+        let rgb = |class: Class| Some(class.rgb());
+        assert_eq!(color_of(&lines, "debug!"), rgb(Class::Macro), "macro");
+        assert_eq!(color_of(&lines, "self"), rgb(Class::SelfValue), "self");
+        assert_eq!(color_of(&lines, "A"), rgb(Class::Type), "type");
     }
 
     #[test]
