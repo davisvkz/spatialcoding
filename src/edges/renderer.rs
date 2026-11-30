@@ -133,18 +133,90 @@ pub enum EdgeLayer {
     Above,
 }
 
+/// An edge that this frame draws, on one layer or the other, and what its
+/// filters worked out on the way. The web is drawn below the nodes and the
+/// selection's edges above them, each in two passes, so every edge used to go
+/// through the same filters four times a frame: they are passed once, by
+/// [`candidates`], and the two calls of [`draw_edges`] read what is left.
+#[derive(Debug, Clone, Copy)]
+pub struct Candidate {
+    edge: u64,
+    is_connected: bool,
+    changes_highlight: bool,
+    /// The source is to the right of the target, in the world.
+    world_backwards: bool,
+    /// The collapsed folder each end is drawn on, when it is.
+    src_proxy: Option<(u64, Rect)>,
+    tgt_proxy: Option<(u64, Rect)>,
+    src_rect: Rect,
+    tgt_rect: Rect,
+    /// The two rects together, in the world: both ends of the edge are on
+    /// them, wherever exactly.
+    reach: Rect,
+}
+
+/// How far out of the rect of its node or folder an end of an edge is taken
+/// to be at most, in screen px, when an edge is dropped before its ends are
+/// worked out.
+const END_SLACK_PX: f32 = 16.0;
+
+/// The edges a frame draws: shown by the style, between two files that are
+/// there and that no isolation leaves out, not inside one collapsed folder,
+/// and in a scope the settings include. In the order of the store.
+pub fn candidates(
+    edges: &EdgeStore,
+    nodes: &NodeStore,
+    config: &EdgeStyleConfig,
+    selection: &Selection,
+    (node_width, font_size): (f32, f32),
+    visibility: &EdgeVisibility,
+) -> Vec<Candidate> {
+    profiling::function_scope!();
+    let mut out = Vec::with_capacity(edges.len());
+    for edge in edges.all_edges() {
+        if !edge.is_visible(config) || visibility.shares_proxy(edge.source_node, edge.target_node) {
+            continue;
+        }
+        let (Some(src), Some(tgt)) = (nodes.get_file(edge.source_node), nodes.get_file(edge.target_node)) else {
+            continue;
+        };
+        // An isolation hides files where they are: their edges go with them.
+        if nodes.is_isolated_out(edge.source_node) || nodes.is_isolated_out(edge.target_node) {
+            continue;
+        }
+        let is_connected = edge.is_selected(selection);
+        let src_rect = visibility.endpoint_rect(src, node_width, font_size);
+        let tgt_rect = visibility.endpoint_rect(tgt, node_width, font_size);
+        let world_backwards = geometry::is_backwards(src_rect, tgt_rect);
+        if !visibility.includes(edge, config, is_connected, world_backwards, (&src.path, &tgt.path)) {
+            continue;
+        }
+        out.push(Candidate {
+            edge: edge.id,
+            is_connected,
+            changes_highlight: config.highlight_changes && edge.change.is_changed(),
+            world_backwards,
+            src_proxy: visibility.proxy(edge.source_node),
+            tgt_proxy: visibility.proxy(edge.target_node),
+            src_rect,
+            tgt_rect,
+            reach: src_rect.union(tgt_rect),
+        });
+    }
+    out
+}
+
 pub fn draw_edges(
     painter: &egui::Painter,
+    candidates: &[Candidate],
     edges: &EdgeStore,
     nodes: &NodeStore,
     viewport: &Viewport,
     config: &EdgeStyleConfig,
     selection: &Selection,
-    node_width: f32,
     font_size: f32,
     symbol_rect: &mut dyn FnMut(&FileNode, NameSpan) -> Option<Rect>,
     projected_rect: &mut dyn FnMut(&FileNode, Option<LineSpan>) -> Option<Rect>,
-    visibility: &EdgeVisibility,
     collapse: &CollapseRouting,
     layer: EdgeLayer,
 ) -> Option<WireHover> {
@@ -152,6 +224,9 @@ pub fn draw_edges(
     let zoom = viewport.zoom;
     let mut arrows: Vec<ArrowJob> = Vec::new();
     let mut jobs: Vec<WireJob> = Vec::new();
+    // What the edges are made of, handed to the painter in one go: each
+    // shape handed over alone takes the context's lock.
+    let mut shapes: Vec<egui::Shape> = Vec::with_capacity(candidates.len());
     let lod = LodLevel::from_zoom(zoom);
     let min_len_px = config.hide_short_pct * MIN_VISIBLE_LEN_PX;
     let nothing_selected = selection.count() == 0 && selection.symbols().is_empty();
@@ -165,47 +240,28 @@ pub fn draw_edges(
     let mut merged: HashSet<(bool, (EndKey, EndKey))> = HashSet::new();
     // Two passes, as v2: the dim web first, then the selection's edges on top.
     for connected_pass in [false, true] {
-        for edge in edges.all_edges() {
-            let is_connected = edge.is_selected(selection);
-            let changes_highlight = config.highlight_changes && edge.change.is_changed();
+        for candidate in candidates {
+            let Candidate { is_connected, changes_highlight, world_backwards, src_proxy, tgt_proxy, src_rect, tgt_rect, .. } = *candidate;
             if (is_connected || changes_highlight) != connected_pass {
                 continue;
             }
-            if !edge.is_visible(config)
-                || visibility.shares_proxy(edge.source_node, edge.target_node)
-            {
-                continue;
-            }
-            let (Some(src), Some(tgt)) = (
-                nodes.get_file(edge.source_node),
-                nodes.get_file(edge.target_node),
-            ) else {
-                continue;
-            };
-            // An isolation hides files where they are: their edges go with them.
-            if nodes.is_isolated_out(edge.source_node) || nodes.is_isolated_out(edge.target_node) {
-                continue;
-            }
-            let src_proxy = visibility.proxy(edge.source_node);
-            let tgt_proxy = visibility.proxy(edge.target_node);
-            let src_rect = visibility.endpoint_rect(src, node_width, font_size);
-            let tgt_rect = visibility.endpoint_rect(tgt, node_width, font_size);
-            let world_backwards = geometry::is_backwards(src_rect, tgt_rect);
-            if !visibility.includes(
-                edge,
-                config,
-                is_connected,
-                world_backwards,
-                (&src.path, &tgt.path),
-            ) {
-                continue;
-            }
-
             let selected_edge = (emphasize_selection && is_connected) || changes_highlight;
             let backwards = config.highlight_reverse_layout && world_backwards;
             if (selected_edge || backwards || collapse.over_cards) != (layer == EdgeLayer::Above) {
                 continue;
             }
+            // Both ends are on the two rects: an edge whose rects are out of
+            // view, or too close for it to be as long as the shortest edge
+            // drawn, is dropped here, before its ends are worked out. Zoomed
+            // out that is most of them.
+            let reach = viewport.world_to_screen_rect(candidate.reach).expand(END_SLACK_PX);
+            if !clip.intersects(reach) || reach.size().length() < min_len_px {
+                continue;
+            }
+            let Some(edge) = edges.get(candidate.edge) else { continue };
+            let (Some(src), Some(tgt)) = (nodes.get_file(edge.source_node), nodes.get_file(edge.target_node)) else {
+                continue;
+            };
 
             let (src_point, src_dir) = match src_proxy {
                 Some(_) => box_anchor(src_rect, SOURCE_SIDE),
@@ -274,10 +330,7 @@ pub fn draw_edges(
                 continue;
             }
 
-            let mut factor = geometry::depth_opacity(
-                config.opacity_mode,
-                geometry::folder_distance(&src.path, &tgt.path),
-            );
+            let mut factor = if selected_edge { 1.0 } else { geometry::depth_opacity(config.opacity_mode, src.folders_apart(tgt)) };
             if selected_edge {
                 factor = 1.0;
             } else if !nothing_selected
@@ -378,19 +431,25 @@ pub fn draw_edges(
 
             // The path of the edge on screen.
             let k = config.bezier_curvature;
-            let path: Vec<Pos2> = match config.style {
-                EdgeStyle::Bezier => {
-                    let ctrl = bezier_points(src_screen, src_dir, tgt_screen, tgt_dir, k, zoom);
-                    (0..=CURVE_SAMPLES)
-                        .map(|i| cubic(ctrl, i as f32 / CURVE_SAMPLES as f32))
-                        .collect()
-                }
-                EdgeStyle::Step => geometry::step_points(src_screen, tgt_screen),
-                EdgeStyle::Line => vec![src_screen, tgt_screen],
-                EdgeStyle::Pcb => geometry::pcb_points(src_screen, tgt_screen),
-            };
             // Gradient gap: only plain edges at least Min Dist long (world px).
-            let gap_visible = (config.use_gradient && override_color.is_none() && !selected_edge)
+            let wants_gap = config.use_gradient && override_color.is_none() && !selected_edge;
+            let curve = (config.style == EdgeStyle::Bezier).then(|| bezier_points(src_screen, src_dir, tgt_screen, tgt_dir, k, zoom));
+            // A curve with no gradient is one shape that egui flattens: its
+            // points are only worked out here when the gradient cuts it.
+            let path: Vec<Pos2> = match (config.style, curve) {
+                (EdgeStyle::Bezier, Some(ctrl)) if wants_gap => (0..=CURVE_SAMPLES).map(|i| cubic(ctrl, i as f32 / CURVE_SAMPLES as f32)).collect(),
+                (EdgeStyle::Bezier, _) => Vec::new(),
+                (EdgeStyle::Step, _) => geometry::step_points(src_screen, tgt_screen),
+                (EdgeStyle::Line, _) => vec![src_screen, tgt_screen],
+                (EdgeStyle::Pcb, _) => geometry::pcb_points(src_screen, tgt_screen),
+            };
+            // The point the arrow head points from: the last but one of the
+            // path's points.
+            let before_tip = match curve {
+                Some(ctrl) => cubic(ctrl, (CURVE_SAMPLES - 1) as f32 / CURVE_SAMPLES as f32),
+                None => path[path.len().saturating_sub(2)],
+            };
+            let gap_visible = wants_gap
                 .then(|| {
                     geometry::gradient_visible_fraction(
                         config.gradient_gap_mode,
@@ -407,19 +466,13 @@ pub fn draw_edges(
             {
                 match gap_visible {
                     Some(visible) => {
-                        draw_gap_gradient(painter, &path, width, base_color, alpha, visible)
+                        gap_gradient(&mut shapes, &path, width, base_color, alpha, visible)
                     }
-                    None if config.style == EdgeStyle::Bezier => {
+                    None if let Some(ctrl) = curve => {
                         // The solid curve is one bezier shape, flattened by egui.
-                        let ctrl = bezier_points(src_screen, src_dir, tgt_screen, tgt_dir, k, zoom);
-                        painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
-                            ctrl,
-                            false,
-                            Color32::TRANSPARENT,
-                            stroke,
-                        ));
+                        shapes.push(egui::epaint::CubicBezierShape::from_points_stroke(ctrl, false, Color32::TRANSPARENT, stroke).into());
                     }
-                    None => draw_path(painter, &path, stroke),
+                    None => shapes.push(egui::Shape::line(path.clone(), stroke)),
                 }
 
                 if config.show_connection_markers {
@@ -427,8 +480,8 @@ pub fn draw_edges(
                     let marker = style::MARKER_COLOR.gamma_multiply(0.5);
                     let line_h = crate::nodes::file_node::line_height(font_size);
                     let radius = |proxy: bool| geometry::marker_radius(line_h, proxy, zoom);
-                    painter.circle_filled(src_screen, radius(src_proxy.is_some()), marker);
-                    painter.circle_filled(tgt_screen, radius(tgt_proxy.is_some()), marker);
+                    shapes.push(egui::Shape::circle_filled(src_screen, radius(src_proxy.is_some()), marker));
+                    shapes.push(egui::Shape::circle_filled(tgt_screen, radius(tgt_proxy.is_some()), marker));
                 }
 
                 // No arrow on backwards edges, nor when the gap leaves no
@@ -437,7 +490,7 @@ pub fn draw_edges(
                 let hidden = world_backwards || gap_visible.is_some_and(|v| v <= 0.0);
                 if arrow_head_visible(config, is_connected, nothing_selected) && !hidden {
                     arrows.push(ArrowJob {
-                        from: path[path.len().saturating_sub(2)],
+                        from: before_tip,
                         tip: tgt_screen,
                         color,
                         length: arrow_len,
@@ -451,6 +504,7 @@ pub fn draw_edges(
             }
         }
     }
+    painter.extend(shapes);
     let tips: Vec<(Pos2, u8)> = arrows.iter().map(|a| (a.tip, a.priority)).collect();
     for index in geometry::arrows_to_draw(&tips) {
         let a = &arrows[index];
@@ -818,33 +872,26 @@ fn lightness(color: Color32, percent: f32) -> Color32 {
     Color32::from_rgb(c(color.r()), c(color.g()), c(color.b()))
 }
 
-fn draw_path(painter: &egui::Painter, path: &[Pos2], stroke: Stroke) {
-    painter.add(egui::Shape::line(path.to_vec(), stroke));
-}
-
 /// Gradient gap: the stroke is full at both tips and fades to nothing toward
 /// the middle, leaving the `visible` share of each end drawn (see
 /// [`geometry::gradient_alpha`]).
-fn draw_gap_gradient(
-    painter: &egui::Painter,
+fn gap_gradient(
+    shapes: &mut Vec<egui::Shape>,
     path: &[Pos2],
     width: f32,
     base: Color32,
     alpha: u8,
     visible: f32,
 ) {
-    for (a, b, t) in geometry::polyline_pieces(path, CURVE_SAMPLES) {
+    for (a, b, t) in geometry::polyline_pieces_where(path, CURVE_SAMPLES, |t| geometry::gradient_alpha(t, visible) > 0.0) {
         let f = geometry::gradient_alpha(t, visible);
-        if f <= 0.0 {
-            continue;
-        }
         let c = Color32::from_rgba_unmultiplied(
             base.r(),
             base.g(),
             base.b(),
             (alpha as f32 * f).round() as u8,
         );
-        painter.line_segment([a, b], Stroke::new(width, c));
+        shapes.push(egui::Shape::line_segment([a, b], Stroke::new(width, c)));
     }
 }
 

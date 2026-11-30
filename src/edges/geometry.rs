@@ -84,6 +84,13 @@ pub fn polyline_length(points: &[Pos2]) -> f32 {
 /// frame, and finding each cut from the start again was most of the time of
 /// drawing the edges zoomed out.
 pub fn polyline_pieces(points: &[Pos2], pieces: usize) -> Vec<(Pos2, Pos2, f32)> {
+    polyline_pieces_where(points, pieces, |_| true)
+}
+
+/// The pieces of [`polyline_pieces`] whose middle `t` passes `keep`: a
+/// gradient with a gap draws only the pieces near the two ends, and the ones
+/// of the gap are not worked out.
+pub fn polyline_pieces_where(points: &[Pos2], pieces: usize, keep: impl Fn(f32) -> bool) -> Vec<(Pos2, Pos2, f32)> {
     let lengths: Vec<f32> = points.windows(2).map(|w| (w[1] - w[0]).length()).collect();
     let total: f32 = lengths.iter().sum();
     if total <= 0.0 || pieces == 0 {
@@ -104,14 +111,22 @@ pub fn polyline_pieces(points: &[Pos2], pieces: usize) -> Vec<(Pos2, Pos2, f32)>
         }
         *points.last().unwrap()
     };
-    let mut start = at(0.0);
+    // Where the last piece worked out ended, and which piece it was.
+    let mut last: Option<(usize, Pos2)> = None;
     (0..pieces)
-        .map(|i| {
+        .filter_map(|i| {
             let (a, b) = (i as f32 / pieces as f32, (i + 1) as f32 / pieces as f32);
+            let t = (a + b) * 0.5;
+            if !keep(t) {
+                return None;
+            }
+            let start = match last {
+                Some((before, end)) if before + 1 == i => end,
+                _ => at(a * total),
+            };
             let end = at(b * total);
-            let piece = (start, end, (a + b) * 0.5);
-            start = end;
-            piece
+            last = Some((i, end));
+            Some((start, end, t))
         })
         .collect()
 }
@@ -368,6 +383,22 @@ mod tests {
     }
 
     #[test]
+    fn the_pieces_kept_of_a_polyline_are_the_same_pieces_it_has_among_all() {
+        let points: Vec<Pos2> = (0..=64).map(|i| p(i as f32 * 7.0, ((i * i) % 23) as f32 * 3.0)).collect();
+        let all = polyline_pieces(&points, 64);
+        for visible in [0.0f32, 0.1, 0.25, 0.5, 0.7] {
+            let near_the_ends = |t: f32| gradient_alpha(t, visible) > 0.0;
+            let kept = polyline_pieces_where(&points, 64, near_the_ends);
+            let wanted: Vec<_> = all.iter().copied().filter(|(_, _, t)| near_the_ends(*t)).collect();
+            assert_eq!(kept.len(), wanted.len(), "visible {visible}");
+            for ((start, end, t), (wanted_start, wanted_end, wanted_t)) in kept.iter().zip(&wanted) {
+                assert_eq!(t, wanted_t);
+                assert!((*start - *wanted_start).length() < 0.01 && (*end - *wanted_end).length() < 0.01, "visible {visible}, t {t}");
+            }
+        }
+    }
+
+    #[test]
     fn polyline_pieces_cover_the_whole_length_with_midpoint_t() {
         let pieces = polyline_pieces(&[p(0.0, 0.0), p(100.0, 0.0)], 4);
         assert_eq!(pieces.len(), 4);
@@ -443,6 +474,19 @@ mod tests {
         assert_eq!(d("src/x/a.rs", "src/y/b.rs"), 2);
         assert_eq!(d("src/x/y/a.rs", "lib/b.rs"), 3 + 1);
         assert_eq!(d("a.rs", "b.rs"), 0);
+    }
+
+    /// The file nodes count how far apart they are from hashes of their
+    /// folders, kept when they are made: the same count as from the paths.
+    #[test]
+    fn two_file_nodes_are_as_many_folders_apart_as_their_paths() {
+        let paths = ["a.rs", "b.rs", "src/a.rs", "src/b.rs", "src/x/b.rs", "src/y/b.rs", "src/x/y/a.rs", "lib/b.rs", "/abs/src/a.rs", "/abs/lib/deep/er/b.rs", "/other/a.rs"];
+        let node = |path: &str| crate::nodes::file_node::FileNode::new(1, path.into(), String::new(), Pos2::ZERO);
+        for a in paths {
+            for b in paths {
+                assert_eq!(node(a).folders_apart(&node(b)), folder_distance(Path::new(a), Path::new(b)), "{a} and {b}");
+            }
+        }
     }
 
     #[test]

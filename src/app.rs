@@ -553,14 +553,25 @@ impl SpatialCodingApp {
         drop(part);
         // The web of dependencies lies below the nodes; the selection's edges
         // and highlighted backwards edges are drawn over them.
+        // Which edges are drawn at all is worked out once for both layers.
+        let part = crate::probe::scope("canvas: edge candidates");
+        let candidates = edge_renderer::candidates(
+            &self.state.edge_store,
+            &self.state.node_store,
+            &self.state.edge_style,
+            &self.state.selection,
+            (self.state.settings.node_width, self.state.settings.font_size),
+            &visibility,
+        );
+        drop(part);
         let part = crate::probe::scope("canvas: draw_edges below");
-        let below = self.draw_edges(&painter, &visibility, edge_renderer::EdgeLayer::Below);
+        let below = self.draw_edges(&painter, &candidates, edge_renderer::EdgeLayer::Below);
         drop(part);
         let part = crate::probe::scope("canvas: draw_file_nodes");
         self.draw_file_nodes(&painter, canvas_rect, &ports);
         drop(part);
         let part = crate::probe::scope("canvas: draw_edges above");
-        let above = self.draw_edges(&painter, &visibility, edge_renderer::EdgeLayer::Above);
+        let above = self.draw_edges(&painter, &candidates, edge_renderer::EdgeLayer::Above);
         drop(part);
         let part = crate::probe::scope("canvas: hull, ports, pins, tags, legend");
         self.hovered_wire = above.or(below);
@@ -1847,7 +1858,7 @@ impl SpatialCodingApp {
     fn draw_edges(
         &mut self,
         painter: &egui::Painter,
-        visibility: &crate::edges::edge_store::EdgeVisibility,
+        candidates: &[edge_renderer::Candidate],
         layer: edge_renderer::EdgeLayer,
     ) -> Option<edge_renderer::WireHover> {
         profiling::function_scope!();
@@ -1928,16 +1939,15 @@ impl SpatialCodingApp {
         };
         edge_renderer::draw_edges(
             painter,
+            candidates,
             &self.state.edge_store,
             &self.state.node_store,
             &self.state.viewport,
             &self.state.edge_style,
             &self.state.selection,
-            self.state.settings.node_width,
             self.state.settings.font_size,
             &mut symbol_rect,
             &mut projected_anchor,
-            visibility,
             &edge_renderer::CollapseRouting {
                 merge: self.state.settings.folders.merge_collapsed_edges
                     || self.state.canvas_mode() == CanvasMode::Architecture,

@@ -18,7 +18,13 @@ pub fn line_height(font_size: f32) -> f32 {
 
 pub struct FileNode {
     pub id: u64,
+    /// Where the file is. Set when the node is made and not changed after:
+    /// `folders` is read from it then.
     pub path: PathBuf,
+    /// A hash of each folder of `path`, from the root down, so that how far
+    /// apart two files are is counted without reading their paths again:
+    /// every edge drawn asks it on every frame.
+    folders: Box<[u64]>,
     pub position: egui::Pos2,
     pub content: String,
     /// Hash of the path and text, set when the node is created or its text
@@ -49,9 +55,21 @@ impl FileNode {
     pub fn new(id: u64, path: PathBuf, content: String, position: egui::Pos2) -> Self {
         let line_count = content.lines().count().max(1);
         let language = detect_language(&path);
+        let folders = path
+            .parent()
+            .into_iter()
+            .flat_map(|folder| folder.components())
+            .map(|component| {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                component.hash(&mut hasher);
+                hasher.finish()
+            })
+            .collect();
         Self {
             id,
             content_hash: source_hash(&path, &content),
+            folders,
             path,
             position,
             content,
@@ -63,6 +81,14 @@ impl FileNode {
             extra_rows: 0.0,
             titled: false,
         }
+    }
+
+    /// Folders between this file and `other`: the steps up from one's folder
+    /// to the closest folder both share, plus the steps down to the other's
+    /// (`edges::geometry::folder_distance` of the two paths).
+    pub fn folders_apart(&self, other: &FileNode) -> usize {
+        let common = self.folders.iter().zip(other.folders.iter()).take_while(|(a, b)| a == b).count();
+        (self.folders.len() - common) + (other.folders.len() - common)
     }
 
     /// The node's size in the world. It does not depend on where the node is:

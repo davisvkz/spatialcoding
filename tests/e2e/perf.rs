@@ -699,7 +699,7 @@ fn trace_tray_while_indexing_fake_lsp() {
 
 /// Where the time of a still frame goes, part by part (`spatialcoding::probe`),
 /// with the whole repository open, no language server and synthetic edges:
-/// the average of 30 frames at the overview, at the bars and at the text,
+/// the average of 60 frames at the overview, at the bars and at the text,
 /// and the whole frame beside the sum of its parts (the rest is egui's own).
 /// Nothing asserts on the numbers.
 ///
@@ -707,7 +707,7 @@ fn trace_tray_while_indexing_fake_lsp() {
 #[test]
 #[ignore = "timing measurement; run with --release --ignored --nocapture"]
 fn frame_parts_with_the_whole_repository() {
-    const SAMPLES: u32 = 30;
+    const SAMPLES: u32 = 60;
     let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     let mut harness = app();
     let no_server: Launcher = std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
@@ -735,7 +735,9 @@ fn frame_parts_with_the_whole_repository() {
             vp.zoom = zoom;
             vp.target_zoom = zoom;
         }
-        for _ in 0..3 {
+        // The first frames at a zoom fill caches, and the first of all come
+        // while the threads that opened the files are still winding down.
+        for _ in 0..40 {
             harness.step();
         }
         spatialcoding::probe::take();
@@ -756,5 +758,43 @@ fn frame_parts_with_the_whole_repository() {
                 println!("  {name:<42} {:6.2} ms", per_frame(*time));
             }
         }
+        // What egui does with the frame after the app made it.
+        let shapes = harness.output().shapes.clone();
+        let count = shapes.len();
+        let ctx = harness.ctx.clone();
+        let best = (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                drop(ctx.tessellate(shapes.clone(), 1.0));
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .fold(f64::INFINITY, f64::min);
+        let primitives = ctx.tessellate(shapes, 1.0);
+        let vertices: usize = primitives
+            .iter()
+            .map(|primitive| match &primitive.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(),
+                egui::epaint::Primitive::Callback(_) => 0,
+            })
+            .sum();
+        println!("  tessellate: {count} shapes -> {vertices} vertices in {best:.2} ms (best of 5)");
+        // The same without the edges: what is left is not theirs.
+        harness.app_state_mut().edge_style.show_edges = false;
+        harness.step();
+        harness.step();
+        let shapes = harness.output().shapes.clone();
+        let count = shapes.len();
+        let start = Instant::now();
+        let times: Vec<f64> = (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                drop(ctx.tessellate(shapes.clone(), 1.0));
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        let _ = start;
+        println!("  without the edges: {count} shapes, tessellated in {:.2} ms (best of 5)", times.iter().copied().fold(f64::INFINITY, f64::min));
+        harness.app_state_mut().edge_style.show_edges = true;
+        harness.step();
     }
 }

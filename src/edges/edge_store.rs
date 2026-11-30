@@ -461,6 +461,11 @@ impl EdgeStore {
             .collect()
     }
 
+    /// The edge that goes by `id`.
+    pub fn get(&self, id: u64) -> Option<&Edge> {
+        self.edges.get(&id)
+    }
+
     pub fn len(&self) -> usize {
         self.edges.len()
     }
