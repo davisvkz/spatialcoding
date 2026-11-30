@@ -18,6 +18,8 @@ checklist "07 · Layout hierárquico" \
   "H Align Left / Center / Right + Apply Layout numa coluna com pasta e arquivo|o arquivo mais estreito encosta à esquerda, centraliza ou encosta à direita da coluna" \
   "Rank Breaking: passar o mouse; ir de 8 para 1 e Apply Layout com --open-all|tooltip explica; valores menores cortam a coluna mais alta de cada pasta (perto do meio, sem separar quem se importa) até a pasta não passar de N vezes a largura das colunas, no máximo 10 cortes; 0 mostra Off e mantém uma coluna por rank" \
   "Reset Config e ⋮ → Reset Layout settings|voltam aos padrões; Reset Config não mexe no Auto Layout" \
+  "Arrastar dois arquivos, selecionar um e rodar Unpin the selected files (Ctrl+K)|só o selecionado volta para onde o layout o põe; o outro fica onde foi solto" \
+  "Com arquivos abertos, mudar o nível e a câmera, fechar o app e abrir a mesma pasta|os mesmos arquivos abrem, no mesmo nível e com a câmera onde estava; com Settings → Viewport → Restore Session desligado a pasta abre vazia" \
   "Arquivos sem relação entre si no nível de cima|ficam todos na primeira coluna (rank 0)" \
   "Dentro de uma pasta: arquivos sem aresta, ou que só se ligam entre si|ficam em colunas depois das que se ligam ao resto do projeto"
 launch "$dir" --open-all

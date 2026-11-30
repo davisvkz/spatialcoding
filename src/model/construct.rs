@@ -178,4 +178,9 @@ pub struct Construct {
     pub name_range: Option<Range<usize>>,
     /// Direct children, in source order.
     pub children: Vec<ConstructKey>,
+    /// The condition the construct is compiled under, when it has one: the
+    /// text of its `#[cfg(...)]` attribute, as `cfg(test)`. The reference map
+    /// groups such items ("gated"); here the condition is a fact of the
+    /// construct that its card shows.
+    pub gate: Option<String>,
 }

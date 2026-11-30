@@ -68,6 +68,10 @@ pub struct HeaderLabel<'a> {
     pub name: &'a str,
     pub kind: &'static str,
     pub access: Option<&'static str>,
+    /// What is said after the kind: `+ 2 impls` for a type and its impls.
+    pub note: Option<&'a str>,
+    /// The condition the construct is compiled under: `cfg(test)`.
+    pub gate: Option<&'a str>,
 }
 
 impl<'a> HeaderLabel<'a> {
@@ -82,7 +86,15 @@ impl<'a> HeaderLabel<'a> {
                 Access::CratePublic => Some("CRATE PUBLIC"),
                 Access::Private | Access::Unknown => None,
             },
+            note: None,
+            gate: construct.gate.as_deref(),
         }
+    }
+
+    /// The same title with a note after the kind.
+    pub fn with_note(mut self, note: Option<&'a str>) -> Self {
+        self.note = note;
+        self
     }
 }
 
@@ -144,8 +156,18 @@ pub fn paint_header(
         let used = painter.text(kind_at, egui::Align2::LEFT_CENTER, &kind, small.clone(), palette.color);
         after = used.right() + pad;
     }
+    // A type says how many impls go with it.
+    if let Some(note) = label.note {
+        let used = painter.text(Pos2::new(after, kind_at.y), egui::Align2::LEFT_CENTER, note, small.clone(), palette.color);
+        after = used.right() + pad;
+    }
     if let Some(access) = label.access {
-        painter.text(Pos2::new(after, kind_at.y), egui::Align2::LEFT_CENTER, access, small, tokens().success);
+        let used = painter.text(Pos2::new(after, kind_at.y), egui::Align2::LEFT_CENTER, access, small.clone(), tokens().success);
+        after = used.right() + pad;
+    }
+    // The condition a gated item is compiled under, in the warning color.
+    if let Some(gate) = label.gate {
+        painter.text(Pos2::new(after, kind_at.y), egui::Align2::LEFT_CENTER, gate, small, tokens().warning);
     }
 }
 
@@ -228,6 +250,12 @@ mod tests {
         let nameless = construct(ConstructKind::Impl, "", Access::Private);
         let label = HeaderLabel::of(&nameless);
         assert_eq!((label.name, label.access), (label.kind, None));
+        // A note and the construct's condition ride along.
+        let mut gated = construct(ConstructKind::Struct, "S", Access::Public);
+        gated.gate = Some("cfg(test)".into());
+        let label = HeaderLabel::of(&gated).with_note(Some("+ 2 impls"));
+        assert_eq!((label.note, label.gate), (Some("+ 2 impls"), Some("cfg(test)")));
+        assert_eq!(HeaderLabel::of(&method).gate, None);
     }
 
     #[test]

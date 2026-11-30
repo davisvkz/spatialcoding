@@ -171,6 +171,7 @@ pub fn extract(relative: &Path, source: &str) -> Vec<Construct> {
         decl_line: 0,
         name_range: None,
         children: Vec::new(),
+        gate: None,
     };
     let mut walker = Walker { source, out: vec![file], language: None };
     if let Some((language, tree)) = parse_tree(relative, source) {
@@ -264,6 +265,7 @@ impl Walker<'_> {
             decl_line: node.start_position().row,
             name_range: facts.name_node.map(|name| name.byte_range()),
             children: Vec::new(),
+            gate: cfg_gate(node, self.source),
         };
         self.out[parent].children.push(key);
         self.out.push(construct);
@@ -289,6 +291,7 @@ impl Walker<'_> {
             decl_line,
             name_range: None,
             children: Vec::new(),
+            gate: None,
         });
     }
 
@@ -581,6 +584,28 @@ fn leading_trivia(node: Node<'_>) -> (usize, usize) {
     (start, line)
 }
 
+/// The condition of the `#[cfg(...)]` attribute attached to `node`, as
+/// `cfg(test)`; the first one when there are several. `cfg_attr` is not a
+/// condition of the item itself.
+fn cfg_gate(node: Node<'_>, source: &str) -> Option<String> {
+    let mut current = node;
+    while let Some(previous) = current.prev_sibling() {
+        match previous.kind() {
+            "attribute_item" => {
+                let text = previous.utf8_text(source.as_bytes()).ok()?;
+                let inner = text.trim().strip_prefix("#[")?.strip_suffix(']')?.trim();
+                if inner.starts_with("cfg(") {
+                    return Some(inner.split_whitespace().collect::<Vec<_>>().join(" "));
+                }
+            }
+            "line_comment" | "block_comment" => {}
+            _ => break,
+        }
+        current = previous;
+    }
+    None
+}
+
 /// The last line of `node`; a node ending at column 0 does not cover that line.
 fn end_line(node: Node<'_>) -> usize {
     let end = node.end_position();
@@ -788,6 +813,17 @@ mod tests {
         assert_eq!(find(&all, "lib.rs::Flag::name()").hue, Some(Hue::MethodAlt));
         assert_eq!(find(&all, "lib.rs::impl fmt::Display for WorkerState").hue, Some(Hue::Trait));
         assert_eq!(find(&all, "lib.rs::const.1").hue, None);
+    }
+
+    #[test]
+    fn an_item_under_a_cfg_attribute_knows_its_condition() {
+        let source = "#[cfg(test)]\nmod tests {\n    fn helper() {}\n}\n\n/// Doc.\n#[cfg(all(unix, feature = \"x\"))]\n#[inline]\nfn only_unix() {}\n\n#[cfg_attr(test, allow(dead_code))]\nfn plain() {}\n\nfn free() {}\n";
+        let all = extract(Path::new("lib.rs"), source);
+        assert_eq!(find(&all, "lib.rs::mod tests").gate.as_deref(), Some("cfg(test)"));
+        assert_eq!(find(&all, "lib.rs::only_unix()").gate.as_deref(), Some("cfg(all(unix, feature = \"x\"))"));
+        assert_eq!(find(&all, "lib.rs::plain()").gate, None, "cfg_attr is not a condition of the item");
+        assert_eq!(find(&all, "lib.rs::free()").gate, None);
+        assert_eq!(find(&all, "lib.rs::mod tests::helper()").gate, None, "what is inside is not itself gated");
     }
 
     #[test]

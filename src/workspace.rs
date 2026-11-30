@@ -364,6 +364,61 @@ pub fn pin_moved(state: &mut AppState, id: u64) {
     }
 }
 
+/// Lets the layout place the selected files again: a selected file loses its
+/// pin, and so does every file of a selected folder. Returns how many were
+/// unpinned.
+pub fn unpin_selected(state: &mut AppState) -> usize {
+    let folders: Vec<PathBuf> =
+        state.selection.selected_ids().filter_map(|id| state.node_store.get_folder(id)).map(|folder| folder.path.clone()).collect();
+    let selected: HashSet<u64> = state.selection.selected_ids().collect();
+    let mut unpinned = 0;
+    for file in state.node_store.file_nodes.values_mut() {
+        let chosen = selected.contains(&file.id) || folders.iter().any(|folder| file.path.starts_with(folder));
+        if chosen && file.pinned {
+            file.pinned = false;
+            state.pins.unpin(&file.path);
+            unpinned += 1;
+        }
+    }
+    if unpinned > 0 {
+        apply_layout_keeping_selection(state);
+    }
+    unpinned
+}
+
+/// What is on the canvas now, to bring back when the project is opened
+/// again; `None` without a project.
+pub fn capture_session(state: &AppState) -> Option<crate::layout::pins::Session> {
+    let root = state.loaded_dir.as_deref()?;
+    let mut open: Vec<String> =
+        state.node_store.file_nodes.values().filter_map(|file| crate::layout::pins::relative_to(root, &file.path)).collect();
+    open.sort();
+    let view = &state.viewport;
+    // Where the camera is going, not a frame of the way there.
+    let offset = view.pan_target.unwrap_or(view.offset);
+    Some(crate::layout::pins::Session { open, offset: [offset.x, offset.y], zoom: view.target_zoom, level: state.canvas_mode().name().to_owned() })
+}
+
+/// Opens the files of the remembered session and puts the camera and the
+/// detail level back. Returns how many files it opened.
+pub fn restore_session(state: &mut AppState) -> usize {
+    let Some(session) = state.pins.session().cloned() else { return 0 };
+    let paths: Vec<PathBuf> = session.open.iter().filter_map(|relative| state.pins.absolute(relative)).collect();
+    let opened = open_files(state, &paths).len();
+    if let Some(level) = crate::canvas::semantic::CanvasMode::from_name(&session.level) {
+        state.settings.canvas_mode = level;
+    }
+    if session.zoom.is_finite() && session.zoom > 0.0 && session.offset.iter().all(|v| v.is_finite()) {
+        let view = &mut state.viewport;
+        (view.zoom, view.target_zoom) = (session.zoom, session.zoom);
+        view.offset = egui::vec2(session.offset[0], session.offset[1]);
+        (view.pan_target, view.zoom_center) = (None, None);
+        // The camera is where it was left: do not fit the view to the files.
+        state.pending_fit = false;
+    }
+    opened
+}
+
 /// Forgets every position the user gave and lays the files out again.
 pub fn reset_manual_positions(state: &mut AppState) {
     state.pins.clear();

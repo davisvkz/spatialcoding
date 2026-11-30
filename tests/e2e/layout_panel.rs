@@ -204,6 +204,93 @@ fn a_dragged_file_keeps_its_place_when_other_files_open_and_a_reset_gives_it_bac
 }
 
 #[test]
+fn one_file_can_be_unpinned_without_forgetting_the_others() {
+    let (mut app, _fx, a, b) = two_files(None);
+    let (a_laid_out, b_laid_out) = (app.node_position(a), app.node_position(b));
+    drag_node(&mut app, a, Vec2::new(120.0, 90.0));
+    drag_node(&mut app, b, Vec2::new(-60.0, 140.0));
+    let b_dropped = app.node_position(b);
+    assert_eq!(app.app_state().pins.len(), 2);
+
+    // Unpin only the first: select it and run the command.
+    app.app_state_mut().selection.select(a);
+    let command = spatialcoding::commands::find("layout:unpinSelected").unwrap();
+    let answer = (command.run)(app.app_state_mut(), &serde_json::json!({})).unwrap();
+    app.run();
+    assert_eq!(answer["unpinned"], 1);
+    assert_eq!(app.app_state().pins.len(), 1, "the other pin is kept");
+    assert!(!app.app_state().node_store.get_file(a).unwrap().pinned);
+    assert!(app.app_state().node_store.get_file(b).unwrap().pinned);
+    assert_eq!(app.node_position(b), b_dropped, "the file still pinned stays where it was dropped");
+    assert_ne!(app.node_position(a), a_laid_out + Vec2::new(240.0, 180.0), "the unpinned one is laid out again");
+    let _ = b_laid_out;
+
+    // Nothing selected that is pinned: nothing happens.
+    let again = (command.run)(app.app_state_mut(), &serde_json::json!({})).unwrap();
+    assert_eq!(again["unpinned"], 0);
+}
+
+#[test]
+fn the_open_files_the_camera_and_the_level_come_back_with_the_project() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("settings.json");
+    let (mut first, fx, _a, _b) = two_files(Some(&settings));
+    {
+        let state = first.app_state_mut();
+        state.settings.canvas_mode = CanvasMode::Module;
+        state.viewport.zoom = 0.65;
+        state.viewport.target_zoom = 0.65;
+        state.viewport.offset = Vec2::new(123.0, -45.0);
+    }
+    // The session is written with the pins, about once a second.
+    for _ in 0..8 {
+        first.step();
+    }
+    let file = spatialcoding::layout::pins::PinStore::file_for(&dir.path().join("layouts"), &fx.root);
+    let written = std::fs::read_to_string(&file).expect("the session is written");
+    assert!(written.contains("\"src/main.rs\"") && written.contains("\"module\""), "{written}");
+    drop(first);
+
+    // The project again: the two files are open, the camera and level are back.
+    let open_of = |app: &App| -> Vec<String> {
+        let mut names: Vec<String> = app.app_state().node_store.file_nodes.values().map(|n| n.file_name().to_owned()).collect();
+        names.sort();
+        names
+    };
+    let mut second = app();
+    second.state_mut().enable_settings_persistence(settings.clone());
+    second.state_mut().open_folder(fx.root.clone());
+    second.settle_edges();
+    assert_eq!(open_of(&second), ["main.rs", "util.rs"]);
+    let state = second.app_state();
+    assert_eq!(state.canvas_mode(), CanvasMode::Module);
+    assert_eq!((state.viewport.zoom, state.viewport.offset), (0.65, Vec2::new(123.0, -45.0)));
+    drop(second);
+
+    // With Restore Session off the project opens empty and the session is kept.
+    let mut third = app();
+    third.state_mut().enable_settings_persistence(settings.clone());
+    third.app_state_mut().settings.restore_session = false;
+    third.state_mut().open_folder(fx.root.clone());
+    third.run();
+    assert!(open_of(&third).is_empty());
+    for _ in 0..8 {
+        third.step();
+    }
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\"src/main.rs\""), "not overwritten while the setting is off");
+
+    // Another project has no session of this one.
+    let other = fixture();
+    let mut fourth = app();
+    fourth.state_mut().enable_settings_persistence(settings);
+    fourth.state_mut().open_folder(other.root.clone());
+    fourth.run();
+    assert!(open_of(&fourth).is_empty());
+}
+
+#[test]
 fn pinned_positions_come_back_when_the_app_is_opened_again() {
     let dir = tempfile::tempdir().unwrap();
     let settings = dir.path().join("settings.json");

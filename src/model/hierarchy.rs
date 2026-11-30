@@ -143,6 +143,7 @@ fn directory(key: ConstructKey, parent: Option<ConstructKey>, name: &str) -> Con
         decl_line: 0,
         name_range: None,
         children: Vec::new(),
+        gate: None,
     }
 }
 

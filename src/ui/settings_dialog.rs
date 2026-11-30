@@ -26,6 +26,7 @@ pub fn reset_group(settings: &mut AppSettings, group: Group) {
             settings.smooth_zoom = d.smooth_zoom;
             settings.show_viewport_details = d.show_viewport_details;
             settings.show_activity_indicator = d.show_activity_indicator;
+            settings.restore_session = d.restore_session;
         }
         Group::Ui => {
             settings.show_controls_bar = d.show_controls_bar;
@@ -206,6 +207,8 @@ pub fn draw_settings(ctx: &egui::Context, state: &mut AppState) {
                 .on_hover_text("Zoom, level and position over the canvas.");
             ui.checkbox(&mut s.show_activity_indicator, "Activity Indicator")
                 .on_hover_text("A line at the bottom while the language servers or Git work.");
+            ui.checkbox(&mut s.restore_session, "Restore Session")
+                .on_hover_text("Opening a folder brings back the files that were open in it, the camera and the detail level.");
             ui.add_space(6.0);
 
             group_header(ui, "UI", Group::Ui, s);

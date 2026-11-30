@@ -19,8 +19,22 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The version of the pins file.
-pub const VERSION: u32 = 1;
+/// The version of the pins file. Version 2 added the session; a version 1
+/// file is read as one without a session.
+pub const VERSION: u32 = 2;
+
+/// What was on the canvas when the project was last used: the files that
+/// were open, where the camera was and the detail level.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Session {
+    /// Paths from the project root, with `/`, sorted.
+    pub open: Vec<String>,
+    /// The camera: its offset and its zoom.
+    pub offset: [f32; 2],
+    pub zoom: f32,
+    /// The detail level, by its name (`classic`, `module`, …).
+    pub level: String,
+}
 
 /// A file's path from `root`, with `/` on every platform; `None` for a path
 /// outside the root.
@@ -42,6 +56,8 @@ struct PinsFile {
     /// Where the project was when the file was written; for a person reading it.
     root: String,
     files: BTreeMap<String, [f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<Session>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -51,6 +67,7 @@ pub struct PinStore {
     /// The directory the pins file goes in; `None` keeps them in memory only.
     directory: Option<PathBuf>,
     changed: bool,
+    session: Option<Session>,
 }
 
 impl PinStore {
@@ -64,6 +81,10 @@ impl PinStore {
                 Ok(text) => match serde_json::from_str::<PinsFile>(&text) {
                     Ok(read) if read.version <= VERSION => {
                         store.pins = read.files.into_iter().filter(|(relative, _)| root.join(relative).exists()).collect();
+                        store.session = read.session.map(|mut session| {
+                            session.open.retain(|relative| root.join(relative).is_file());
+                            session
+                        });
                     }
                     Ok(read) => log::warn!("the pins file {} is of a newer version ({})", file.display(), read.version),
                     Err(error) => log::warn!("the pins file {} is not readable: {error}", file.display()),
@@ -84,6 +105,25 @@ impl PinStore {
 
     fn file(&self) -> Option<PathBuf> {
         Some(Self::file_for(self.directory.as_ref()?, self.root.as_ref()?))
+    }
+
+    /// What was on the canvas when the project was last used, if it was kept.
+    pub fn session(&self) -> Option<&Session> {
+        self.session.as_ref()
+    }
+
+    /// Remembers what is on the canvas; written with the pins when it differs
+    /// from what was remembered. `None` forgets it.
+    pub fn set_session(&mut self, session: Option<Session>) {
+        if self.session != session {
+            self.session = session;
+            self.changed = true;
+        }
+    }
+
+    /// The path of a file of the project from its relative path.
+    pub fn absolute(&self, relative: &str) -> Option<PathBuf> {
+        Some(self.root.as_ref()?.join(relative))
     }
 
     /// The pinned position of the file at `path`, if it is pinned.
@@ -150,6 +190,7 @@ impl PinStore {
             version: VERSION,
             root: root.to_string_lossy().into_owned(),
             files: self.pins.clone(),
+            session: self.session.clone(),
         })
         .unwrap_or_default();
         let result = (|| {
@@ -178,6 +219,39 @@ mod tests {
         std::fs::write(root.join("src/a.rs"), "fn a() {}\n").unwrap();
         std::fs::write(root.join("src/b.rs"), "fn b() {}\n").unwrap();
         (dir, root)
+    }
+
+    #[test]
+    fn the_session_is_written_with_the_pins_and_a_version_1_file_has_none() {
+        let (dir, root) = project();
+        let layouts = dir.path().join("layouts");
+        let mut pins = PinStore::for_root(&root, Some(layouts.clone()));
+        assert_eq!(pins.session(), None);
+        let session = Session { open: vec!["src/a.rs".into(), "src/gone.rs".into()], offset: [12.0, -3.5], zoom: 0.65, level: "module".into() };
+        pins.set_session(Some(session.clone()));
+        assert!(pins.is_changed());
+        pins.save_if_changed();
+        assert!(!pins.is_changed());
+        // The same session again changes nothing.
+        pins.set_session(Some(session.clone()));
+        assert!(!pins.is_changed());
+
+        // Read back: the file that is gone is not opened again.
+        let again = PinStore::for_root(&root, Some(layouts.clone()));
+        let read = again.session().expect("the session is kept");
+        assert_eq!(read.open, ["src/a.rs"]);
+        assert_eq!((read.offset, read.zoom, read.level.as_str()), ([12.0, -3.5], 0.65, "module"));
+        assert_eq!(again.absolute("src/a.rs"), Some(root.join("src/a.rs")));
+
+        // A file written before sessions existed is still read.
+        let file = PinStore::file_for(&layouts, &root);
+        std::fs::write(&file, r#"{"version": 1, "root": "x", "files": {"src/a.rs": [1.0, 2.0]}}"#).unwrap();
+        let old = PinStore::for_root(&root, Some(layouts));
+        assert_eq!((old.len(), old.session()), (1, None));
+        // Forgetting it is a change too.
+        let mut pins = again;
+        pins.set_session(None);
+        assert!(pins.is_changed() && pins.session().is_none());
     }
 
     #[test]
@@ -223,7 +297,7 @@ mod tests {
         let file = PinStore::file_for(&layouts, &root);
         assert!(file.exists() && !file.with_extension("json.tmp").exists());
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"src/a.rs\"") && text.contains("\"version\": 1"), "{text}");
+        assert!(text.contains("\"src/a.rs\"") && text.contains(&format!("\"version\": {VERSION}")), "{text}");
 
         let again = PinStore::for_root(&root, Some(layouts.clone()));
         assert_eq!(again.get(&root.join("src/a.rs")), Some(egui::pos2(100.0, -50.5)));

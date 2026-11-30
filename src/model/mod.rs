@@ -11,6 +11,7 @@ pub mod cache;
 pub mod construct;
 #[cfg(test)]
 mod golden;
+pub mod groups;
 pub mod hierarchy;
 pub mod key;
 

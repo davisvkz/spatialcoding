@@ -438,6 +438,10 @@ pub struct AppSettings {
     /// Folders opened before, newest first (repository dropdown, empty screen).
     #[serde(default)]
     pub recent_folders: Vec<PathBuf>,
+    /// Opening a folder brings back the files that were open in it, the
+    /// camera and the detail level.
+    #[serde(default = "default_true")]
+    pub restore_session: bool,
     /// Command the editor opens files with (`Open in…`); empty uses $VISUAL/$EDITOR.
     #[serde(default)]
     pub editor_command: String,
@@ -469,6 +473,7 @@ impl Default for AppSettings {
             show_ignored: false,
             show_folder_counts: true,
             recent_folders: Vec::new(),
+            restore_session: true,
             editor_command: String::new(),
             folders: FoldersSettings::default(),
             files: FilesSettings::default(),

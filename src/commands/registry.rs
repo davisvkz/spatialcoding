@@ -305,6 +305,15 @@ fn build() -> Vec<Command> {
         .when(has_nodes)
         .anchor("layout"),
     );
+    v.push(
+        cmd("layout:unpinSelected", "Unpin the selected files", |s, _| {
+            let unpinned = workspace::unpin_selected(s);
+            Ok(serde_json::json!({ "unpinned": unpinned }))
+        })
+        .group("Canvas")
+        .when(|s| s.selection.count() > 0 && !s.pins.is_empty())
+        .anchor("layout"),
+    );
     v.push(cmd("layout:toggleAutoLayout", "Toggle auto layout", |s, _| {
         s.layout_settings.auto_layout = !s.layout_settings.auto_layout;
         ok()

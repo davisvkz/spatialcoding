@@ -7,6 +7,8 @@ dir=$(fixture rust)
 checklist "18 · Cartões e fios dos níveis semânticos" \
   "Ligar Semantic blocks e ir ao nível Code|cada struct, impl, função, campo e variante é um cartão na cor do seu tipo, com título (ícone, nome, tipo, PUBLIC) acima do código e o código num poço escuro; os cartões de dentro ficam dentro do poço do de fora" \
   "Olhar uma função chamada new|só a faixa do título é hachurada e diz 'constructor'; o código não fica coberto" \
+  "Olhar o cartão de um struct que tem impl no mesmo arquivo|depois do tipo aparece '+ N impls'; um item sob #[cfg(...)] mostra a condição em amarelo" \
+  "Abrir um arquivo TypeScript, Python ou Go em Module|os cartões dizem PUBLIC conforme a regra da linguagem (export, sem sublinhado inicial, inicial maiúscula)" \
   "Olhar o corpo de uma função|as linhas (let, if, return) não têm caixa própria" \
   "Passar por Classic, Architecture, Package, Module e Code|nenhum arquivo muda de lugar; no Classic o arquivo tem a altura do fonte e sobra espaço vazio abaixo dele" \
   "Nos níveis Module, Package e Architecture, afastar o zoom|todo rótulo ou tem tamanho de leitura ou some; nada fica com letra de 5 px" \

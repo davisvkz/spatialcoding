@@ -1631,6 +1631,37 @@ fn a_code_card_has_a_title_with_the_name_the_kind_and_the_visibility() {
 }
 
 #[test]
+fn a_type_says_how_many_impls_go_with_it_and_a_gated_item_shows_its_condition() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    let file = fx.path("src/groups.rs");
+    std::fs::write(
+        &file,
+        "pub struct Cart { n: u8 }\n\nimpl Cart {\n    pub fn new() -> Self { Cart { n: 0 } }\n}\n\nimpl Default for Cart {\n    fn default() -> Self { Cart::new() }\n}\n\npub struct Lone { n: u8 }\n\n#[cfg(test)]\nmod tests {\n    fn check() {}\n}\n",
+    )
+    .unwrap();
+    let id = app.open(&file);
+    for level in [CanvasMode::Code, CanvasMode::Module] {
+        app.app_state_mut().settings.canvas_mode = level;
+        app.app_state_mut().viewport.zoom = 1.0;
+        app.app_state_mut().viewport.target_zoom = 1.0;
+        app.show_at(app.node_position(id), Pos2::new(420.0, 80.0));
+        let shown: Vec<String> = frame_shapes(&app)
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown.iter().filter(|s| *s == "+ 2 impls").count(), 1, "{level:?}: Cart and its two impls: {shown:?}");
+        assert!(!shown.iter().any(|s| s == "+ 1 impl" || s == "+ 0 impls"), "{level:?}: Lone has no impl and says nothing");
+        assert_eq!(shown.iter().filter(|s| *s == "cfg(test)").count(), 1, "{level:?}: the gated module shows its condition");
+    }
+}
+
+#[test]
 fn every_label_of_a_semantic_level_is_large_enough_to_read() {
     use spatialcoding::canvas::semantic::{CanvasMode, MIN_LABEL_PX};
 

@@ -175,6 +175,8 @@ pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, car
         name: &card.name,
         kind: if constructor { "constructor" } else { card.kind.label() },
         access: access_badge(card.access),
+        note: None,
+        gate: None,
     };
     card_style::paint_header(&painter.with_clip_rect(header), header, 12.5, 1.0, false, title, palette);
 

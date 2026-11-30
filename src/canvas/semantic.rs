@@ -550,6 +550,8 @@ struct CachedFile {
     owners: Vec<Option<usize>>,
     /// The indices of the constructs directly inside the file, in order.
     top_level: Vec<usize>,
+    /// For a type with impls in the file, what its card adds: `+ 2 impls`.
+    notes: HashMap<usize, String>,
     lines: usize,
     tiles: Tiles,
     code: CodeLayout,
@@ -566,8 +568,10 @@ impl CachedFile {
             .filter(|(_, c)| c.parent.as_ref().is_some_and(|parent| parent == &constructs[0].key))
             .map(|(at, _)| at)
             .collect();
+        let notes = crate::model::groups::type_groups(&constructs).into_iter().map(|group| (group.ty, group.note())).collect();
         Self {
             owners: link_blocks(&blocks.0, &constructs),
+            notes,
             top_level,
             constructs,
             hash: node.content_hash,
@@ -734,7 +738,9 @@ impl SemanticCache {
                 traced: card && marks.traced == Some(block.start),
                 ..CardState::default()
             };
-            paint_card(painter, &area, block, construct, rect, header_height, state);
+            // A type's card says how many impls of the file go with it.
+            let note = file.owners.get(index).copied().flatten().and_then(|at| file.notes.get(&at)).map(String::as_str);
+            paint_card(painter, &area, block, construct, rect, header_height, state, note);
         }
     }
 }
@@ -892,6 +898,7 @@ pub struct CardState {
     pub traced: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_card(
     painter: &egui::Painter,
     area: &CardArea,
@@ -900,6 +907,7 @@ fn paint_card(
     rect: Rect,
     header_height: f32,
     state: CardState,
+    note: Option<&str>,
 ) {
     if !rect.is_positive() || !painter.clip_rect().intersects(rect) || rect.height() < 2.0 {
         return;
@@ -911,8 +919,9 @@ fn paint_card(
     let header = Rect::from_min_max(rect.min, Pos2::new(rect.right(), (rect.top() + header_height).min(rect.bottom())));
     let label = match construct {
         Some(construct) => card_style::HeaderLabel::of(construct),
-        None => card_style::HeaderLabel { icon: None, name: &block.name, kind: block.label, access: None },
-    };
+        None => card_style::HeaderLabel { icon: None, name: &block.name, kind: block.label, access: None, note: None, gate: None },
+    }
+    .with_note(note);
     // The largest size that fits the header, or none when that cannot be read.
     let name_size = (if code { 12.5 } else { 11.0 } * area.zoom).max(MIN_LABEL_PX);
     let readable = header.height() >= name_size * 1.15;

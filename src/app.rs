@@ -156,6 +156,11 @@ impl SpatialCodingApp {
             return;
         }
         self.pins_checked_at = now;
+        // What is on the canvas is remembered with the pins.
+        if self.state.settings.restore_session && self.state.pins.root() == self.state.loaded_dir.as_deref() {
+            let session = workspace::capture_session(&self.state);
+            self.state.pins.set_session(session);
+        }
         self.state.pins.save_if_changed();
     }
 
@@ -209,6 +214,10 @@ impl SpatialCodingApp {
         let layouts = self.layouts_dir();
         self.state.pins = crate::layout::pins::PinStore::for_root(&dir, layouts);
         self.state.loaded_dir = Some(dir);
+        // The files that were open in this project, the camera and the level.
+        if self.state.settings.restore_session {
+            workspace::restore_session(&mut self.state);
+        }
     }
 
     /// The Workspace tree of `dir`: without the ignored paths, unless
