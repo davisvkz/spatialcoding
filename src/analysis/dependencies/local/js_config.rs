@@ -34,7 +34,7 @@ pub(crate) fn is_config_name(name: &str) -> bool {
     TS_CONFIG_NAMES.contains(&name)
         || (name.starts_with("tsconfig.") || name.starts_with("jsconfig.")) && name.ends_with(".json")
         || VITE_CONFIG_NAMES.contains(&name)
-        || matches!(name, "go.mod" | "package.json")
+        || matches!(name, "go.mod" | "package.json" | "Cargo.toml")
 }
 
 /// A config file that other configs can extend: `tsconfig.base.json` and
@@ -613,7 +613,7 @@ mod tests {
 
     #[test]
     fn config_names() {
-        for name in ["tsconfig.json", "tsconfig.base.json", "jsconfig.json", "vite.config.mjs", "go.mod", "package.json"] {
+        for name in ["tsconfig.json", "tsconfig.base.json", "jsconfig.json", "vite.config.mjs", "go.mod", "package.json", "Cargo.toml"] {
             assert!(is_config_name(name), "{name}");
         }
         assert!(!is_config_name("tsconfig.txt") && !is_config_name("vite.config.rs") && !is_config_name("main.ts"));

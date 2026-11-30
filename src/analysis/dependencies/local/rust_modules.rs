@@ -41,10 +41,12 @@ struct ModuleDirectory {
 }
 
 impl ModuleDirectory {
-    fn of_file(path: &Path) -> Option<Self> {
+    /// `crate_root`: the file starts a crate (its Cargo.toml names it, or it
+    /// is where Cargo looks), so its modules are beside it whatever its name.
+    fn of_file(path: &Path, crate_root: bool) -> Option<Self> {
         let parent = path.parent()?;
         let stem = path.file_stem()?;
-        let default = if matches!(stem.to_str(), Some("lib" | "main" | "mod")) {
+        let default = if crate_root || matches!(stem.to_str(), Some("lib" | "main" | "mod")) {
             parent.to_path_buf()
         } else {
             parent.join(stem)
@@ -88,10 +90,11 @@ pub(super) fn analyze(
     root: &Path,
     open: &Lookups<'_, '_>,
     (path, text): (&Path, &str),
+    crate_root: bool,
     source: Node<'_>,
     out: &mut LocalAnalysis,
 ) {
-    let Some(dir) = ModuleDirectory::of_file(path) else {
+    let Some(dir) = ModuleDirectory::of_file(path, crate_root) else {
         return;
     };
     // Each scope with the names of the inline modules that enclose it.

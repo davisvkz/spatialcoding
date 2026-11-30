@@ -17,6 +17,7 @@ mod exports;
 mod issues;
 mod js_config;
 mod lookups;
+mod cargo_manifest;
 mod rust_modules;
 pub(crate) use issues::{ImportIssue, ImportIssueReason, ImportIssues};
 pub(crate) use js_config::is_config_name;
@@ -28,7 +29,8 @@ const MAX_CONFIG_BYTES: usize = 256 * 1024;
 
 /// Candidate project configs, including absent paths that may exist in Git:
 /// for each JS or TS file, the tsconfig, jsconfig and Vite config of every
-/// folder above it; for each Go file, the go.mod.
+/// folder above it; for each Go file, the go.mod; for each Rust file, the
+/// Cargo.toml.
 pub(crate) fn config_paths<'a>(
     root: &'a Path,
     paths: impl IntoIterator<Item = &'a Path>,
@@ -40,6 +42,7 @@ pub(crate) fn config_paths<'a>(
                     js_config::TS_CONFIG_NAMES.iter().chain(&js_config::VITE_CONFIG_NAMES).copied().collect()
                 }
                 CstLanguage::Go => vec!["go.mod"],
+                CstLanguage::Rust => vec!["Cargo.toml"],
                 _ => return None,
             };
             let found: Vec<PathBuf> = ancestors(root, p)
@@ -272,7 +275,18 @@ fn analyze_with_configs(
                     });
                 }
                 if language == CstLanguage::Rust {
-                    rust_modules::analyze(root, &lookups, (path, text), tree.root_node(), &mut result);
+                    // The nearest Cargo.toml says whether this file starts a
+                    // crate: a `[lib]` or `[[bin]]` path, or Cargo's layout.
+                    let crate_root = ancestors(root, path)
+                        .find_map(|dir| {
+                            let manifest = dir.join("Cargo.toml");
+                            configs
+                                .get_key_value(&manifest)
+                                .map(|(path, text)| (path.as_path(), text.as_str()))
+                                .or_else(|| lookups.open_file(&manifest))
+                        })
+                        .is_some_and(|(manifest, toml)| cargo_manifest::is_crate_root(manifest, toml, path));
+                    rust_modules::analyze(root, &lookups, (path, text), crate_root, tree.root_node(), &mut result);
                     exports::record_rust_items(tree.root_node(), text, &mut result.facts);
                 }
                 let mut pending = vec![tree.root_node()];
@@ -822,6 +836,44 @@ mod inline { #[path = "other.rs"] mod explicit; }
             Path::new("/p/src/file_sibling.rs"),
             Path::new("/p/src/plain/inline/nested.rs"),
         ]);
+    }
+
+    #[test]
+    fn rust_modules_of_a_crate_root_named_by_the_manifest_are_beside_it() {
+        let targets = |files: &[(&str, &str)]| -> Vec<(PathBuf, PathBuf)> {
+            let open = OpenFiles::new(files.iter().map(|(p, t)| (Path::new(*p), *t)));
+            links(Path::new("/p"), &open).into_iter().map(|link| (link.source, link.target)).collect()
+        };
+        let link = |from: &str, to: &str| (PathBuf::from(from), PathBuf::from(to));
+        // `[lib] path`: the library starts at src/core.rs.
+        let named = [
+            ("/p/Cargo.toml", "[package]\nname = \"demo\"\n[lib]\npath = \"src/core.rs\"\n[[bin]]\nname = \"cli\"\npath = \"src/cli/entry.rs\"\n"),
+            ("/p/src/core.rs", "mod walk;"),
+            ("/p/src/walk.rs", ""),
+            ("/p/src/cli/entry.rs", "mod args;"),
+            ("/p/src/cli/args.rs", ""),
+        ];
+        assert_eq!(targets(&named), [link("/p/src/cli/entry.rs", "/p/src/cli/args.rs"), link("/p/src/core.rs", "/p/src/walk.rs")]);
+        // Without the manifest's word, core.rs is a module: its `walk` would
+        // be src/core/walk.rs.
+        let unnamed = [("/p/Cargo.toml", "[package]\nname = \"demo\"\n"), named[1], named[2]];
+        assert!(targets(&unnamed).is_empty());
+        // Cargo's layout: a file of src/bin is a root, with any manifest.
+        let layout = [("/p/Cargo.toml", ""), ("/p/src/bin/tool.rs", "mod args;"), ("/p/src/bin/args.rs", "")];
+        assert_eq!(targets(&layout), [link("/p/src/bin/tool.rs", "/p/src/bin/args.rs")]);
+        // And the defaults still need no manifest at all.
+        assert_eq!(targets(&[("/p/src/lib.rs", "mod a;"), ("/p/src/a.rs", "")]), [link("/p/src/lib.rs", "/p/src/a.rs")]);
+        // A workspace: each member is read with its own manifest.
+        let workspace = [
+            ("/p/Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+            ("/p/crates/a/Cargo.toml", "[lib]\npath = \"lib/entry.rs\"\n"),
+            ("/p/crates/a/lib/entry.rs", "mod x;"),
+            ("/p/crates/a/lib/x.rs", ""),
+            ("/p/crates/b/Cargo.toml", "[package]\nname = \"b\"\n"),
+            ("/p/crates/b/lib/entry.rs", "mod x;"),
+            ("/p/crates/b/lib/x.rs", ""),
+        ];
+        assert_eq!(targets(&workspace), [link("/p/crates/a/lib/entry.rs", "/p/crates/a/lib/x.rs")]);
     }
 
     #[test]

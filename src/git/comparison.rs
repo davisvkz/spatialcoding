@@ -339,6 +339,37 @@ mod tests {
         assert_eq!(diff.deleted[0].target, root.join("a.ts"));
     }
 
+    /// The crate root is whatever the Cargo.toml of the revision names.
+    #[test]
+    fn a_closed_cargo_manifest_is_read_from_each_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        git(&root, &["init", "-q"]);
+        let manifest = root.join("Cargo.toml");
+        // At the commit the library starts at src/core.rs, so `mod walk;`
+        // there is src/walk.rs.
+        std::fs::write(&manifest, "[package]\nname = \"demo\"\n\n[lib]\npath = \"src/core.rs\"\n").unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let files: BTreeMap<_, _> = [("src/core.rs", "mod walk;"), ("src/walk.rs", "")]
+            .into_iter()
+            .map(|(path, text)| (root.join(path), text.to_owned()))
+            .collect();
+        for (path, text) in &files {
+            std::fs::write(path, text).unwrap();
+        }
+        git(&root, &["add", "."]);
+        git(&root, &["-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qm", "initial"]);
+        // Now the manifest names no library: core.rs is a plain module and
+        // its `mod walk;` would be src/core/walk.rs, which does not exist.
+        std::fs::write(&manifest, "[package]\nname = \"demo\"\n").unwrap();
+        let configs = local::working_configs(&root, &OpenFiles::new(files.iter().map(|(p, t)| (p.as_path(), t.as_str()))));
+        assert!(configs.contains_key(&manifest), "the manifest is read as a config: {:?}", configs.keys());
+        let input = GraphInput { root: root.clone(), files, configs };
+        let diff = compare(&input, "HEAD").unwrap();
+        assert_eq!(diff.counts(), (0, 1, 0), "the link the old manifest made is gone");
+        assert_eq!(diff.deleted[0].target, root.join("src/walk.rs"));
+    }
+
     /// The alias lives in a config the tsconfig extends: the baseline has to
     /// read that file from the revision too, not only the tsconfig.
     #[test]
