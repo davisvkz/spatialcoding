@@ -36,6 +36,10 @@ pub struct FolderView {
     pub hidden_folders: HashSet<u64>,
     /// Files hidden by a collapsed folder this frame (`NodeStore::hidden_files`).
     pub hidden_files: HashSet<u64>,
+    /// The only files shown while a change is isolated (Changes › Structure ›
+    /// Isolate); `None` shows them all. A file left out is hidden where it
+    /// is: nothing moves.
+    pub isolated: Option<HashSet<u64>>,
 }
 
 impl Default for NodeStore {
@@ -311,7 +315,12 @@ impl NodeStore {
     }
 
     pub fn is_file_hidden(&self, file_id: u64) -> bool {
-        self.hiding_folder(file_id).is_some()
+        self.is_isolated_out(file_id) || self.hiding_folder(file_id).is_some()
+    }
+
+    /// Whether an isolation leaves the file out.
+    pub fn is_isolated_out(&self, file_id: u64) -> bool {
+        self.view.isolated.as_ref().is_some_and(|keep| !keep.contains(&file_id))
     }
 
     /// Every file `is_file_hidden` is true for, in one pass.

@@ -55,6 +55,9 @@ pub struct SpatialCodingApp {
     /// The wire of a semantic level under the pointer, as of the last frame:
     /// a click on it selects the two files it joins.
     hovered_wire: Option<edge_renderer::WireHover>,
+    /// The cards that changed in the comparison of the Changes panel, by
+    /// file node and first line; read once a frame.
+    changed_cards: HashMap<u64, HashMap<usize, crate::git::structural::ChangeState>>,
     /// The socket MCP agents reach this app through (binary only).
     #[cfg(unix)]
     bridge: Option<crate::server::bridge::Bridge>,
@@ -81,6 +84,7 @@ impl SpatialCodingApp {
             pin_marks: Vec::new(),
             semantic_blocks: SemanticCache::default(),
             hovered_wire: None,
+            changed_cards: HashMap::new(),
             #[cfg(unix)]
             bridge: None,
         }
@@ -510,6 +514,8 @@ impl SpatialCodingApp {
             self.state.settings.show_grid || self.state.canvas_mode() != CanvasMode::Classic,
         );
 
+        // What the Changes panel compares marks the cards that changed.
+        self.changed_cards = ui::structure_panel::marks(&mut self.state);
         self.state.node_store.view = crate::folder_actions::folder_view(&self.state);
         profiling::scope!("folder bounds and hidden sets");
         self.update_folder_bounds();
@@ -1412,14 +1418,20 @@ impl SpatialCodingApp {
             if cards {
                 let pointer = self.state.hover_screen.filter(|at| screen_rect.contains(*at));
                 let traced_lines = trace.as_ref().map(|trace| trace.lines_of(node.id));
+                let changed = self.changed_cards.get(&node.id);
+                // An exact isolation veils what did not change in the files it keeps.
+                let changed_lines: Option<HashSet<usize>> = (self.state.structure.isolate == ui::structure_panel::Isolate::Exact)
+                    .then(|| changed.map(|lines| lines.keys().copied().collect()).unwrap_or_default());
                 let marks = match &trace {
                     Some(trace) => crate::canvas::semantic::CardMarks {
                         related: traced_lines.as_ref(),
                         traced: trace.primary.filter(|mark| mark.node == node.id && mark.lines.is_some()).map(|mark| mark.decl_line),
                         focused: trace.focus.filter(|mark| mark.node == node.id).map(|mark| mark.decl_line),
+                        changed,
                     },
                     None => crate::canvas::semantic::CardMarks {
-                        related: related.as_ref().map(|lines| lines.get(&node.id).unwrap_or(&no_lines)),
+                        related: related.as_ref().map(|lines| lines.get(&node.id).unwrap_or(&no_lines)).or(changed_lines.as_ref()),
+                        changed,
                         ..Default::default()
                     },
                 };

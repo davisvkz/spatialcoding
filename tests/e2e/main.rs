@@ -41,6 +41,7 @@ mod showcase;
 mod sidebar_right;
 mod snapshots;
 mod startup;
+mod structure;
 mod toolbar;
 mod watcher;
 mod welcome;

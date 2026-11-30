@@ -30,6 +30,7 @@ scripts/manual/04-edges.sh python
 | `18-cards-and-wires.sh` | Cartões e fios dos níveis semânticos: títulos, rótulos, fios fundidos e em leque, foco, hover e legenda (TASK-114, TASK-115) | `rust` | todos os arquivos + layout |
 | `19-github.sh` | Repositório público do GitHub aberto sem clone: árvore pela API e texto de cada arquivo ao abrir (TASK-15); usa a rede | nenhuma | app vazio |
 | `20-ai-overlays.sh` | Overlays de IA: documentos em .spatialcoding/docs, links de construct e contorno de grupo (TASK-112) | `rust` + dois documentos | todos os arquivos + layout |
+| `21-structural-diff.sh` | Diff estrutural no painel Changes: escopos alterados, filtros, Before, Story traces e Isolate (TASK-111) | `showcase` | todos os arquivos + layout |
 | `15-git-diff-watcher.sh` | Branch na barra, painel Changes, janela de diff e file watcher (TASK-14, TASK-18, TASK-13) | `showcase` | só a pasta (canvas vazio) |
 
 ## Fixtures

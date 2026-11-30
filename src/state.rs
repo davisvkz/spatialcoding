@@ -142,6 +142,8 @@ pub struct AppState {
     pub pending_app_actions: Vec<crate::commands::AppAction>,
     /// Docs window (Ctrl+Shift+/) and Zoom Levels panel (Shift+V).
     pub show_docs: bool,
+    /// The diff by construct of what the Changes panel compares.
+    pub structure: crate::ui::structure_panel::StructureState,
     /// The AI overlays: the documents of the project and the one being read.
     pub overlays: crate::ui::overlays_panel::OverlayState,
     /// The GitHub dialog, a tree being read and the repository open from there.
@@ -600,6 +602,7 @@ impl Default for AppState {
             show_docs: false,
             github: Default::default(),
             overlays: Default::default(),
+            structure: Default::default(),
             show_zoom_levels: false,
             sidebars_hidden: false,
             panel_memory: None,

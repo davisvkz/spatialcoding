@@ -171,6 +171,21 @@ pub fn paint_header(
     }
 }
 
+/// The dot at the top right of a card that changed: green for a scope that
+/// was added, ochre for one that was modified.
+pub fn paint_diff_dot(painter: &Painter, rect: Rect, size: f32, change: crate::git::structural::ChangeState) {
+    use crate::git::structural::ChangeState;
+    let t = tokens();
+    let color = match change {
+        ChangeState::Added => t.diff_add_hi,
+        ChangeState::Modified => t.diff_mod_hi,
+        ChangeState::Removed => t.diff_del_hi,
+    };
+    let radius = (size * 0.5).clamp(3.0, 7.0);
+    let center = Pos2::new(rect.right() - radius - 4.0, rect.top() + radius + 4.0);
+    painter.circle(center, radius, color, Stroke::new(1.0_f32, t.bg0));
+}
+
 /// The veil over a card that is not part of what is being read.
 pub fn paint_veil(painter: &Painter, rect: Rect) {
     painter.rect_filled(rect, 2.0, tokens().bg2.gamma_multiply(VEIL_ALPHA));

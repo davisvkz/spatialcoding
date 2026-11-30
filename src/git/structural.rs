@@ -138,13 +138,18 @@ impl ScopeChange {
     }
 }
 
-/// The text of a construct with what does not change its meaning removed,
-/// when white space is to be ignored: every run of blanks, and blank lines.
+/// The text of a construct as it is compared. With white space ignored,
+/// every blank inside a line and every blank line is dropped, as `git diff
+/// -w` does: `f( x )` and `f(x)` are the same line.
 fn normalized(text: &str, ignore_whitespace: bool) -> String {
     if !ignore_whitespace {
         return text.to_owned();
     }
-    text.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+    text.lines()
+        .map(|line| line.chars().filter(|c| !c.is_whitespace()).collect::<String>())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Lines added and removed between two texts of a scope.

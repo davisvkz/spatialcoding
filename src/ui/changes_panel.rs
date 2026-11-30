@@ -134,6 +134,17 @@ impl ChangesView {
         }
     }
 
+    /// What the Structure section compares for this source: the base (`None`
+    /// for the parent of a single commit) and the other side. `None` when
+    /// nothing is chosen yet.
+    pub fn comparison(&self) -> Option<(Option<String>, crate::git::structural::Side)> {
+        use crate::git::structural::Side;
+        match self.source {
+            ChangesSource::Local => Some((Some("HEAD".to_owned()), Side::WorkingTree)),
+            _ => self.wanted().map(|(_, to, from)| (from, Side::Revision(to))),
+        }
+    }
+
     pub fn commits(&self) -> Option<&Fetch<Vec<Commit>>> {
         self.commits.as_ref()
     }
@@ -470,9 +481,24 @@ pub fn draw_changes_panel(ui: &mut egui::Ui, state: &mut AppState) {
         draw_commit_source(ui, state, &theme);
         ui.add_space(4.0);
         draw_compared_files(ui, state, &theme, &root);
+        draw_structure(ui, state, &root);
         return;
     }
     draw_local(ui, state, &theme, &root);
+    draw_structure(ui, state, &root);
+}
+
+/// The diff by construct of what this source compares.
+fn draw_structure(ui: &mut egui::Ui, state: &mut AppState, root: &std::path::Path) {
+    // Only a repository has something to compare; the section is asked for
+    // when it is open, so a closed one costs nothing.
+    let comparison = state.changes.is_known().then(|| state.changes_view.comparison()).flatten();
+    if state.structure.open {
+        crate::ui::structure_panel::sync(state, root, comparison);
+    }
+    if state.changes.is_known() {
+        crate::ui::structure_panel::draw(ui, state);
+    }
 }
 
 /// The files of the chosen commit or range.

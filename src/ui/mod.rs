@@ -34,3 +34,4 @@ pub mod zoom_levels;
 pub mod docs_dialog;
 pub mod github_dialog;
 pub mod overlays_panel;
+pub mod structure_panel;

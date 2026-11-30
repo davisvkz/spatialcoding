@@ -397,6 +397,7 @@ pub fn folder_view(state: &AppState) -> FolderView {
         revealed_files,
         revealed_folders,
         edges_only: folders.collapse_edges_only,
+        isolated: crate::ui::structure_panel::isolated_files(state),
         ..Default::default()
     }
 }

@@ -749,6 +749,7 @@ impl SemanticCache {
                 hovered: hovered == Some(index),
                 dimmed: dimmed && !active,
                 traced: card && marks.traced == Some(block.start),
+                change: marks.changed.filter(|_| card).and_then(|changed| changed.get(&block.start).copied()),
                 ..CardState::default()
             };
             // A type's card says how many impls of the file go with it.
@@ -894,6 +895,9 @@ pub struct CardMarks<'a> {
     pub traced: Option<usize>,
     /// The first line of the card in focus in the trace tray.
     pub focused: Option<usize>,
+    /// The cards that changed in the comparison of the Changes panel, by
+    /// their first line.
+    pub changed: Option<&'a HashMap<usize, crate::git::structural::ChangeState>>,
 }
 
 /// How a card is shown besides what it is.
@@ -909,6 +913,8 @@ pub struct CardState {
     pub inferred: bool,
     /// It is the construct the trace tray reads: it has a gold ring.
     pub traced: bool,
+    /// It changed in the comparison being read: it has a diff dot.
+    pub change: Option<crate::git::structural::ChangeState>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -981,6 +987,9 @@ fn paint_card(
     }
     if state.dimmed {
         card_style::paint_veil(painter, rect);
+    }
+    if let Some(change) = state.change {
+        card_style::paint_diff_dot(painter, rect, geometry.px(geometry.diff_dot, area.zoom), change);
     }
     if state.traced {
         card_style::paint_ring(painter, rect, area.zoom, crate::ui::tokens::tokens().trace_gold);

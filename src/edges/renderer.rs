@@ -182,6 +182,10 @@ pub fn draw_edges(
             ) else {
                 continue;
             };
+            // An isolation hides files where they are: their edges go with them.
+            if nodes.is_isolated_out(edge.source_node) || nodes.is_isolated_out(edge.target_node) {
+                continue;
+            }
             let src_proxy = visibility.proxy(edge.source_node);
             let tgt_proxy = visibility.proxy(edge.target_node);
             let src_rect = visibility.endpoint_rect(src, node_width, font_size);
