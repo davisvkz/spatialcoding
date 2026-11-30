@@ -142,12 +142,8 @@ fn add_file_node(state: &mut AppState, path: &Path, content: String) -> u64 {
         node.pinned = true;
     }
     let files = &state.settings.files;
-    if files.collapse_long
-        && let Some(node) = state.node_store.get_file_mut(file_id)
-        && node.line_count > files.long_max_lines
-    {
-        node.collapsed = true;
-        node.shown_lines = files.long_max_lines;
+    if let Some(node) = state.node_store.get_file_mut(file_id) {
+        collapse_if_long(node, files.collapse_long, files.long_max_lines);
     }
 
     if let Some(parent_dir) = path.parent() {
@@ -814,6 +810,50 @@ mod tests {
     }
 
     #[test]
+    fn the_long_file_setting_acts_on_the_files_that_are_already_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = write(dir.path(), "long.rs", &"x\n".repeat(30));
+        let medium = write(dir.path(), "medium.rs", &"x\n".repeat(15));
+        let short = write(dir.path(), "short.rs", "x\n");
+        let mut state = state_in(dir.path());
+        state.settings.files.collapse_long = false;
+        let ids = open_files(&mut state, &[long, medium, short]);
+        let shown = |state: &AppState| -> Vec<(bool, usize)> {
+            ids.iter().map(|id| state.node_store.get_file(*id).unwrap()).map(|n| (n.collapsed, n.code_lines())).collect()
+        };
+        assert_eq!(shown(&state), [(false, 30), (false, 15), (false, 1)]);
+
+        // Turning it on collapses the open files longer than Max lines.
+        state.settings.files.collapse_long = true;
+        state.settings.files.long_max_lines = 20;
+        state.layout_dirty = false;
+        apply_long_file_setting(&mut state);
+        assert_eq!(shown(&state), [(true, 20), (false, 15), (false, 1)]);
+        assert!(state.layout_dirty, "the files changed height");
+
+        // Lowering Max lines collapses more of them, and further.
+        state.settings.files.long_max_lines = 10;
+        apply_long_file_setting(&mut state);
+        assert_eq!(shown(&state), [(true, 10), (true, 10), (false, 1)]);
+
+        // Raising it expands the ones that no longer exceed it.
+        state.settings.files.long_max_lines = 20;
+        apply_long_file_setting(&mut state);
+        assert_eq!(shown(&state), [(true, 20), (false, 15), (false, 1)]);
+
+        // Nothing changes: no layout is asked for.
+        state.layout_dirty = false;
+        apply_long_file_setting(&mut state);
+        assert!(!state.layout_dirty);
+
+        // Turning it off expands everything.
+        state.settings.files.collapse_long = false;
+        apply_long_file_setting(&mut state);
+        assert_eq!(shown(&state), [(false, 30), (false, 15), (false, 1)]);
+        assert_eq!(collapsed_files(&state), 0);
+    }
+
+    #[test]
     fn changed_file_actions_use_the_working_tree_change_set() {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -1386,6 +1426,34 @@ pub fn expand_file(state: &mut AppState, id: u64) {
         && node.collapsed
     {
         node.collapsed = false;
+        state.layout_dirty = true;
+    }
+}
+
+/// Collapses `node` to its first `max_lines` lines when it is longer and
+/// the setting is on, and expands it otherwise. Returns whether what the node
+/// shows changed.
+fn collapse_if_long(node: &mut crate::nodes::file_node::FileNode, collapse_long: bool, max_lines: usize) -> bool {
+    let long = collapse_long && node.line_count > max_lines;
+    let before = (node.collapsed, node.code_lines());
+    node.collapsed = long;
+    if long {
+        node.shown_lines = max_lines;
+    }
+    before != (node.collapsed, node.code_lines())
+}
+
+/// File nodes › Long Files, applied to the files that are already open: the
+/// ones longer than Max lines collapse to their first lines and the Long file
+/// row, the others expand. Called when the switch or Max lines changes, so a
+/// file the user expanded by hand stays expanded until then.
+pub fn apply_long_file_setting(state: &mut AppState) {
+    let (collapse_long, max_lines) = (state.settings.files.collapse_long, state.settings.files.long_max_lines);
+    let mut changed = false;
+    for node in state.node_store.file_nodes.values_mut() {
+        changed |= collapse_if_long(node, collapse_long, max_lines);
+    }
+    if changed {
         state.layout_dirty = true;
     }
 }

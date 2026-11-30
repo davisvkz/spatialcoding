@@ -32,6 +32,7 @@ checklist "02 · Nós de arquivo e LOD" \
   "Select all nodes, Unselect all, Remove selected nodes, Fit to nodes, Clear all nodes|cada ação faz o que diz; Fit enquadra todos os nós" \
   "Selecionar um arquivo e clicar Highlight top-level symbols|faixas amarelas marcam as declarações de topo; clicar de novo limpa; Skip imports tira os imports" \
   "Long Files: Max lines 20, abrir um arquivo maior pela árvore|abre mostrando as 20 primeiras linhas e uma linha 'Long file · N more lines · click to expand'; clicar nela expande só esse arquivo; Expand all 1 collapsed files expande todos" \
+  "Com arquivos longos abertos, baixar Max lines ou ligar Collapse long files|os arquivos abertos maiores que Max lines encolhem na hora para as primeiras linhas e a linha 'Long file'; subir Max lines ou desligar a chave expande os que deixaram de exceder" \
   "File Names desligado; depois Min Size 100% com zoom baixo|os nomes acima dos nós somem; com Min Size alto somem mais cedo ao afastar o zoom" \
   "Numa pasta com git: editar um arquivo e esperar ~10 s; Open all changed files / Close files without changes|abre os arquivos alterados; fecha os que não mudaram; Details mostra Changed (Git)"
 launch "$dir" --open-all --layout

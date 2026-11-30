@@ -78,7 +78,11 @@ pub fn apply(action: MenuAction, state: &mut AppState) {
         MenuAction::ResetLayout => state.layout_settings = Default::default(),
         MenuAction::ResetEdges => state.edge_style = Default::default(),
         MenuAction::ResetFolders => state.settings.folders = Default::default(),
-        MenuAction::ResetFiles => state.settings.files = Default::default(),
+        MenuAction::ResetFiles => {
+            state.settings.files = Default::default();
+            // Long Files acts on the open files too.
+            crate::workspace::apply_long_file_setting(state);
+        }
         MenuAction::ResetCst => state.settings.cst = Default::default(),
         MenuAction::OpenLanguageServers => state.lsp.show_servers = true,
         MenuAction::ToggleSmoothTransition => {

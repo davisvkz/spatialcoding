@@ -38,8 +38,9 @@ pub fn draw_files_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     section(ui, "Long Files", |ui| {
         let files = &mut state.settings.files;
+        let before = (files.collapse_long, files.long_max_lines);
         switch(ui, &mut files.collapse_long, "Collapse long files")
-            .on_hover_text("Files longer than Max lines open collapsed.");
+            .on_hover_text("Files longer than Max lines are collapsed to their first lines, the open ones too.");
         ui.add_enabled_ui(files.collapse_long, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Max lines");
@@ -57,6 +58,10 @@ pub fn draw_files_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 });
             });
         });
+        // The setting acts on the canvas at once, not only on files opened later.
+        if before != (state.settings.files.collapse_long, state.settings.files.long_max_lines) {
+            workspace::apply_long_file_setting(state);
+        }
         let collapsed = workspace::collapsed_files(state);
         let label = format!("Expand all {collapsed} collapsed files");
         if ui
