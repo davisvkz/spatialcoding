@@ -26,6 +26,11 @@ const HEADER_HEIGHT: f32 = 30.0;
 /// What a maximized tray leaves of the canvas.
 const MAXIMIZED_MARGIN: f32 = 48.0;
 const MIN_HEIGHT: f32 = 140.0;
+/// The stroke of the tray's frame: it is part of the height the tray has.
+const FRAME_STROKE: f32 = 1.5;
+/// The separator and the room under the columns, added to their content
+/// when the tray is fitted to it.
+const FIT_MARGIN: f32 = 22.0;
 
 /// What a click on the tray asks for; done after drawing, when nothing of the
 /// state is borrowed.
@@ -38,13 +43,25 @@ pub(super) enum Act {
     StepTo(usize),
     Widen(ConstructKey),
     GoTo,
+    /// Opens the file of a construct on the canvas and goes there.
+    Open(ConstructKey),
     Side(Direction),
     Select(ConstructKey),
     StepIn,
     Site(i64),
     ClearFocus,
     Options(Options),
+    /// Makes the tray this much taller (the arrows on the bar).
+    Resize(f32),
+    /// Makes the tray this tall (the fit to its content).
+    ResizeTo(f32),
+    ColumnWidth(f32),
+    /// Gives the plain keys back to the tray.
+    TakeKeys,
 }
+
+/// What the tallest column has in it, as the columns measure it each frame.
+pub(super) const CONTENT_HEIGHT: &str = "trace-content-height";
 
 /// Everything a column needs to draw, read-only.
 pub(super) struct View<'a> {
@@ -58,8 +75,9 @@ pub(super) struct View<'a> {
 
 /// Draws the tray when it is open.
 pub fn draw(ctx: &egui::Context, state: &mut AppState, highlighter: &mut Highlighter) {
-    let Some(trace) = &state.trace else { return };
+    let Some(trace) = &mut state.trace else { return };
     let (tray, height) = (trace.tray, trace.height);
+    let asked = trace.resize_to.take();
     let theme = state.theme.clone();
     let available = ctx.available_rect().height();
 
@@ -67,13 +85,20 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, highlighter: &mut Highlig
         // The tray is framed in its own color, the teal of the design's trace
         // overlay; the focus color stays the selection's.
         .frame(Frame::NONE.fill(theme.panel_bg).stroke(egui::Stroke::new(
-            1.5_f32,
+            FRAME_STROKE,
             crate::ui::tokens::with_alpha(crate::ui::tokens::tokens().relative, 150),
         )));
     let panel = match tray {
         TrayMode::Minimized => panel.resizable(false).exact_height(HEADER_HEIGHT),
         TrayMode::Maximized => panel.resizable(false).exact_height((available - MAXIMIZED_MARGIN).max(MIN_HEIGHT)),
-        TrayMode::Docked => panel.resizable(true).default_height(height).height_range(MIN_HEIGHT..=(available * 0.85).max(MIN_HEIGHT + 20.0)),
+        TrayMode::Docked => {
+            let tallest = (available * 0.85).max(MIN_HEIGHT + 20.0);
+            match asked {
+                // A height asked for is this frame's; the panel keeps it after.
+                Some(asked) => panel.resizable(true).exact_height(asked.clamp(MIN_HEIGHT, tallest) - 2.0 * FRAME_STROKE),
+                None => panel.resizable(true).default_height(height).height_range(MIN_HEIGHT..=tallest),
+            }
+        }
     };
     let mut acts = Vec::new();
     let shown = panel.show(ctx, |ui| body(ui, state, &theme, highlighter, tray, &mut acts));
@@ -102,9 +127,32 @@ fn header(ui: &mut egui::Ui, view: &View, tray: TrayMode, acts: &mut Vec<Act>) {
     let trace = view.trace;
     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), HEADER_HEIGHT), Layout::left_to_right(egui::Align::Center), |ui| {
         ui.add_space(8.0);
-        ui.label(
-            RichText::new("TRACE").monospace().strong().size(10.5).extra_letter_spacing(1.4).color(view.theme.text_secondary),
+        // The bar: a double click fits the tray to what it shows, and with
+        // the bar focused the up and down arrows make it taller and shorter.
+        let bar = ui.add(
+            egui::Label::new(RichText::new("TRACE").monospace().strong().size(10.5).extra_letter_spacing(1.4).color(view.theme.text_secondary))
+                .selectable(false)
+                .sense(egui::Sense::click()),
         );
+        bar.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Trace tray bar"));
+        if bar.double_clicked() {
+            let content = ui.data(|data| data.get_temp::<f32>(egui::Id::new(CONTENT_HEIGHT))).unwrap_or(0.0);
+            acts.push(Act::ResizeTo(HEADER_HEIGHT + content + FIT_MARGIN));
+        } else if bar.clicked() {
+            bar.request_focus();
+        }
+        if bar.has_focus() {
+            // The arrows are the bar's: they do not move the focus away.
+            ui.memory_mut(|memory| memory.set_focus_lock_filter(bar.id, egui::EventFilter { vertical_arrows: true, ..Default::default() }));
+            let steps = ui.input(|input| i32::from(input.key_pressed(egui::Key::ArrowUp)) - i32::from(input.key_pressed(egui::Key::ArrowDown)));
+            if steps != 0 {
+                acts.push(Act::Resize(steps as f32 * actions::RESIZE_STEP));
+            }
+        }
+        let bar = bar.on_hover_text("Double click: fit to the content. Focused: \u{2191} \u{2193} resize");
+        if bar.has_focus() {
+            ui.painter().rect_stroke(bar.rect.expand(2.0), 3.0, egui::Stroke::new(1.0_f32, crate::ui::tokens::tokens().relative), egui::StrokeKind::Outside);
+        }
         ui.add_space(6.0);
         let (at, of) = trace.position();
         ui.add_enabled_ui(trace.can_go_back(), |ui| {
@@ -143,6 +191,9 @@ fn header(ui: &mut egui::Ui, view: &View, tray: TrayMode, acts: &mut Vec<Act>) {
             }
             if view.loading {
                 ui.label(RichText::new("Reading the language servers\u{2026}").size(11.0).color(view.theme.text_muted));
+            }
+            if !trace.keys && crate::ui::widgets::chip(ui, "Keys: canvas", view.theme.text_muted).on_hover_text("h j k l act on the canvas. Shift+Space or a click gives them back to the tray").interact(egui::Sense::click()).clicked() {
+                acts.push(Act::TakeKeys);
             }
         });
     });
@@ -224,6 +275,7 @@ fn apply(state: &mut AppState, acts: Vec<Act>) {
             }
             Act::Widen(key) => actions::widen(state, Some(key)),
             Act::GoTo => actions::go_to(state, None),
+            Act::Open(key) => actions::go_to(state, Some(key)),
             Act::Side(direction) => {
                 if let Some(trace) = &mut state.trace
                     && trace.direction() != direction
@@ -247,6 +299,15 @@ fn apply(state: &mut AppState, acts: Vec<Act>) {
                 }
                 Ok(serde_json::Value::Null)
             }
+            Act::Resize(delta) => actions::resize(state, delta),
+            Act::ResizeTo(height) => actions::resize_to(state, height),
+            Act::ColumnWidth(width) => {
+                if let Some(trace) = &mut state.trace {
+                    trace.column_width = width.clamp(*crate::trace::COLUMN_WIDTHS.start(), *crate::trace::COLUMN_WIDTHS.end());
+                }
+                Ok(serde_json::Value::Null)
+            }
+            Act::TakeKeys => actions::give_keys(state, true),
         };
     }
 }

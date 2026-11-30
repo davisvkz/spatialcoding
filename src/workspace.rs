@@ -686,6 +686,8 @@ pub fn poll_lsp(state: &mut AppState) {
         }
     }
     for (id, response) in state.lsp.manager.poll() {
+        // What the trace tray asked about the construct it is reading.
+        let Some(response) = state.reach.receive(id, response) else { continue };
         if let Some(response) = state.lsp.receive(id, response) {
             state.deps.receive(&mut state.lsp.manager, id, response);
         }

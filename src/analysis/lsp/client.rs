@@ -297,6 +297,22 @@ impl LspClient {
         self.symbol_graph_within(path, position, QUERY_DEADLINE)
     }
 
+    /// The files that define what is at each of `positions` of `path`, once
+    /// each. A position the server says nothing of, or does not answer in
+    /// time, adds no file.
+    pub fn definition_files(&mut self, path: &Path, positions: &[Position]) -> Result<Vec<PathBuf>, LspError> {
+        let deadline = Instant::now() + QUERY_DEADLINE;
+        let calls: Vec<(&str, Value)> = positions
+            .iter()
+            .map(|position| ("textDocument/definition", json!({"textDocument": {"uri": path_to_uri(path)}, "position": position_json(*position)})))
+            .collect();
+        let mut files: Vec<PathBuf> =
+            self.batch(&calls, deadline).iter().filter_map(|reply| reply.as_ref().ok()).flat_map(super::graph::parse_links).map(|link| link.path).collect();
+        files.sort();
+        files.dedup();
+        Ok(files)
+    }
+
     /// [`Self::symbol_graph`] with its own time limit.
     pub fn symbol_graph_within(
         &mut self,

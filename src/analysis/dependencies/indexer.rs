@@ -108,6 +108,22 @@ pub struct DependencyIndexer {
     queue: VecDeque<Job>,
     in_flight: HashMap<RequestId, Job>,
     changed: bool,
+    /// Files read for the trace tray that are not on the canvas, with the
+    /// hash of their text (see [`Self::set_reach`]).
+    reach: HashMap<PathBuf, u64>,
+    /// How many answers were taken in, for whoever reads past the open files.
+    answers: u64,
+}
+
+/// What the servers said of one symbol whose uses go past the open files.
+#[derive(Debug, Clone)]
+pub struct SymbolUses {
+    /// The file that defines it.
+    pub target: PathBuf,
+    pub label: String,
+    pub definition: LineSpan,
+    pub name_span: Option<(usize, usize, usize)>,
+    pub references: Vec<Location>,
 }
 
 fn hash_text(text: &str) -> u64 {
@@ -130,8 +146,10 @@ impl DependencyIndexer {
             };
         }
         self.refresh_local_snapshot(root, files);
-        self.files
-            .retain(|path, entry| files.iter().any(|(p, text)| *p == path && hash_text(text) == entry.hash));
+        let reach = &self.reach;
+        self.files.retain(|path, entry| {
+            reach.get(path) == Some(&entry.hash) || files.iter().any(|(p, text)| *p == path && hash_text(text) == entry.hash)
+        });
         for (path, text) in files {
             if self.files.contains_key(*path) {
                 continue;
@@ -159,6 +177,61 @@ impl DependencyIndexer {
         }
         self.changed = true;
         self.pump(manager);
+    }
+
+    /// Also reads `files`, which are not on the canvas, so that what they
+    /// define has its uses known: the trace tray follows a construct into a
+    /// closed file. They make no edge; [`Self::links`] leaves them out. Files
+    /// read before and not listed now are forgotten.
+    pub fn set_reach(&mut self, manager: &mut LspManager, files: &[(PathBuf, std::sync::Arc<str>)]) {
+        let reach: HashMap<PathBuf, u64> = files.iter().map(|(path, text)| (path.clone(), hash_text(text))).collect();
+        if reach == self.reach {
+            return;
+        }
+        self.reach = reach;
+        let (reach, open) = (&self.reach, &self.open_paths);
+        self.files.retain(|path, entry| is_open_target(open, path) || reach.get(path) == Some(&entry.hash));
+        for (path, text) in files {
+            if self.files.contains_key(path) {
+                continue;
+            }
+            let Some((server, language_id)) = server_for(path) else { continue };
+            let hash = hash_text(text);
+            self.files.insert(path.clone(), FileEntry { hash, server, language_id, text: text.to_string(), symbols: None, stale: false, retried: false });
+            self.queue.push_back(Job::Symbols { path: path.clone(), hash });
+        }
+        self.answers += 1;
+        self.pump(manager);
+    }
+
+    /// Grows with every answer taken in, whether or not it changes an edge.
+    pub fn answers(&self) -> u64 {
+        self.answers
+    }
+
+    /// The symbols with a use or a definition in a file that is not open.
+    pub fn uses_beyond_open(&self) -> Vec<SymbolUses> {
+        let mut out = Vec::new();
+        let mut files: Vec<(&PathBuf, &FileEntry)> = self.files.iter().collect();
+        files.sort_by_key(|(path, _)| *path);
+        for (target, entry) in files {
+            let target_open = is_open_target(&self.open_paths, target);
+            for symbol in entry.symbols() {
+                let Some(references) = &symbol.references else { continue };
+                let beyond = |location: &Location| location.path != *target && (!target_open || self.open_paths.get(&location.path).is_none());
+                if !references.iter().any(beyond) {
+                    continue;
+                }
+                out.push(SymbolUses {
+                    target: target.clone(),
+                    label: symbol.label.clone(),
+                    definition: symbol.definition,
+                    name_span: Self::name_byte_span(&entry.text, symbol.position, symbol.name_end),
+                    references: references.clone(),
+                });
+            }
+        }
+        out
     }
 
     /// Recompute local evidence when canvas membership changes, independently of LSP jobs.
@@ -208,6 +281,7 @@ impl DependencyIndexer {
         let Some(job) = self.in_flight.remove(&id) else {
             return Some(response);
         };
+        self.answers += 1;
         let (path, hash) = job.file();
         let root = self.root.clone().unwrap_or_default();
         let mut source_labels_changed = false;
@@ -549,6 +623,50 @@ impl DependencyIndexer {
     }
 }
 
+/// The links of `uses` that have an end out of the open files: `all` holds
+/// the text of every file that may be an end, `is_open` says which are on
+/// the canvas. An import the syntax already found (`imports`: source, target
+/// and statement) is not said twice. Unlike [`DependencyIndexer::links`],
+/// every use is kept: nothing is drawn from these.
+pub fn links_beyond(
+    uses: &[SymbolUses],
+    all: &OpenFiles,
+    is_open: &dyn Fn(&Path) -> bool,
+    imports: &std::collections::HashSet<(PathBuf, PathBuf, LineSpan)>,
+) -> Vec<DependencyLink> {
+    let mut finder = StatementFinder::default();
+    let mut out = Vec::new();
+    for symbol in uses {
+        let Some((target, _)) = all.get(&symbol.target) else { continue };
+        for usage in super::usage_occurrences_up_to(target, &symbol.references, all, &mut finder, usize::MAX) {
+            if is_open(&usage.source) && is_open(target) {
+                continue;
+            }
+            let Some((_, text)) = all.get(&usage.source) else { continue };
+            let relationship = finder.relationship_at(&usage.source, text, usage.range.start.line, usage.range.start.character);
+            if relationship == crate::edges::style::RelationshipType::Imports
+                && imports.contains(&(usage.source.clone(), target.to_path_buf(), usage.span))
+            {
+                continue;
+            }
+            out.push(DependencyLink {
+                evidence: super::LinkEvidence::LanguageServer,
+                relationship,
+                source_name_span: DependencyIndexer::name_byte_span(text, usage.range.start, usage.range.end),
+                source: usage.source,
+                target: target.to_path_buf(),
+                label: symbol.label.clone(),
+                source_label: None,
+                usage: usage.span,
+                definition: symbol.definition,
+                name_span: symbol.name_span,
+                kind: crate::edges::edge_store::EdgeKind::Direct,
+            });
+        }
+    }
+    out
+}
+
 fn label_span(symbol: &SymbolEntry) -> (LineSpan, &str) {
     (symbol.definition, &symbol.label)
 }
@@ -770,6 +888,44 @@ mod tests {
         let links = indexer.links(&open);
         let (_, start, end) = links[0].source_name_span.unwrap();
         assert_eq!(&source_text[start..end], "saluer", "edge carries the exact UTF-16 alias reference range");
+    }
+
+    #[test]
+    fn a_use_in_a_closed_file_makes_no_edge_and_is_a_link_for_whoever_reads_past_the_open_files() {
+        let mut manager = failing_manager();
+        let mut indexer = DependencyIndexer::default();
+        let (target, caller, lib) = (PathBuf::from("/p/a.rs"), PathBuf::from("/p/closed.rs"), PathBuf::from("/p/lib.rs"));
+        let (target_text, caller_text, lib_text) = ("fn a() {}", "fn c() {\n    a();\n}\n", "fn l() {}");
+        indexer.rebuild(&mut manager, Path::new("/p"), &[(&target, target_text)]);
+        let hash = hash_text(target_text);
+        let before = indexer.answers();
+        answer(&mut indexer, &mut manager, Job::Symbols { path: target.clone(), hash }, LspResponse::Symbols(Ok(vec![function("a")])));
+        let at = |line, character| Position { line, character };
+        let call = Location { path: caller.clone(), range: crate::analysis::lsp::Range { start: at(1, 4), end: at(1, 5) } };
+        answer(&mut indexer, &mut manager, Job::References { path: target.clone(), hash, index: 0 }, LspResponse::References(Ok(vec![call])));
+        assert!(indexer.answers() > before, "every answer counts, whether or not it changes an edge");
+        let open = OpenFiles::new([(target.as_path(), target_text)]);
+        assert!(indexer.links(&open).is_empty(), "closed.rs is not on the canvas");
+
+        let uses = indexer.uses_beyond_open();
+        assert_eq!(uses.len(), 1);
+        let all = OpenFiles::new([(target.as_path(), target_text), (caller.as_path(), caller_text)]);
+        let is_open = |path: &Path| path == target;
+        let links = links_beyond(&uses, &all, &is_open, &Default::default());
+        assert_eq!(links.len(), 1);
+        assert_eq!((links[0].source.as_path(), links[0].target.as_path()), (caller.as_path(), target.as_path()));
+        assert_eq!(links[0].usage, LineSpan { start: 1, end: 1 });
+        assert_eq!(links[0].source_name_span, Some((1, 4, 5)));
+
+        // A file read without being open is asked about, kept through a
+        // rebuild, and forgotten when it is no longer wanted.
+        indexer.set_reach(&mut manager, &[(lib.clone(), Arc::from(lib_text))]);
+        assert!(indexer.files.contains_key(&lib));
+        indexer.rebuild(&mut manager, Path::new("/p"), &[(&target, target_text)]);
+        assert!(indexer.files.contains_key(&lib), "a rebuild keeps what the tray reads");
+        assert!(indexer.links(&open).is_empty());
+        indexer.set_reach(&mut manager, &[]);
+        assert!(!indexer.files.contains_key(&lib) && indexer.files.contains_key(&target));
     }
 
     #[test]

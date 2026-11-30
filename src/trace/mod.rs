@@ -2,10 +2,9 @@
 //! uses (its dependencies), the trail of constructs followed so far and the
 //! places in the code that make each link.
 //!
-//! Everything here reads the [`RelationIndex`] and the constructs of the open
-//! files; nothing draws and nothing asks a language server. The tray is the
-//! reading of what the map already knows, so it only knows about the files
-//! that are open on the canvas and says so.
+//! Everything here reads a [`Scene`]: the [`RelationIndex`] and the constructs
+//! of the open files, and of the closed files that [`reach`] has read. Nothing
+//! here draws and nothing asks a language server.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -132,9 +131,24 @@ pub struct TraceState {
     pub tray: TrayMode,
     /// The height of the docked tray.
     pub height: f32,
+    /// A height asked for (the arrows on the bar, the fit to the content),
+    /// taken by the next frame.
+    pub resize_to: Option<f32>,
+    /// The width of the traced column and of the callers' or dependencies'.
+    pub column_width: f32,
+    /// Whether the plain keys (h, j, k, l, Enter, `.`, `,`) are the tray's.
+    /// Space gives them to the canvas and Shift+Space takes them back.
+    pub keys: bool,
 }
 
 pub const DEFAULT_HEIGHT: f32 = 300.0;
+pub const DEFAULT_COLUMN_WIDTH: f32 = 340.0;
+/// The narrowest and the widest a column is dragged to.
+pub const COLUMN_WIDTHS: std::ops::RangeInclusive<f32> = 240.0..=720.0;
+/// The most steps a trail keeps: following one more drops the first.
+pub const MAX_TRAIL: usize = 64;
+/// The most points the history keeps: one more drops the oldest.
+pub const MAX_HISTORY: usize = 200;
 
 impl TraceState {
     pub fn new(key: ConstructKey, direction: Direction) -> Self {
@@ -144,7 +158,31 @@ impl TraceState {
             options: Options::default(),
             tray: TrayMode::Docked,
             height: DEFAULT_HEIGHT,
+            resize_to: None,
+            column_width: DEFAULT_COLUMN_WIDTH,
+            keys: true,
         }
+    }
+
+    /// A tray on a trail already walked: each step is used by the one before
+    /// it, and the last is the one being read. `None` for an empty trail.
+    pub fn with_trail(steps: Vec<ConstructKey>) -> Option<Self> {
+        let mut state = Self::new(steps.first()?.clone(), Direction::Dependencies);
+        state.explore_trail(steps);
+        Some(state)
+    }
+
+    /// Starts a new trail that is `steps`, read at its last one. Steps past
+    /// [`MAX_TRAIL`] are left out from the start.
+    pub fn explore_trail(&mut self, steps: Vec<ConstructKey>) {
+        let from = steps.len().saturating_sub(MAX_TRAIL);
+        let trail: Vec<Step> =
+            steps.into_iter().skip(from).enumerate().map(|(at, key)| Step { key, via: (at > 0).then_some(Direction::Dependencies) }).collect();
+        if trail.is_empty() {
+            return;
+        }
+        let primary = trail.len() - 1;
+        self.commit(Frame { trail, primary, direction: Direction::Dependencies, focus: None, scope: None, call_site: 0 });
     }
 
     pub fn frame(&self) -> &Frame {
@@ -175,6 +213,10 @@ impl TraceState {
         }
         self.history.truncate(self.cursor + 1);
         self.history.push(frame);
+        if self.history.len() > MAX_HISTORY {
+            let extra = self.history.len() - MAX_HISTORY;
+            self.history.drain(..extra);
+        }
         self.cursor = self.history.len() - 1;
     }
 
@@ -232,6 +274,12 @@ impl TraceState {
         let mut frame = self.frame().clone();
         frame.trail.truncate(frame.primary + 1);
         frame.trail.push(Step { key: focus, via: Some(frame.direction) });
+        if frame.trail.len() > MAX_TRAIL {
+            // The trail forgets where it started: its first step has nothing
+            // before it.
+            frame.trail.remove(0);
+            frame.trail[0].via = None;
+        }
         frame.primary = frame.trail.len() - 1;
         frame.focus = None;
         frame.scope = None;
@@ -342,43 +390,88 @@ impl TraceState {
     }
 }
 
-/// What the tray can see: the relations and the constructs of the open files.
+/// What the tray can see: the relations and the constructs of the open files
+/// and, once they have been read, of the closed files that take part in a
+/// relation (see [`reach`]).
 pub struct Scene<'a> {
     relations: &'a RelationIndex,
+    /// The relations with an end in a closed file.
+    beyond: Option<&'a reach::Reading>,
     /// By the key of the file.
     files: HashMap<String, (u64, Arc<FileConstructs>)>,
+    open: usize,
 }
 
 impl<'a> Scene<'a> {
     pub fn new(relations: &'a RelationIndex, files: impl IntoIterator<Item = (u64, Arc<FileConstructs>)>) -> Self {
-        let files = files.into_iter().map(|(node, constructs)| (constructs.file().key.as_str().to_owned(), (node, constructs))).collect();
-        Self { relations, files }
+        let files: HashMap<_, _> = files.into_iter().map(|(node, constructs)| (constructs.file().key.as_str().to_owned(), (node, constructs))).collect();
+        Self { relations, beyond: None, open: files.len(), files }
     }
 
-    pub fn relations(&self) -> &RelationIndex {
-        self.relations
+    /// Also reads the closed files of `reading`. A file that has been opened
+    /// since it was read is the open one.
+    pub fn with_reading(mut self, reading: Option<&'a reach::Reading>) -> Self {
+        let Some(reading) = reading else { return self };
+        for (id, file) in &reading.closed {
+            self.files.entry(file.constructs.file().key.as_str().to_owned()).or_insert_with(|| (*id, file.constructs.clone()));
+        }
+        self.beyond = Some(reading);
+        self
     }
 
-    /// How many files the tray reads from.
+    /// How many open files the tray reads from.
     pub fn file_count(&self) -> usize {
-        self.files.len()
+        self.open
+    }
+
+    /// How many closed files were read for their relations.
+    pub fn closed_count(&self) -> usize {
+        self.beyond.map_or(0, |reading| reading.files_read)
+    }
+
+    /// What was left out of the closed files, when something was.
+    pub fn left_out(&self) -> Option<String> {
+        let reading = self.beyond?;
+        let files = |count: usize| if count == 1 { "1 file".to_owned() } else { format!("{count} files") };
+        let (asked, read) = (
+            (reading.unasked > 0).then(|| format!("{} not asked about", files(reading.unasked))),
+            (reading.unread > 0).then(|| format!("{} not read", files(reading.unread))),
+        );
+        let parts: Vec<String> = [asked, read].into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| format!("Closed files: {}. The list may be partial", parts.join(", ")))
     }
 
     pub fn construct(&self, key: &ConstructKey) -> Option<&Construct> {
         self.files.get(key.file_part())?.1.get(key)
     }
 
-    /// The file node a construct is in.
+    /// The file a construct is in: the node of an open file, or the id a
+    /// closed one goes by ([`reach::closed_id`]).
     pub fn node_of(&self, key: &ConstructKey) -> Option<u64> {
         self.files.get(key.file_part()).map(|(node, _)| *node)
+    }
+
+    /// The file node a construct is in, when its file is on the canvas.
+    pub fn open_node_of(&self, key: &ConstructKey) -> Option<u64> {
+        self.node_of(key).filter(|node| !reach::is_closed_id(*node))
+    }
+
+    /// Whether `key` is in a file that was read and is not on the canvas.
+    pub fn is_closed(&self, key: &ConstructKey) -> bool {
+        self.node_of(key).is_some_and(reach::is_closed_id)
+    }
+
+    /// The closed file that goes by `id`.
+    pub fn closed_file(&self, id: u64) -> Option<&'a reach::ClosedFile> {
+        self.beyond?.closed.get(&id)
     }
 
     pub fn file(&self, key: &ConstructKey) -> Option<&Arc<FileConstructs>> {
         self.files.get(key.file_part()).map(|(_, constructs)| constructs)
     }
 
-    /// Whether the tray can read `key`: a construct or a file that is open, or
-    /// a directory holding open files.
+    /// Whether the tray can read `key`: a construct or a file that was read,
+    /// or a directory holding such files.
     pub fn knows(&self, key: &ConstructKey) -> bool {
         if key.is_path() { self.is_directory(key) || self.files.contains_key(key.as_str()) } else { self.construct(key).is_some() }
     }
@@ -397,13 +490,55 @@ impl<'a> Scene<'a> {
         }
     }
 
+    /// The index that has read the file of `key`.
+    fn index_of(&self, key: &ConstructKey) -> &RelationIndex {
+        match self.beyond {
+            Some(reading) if !self.relations.knows(key) && reading.relations.knows(key) => &reading.relations,
+            _ => self.relations,
+        }
+    }
+
+    /// The construct that holds `key`.
+    pub fn parent_of(&self, key: &ConstructKey) -> Option<ConstructKey> {
+        self.index_of(key).parent_of(key)
+    }
+
+    /// Whether `key` is `container` or inside it.
+    pub fn is_within(&self, key: &ConstructKey, container: &ConstructKey) -> bool {
+        let mut at = Some(key.clone());
+        while let Some(current) = at {
+            if &current == container {
+                return true;
+            }
+            at = self.parent_of(&current);
+        }
+        false
+    }
+
+    /// The declaration that stands for `key` as a card.
+    fn card_of(&self, key: &ConstructKey) -> ConstructKey {
+        self.index_of(key).lift(key, Level::Module)
+    }
+
+    fn is_open_file(&self, key: &ConstructKey) -> bool {
+        self.files.get(key.file_part()).is_some_and(|(node, _)| !reach::is_closed_id(*node))
+    }
+
     /// The relations of `primary` in `direction`, with the end that is inside
     /// `primary` and the one outside.
     fn links(&self, primary: &ConstructKey, direction: Direction) -> Vec<(&Relation, &ConstructKey, &ConstructKey)> {
-        match direction {
-            Direction::Callers => self.relations.inbound(primary).into_iter().map(|r| (r, &r.target, &r.source)).collect(),
-            Direction::Dependencies => self.relations.outbound(primary).into_iter().map(|r| (r, &r.source, &r.target)).collect(),
+        let of = |index: &'a RelationIndex| -> Vec<(&'a Relation, &'a ConstructKey, &'a ConstructKey)> {
+            match direction {
+                Direction::Callers => index.inbound(primary).into_iter().map(|r| (r, &r.target, &r.source)).collect(),
+                Direction::Dependencies => index.outbound(primary).into_iter().map(|r| (r, &r.source, &r.target)).collect(),
+            }
+        };
+        let mut out = of(self.relations);
+        if let Some(reading) = self.beyond {
+            // A file opened since the reading has its relations in the edges.
+            out.extend(of(&reading.relations).into_iter().filter(|(relation, _, _)| !(self.is_open_file(&relation.source) && self.is_open_file(&relation.target))));
         }
+        out
     }
 }
 
@@ -436,7 +571,7 @@ pub struct DirGroup {
 pub fn connected(scene: &Scene, primary: &ConstructKey, direction: Direction) -> Vec<DirGroup> {
     let mut items: BTreeMap<ConstructKey, (usize, usize)> = BTreeMap::new();
     for (relation, _, outer) in scene.links(primary, direction) {
-        let key = scene.relations.lift(outer, Level::Module);
+        let key = scene.card_of(outer);
         let entry = items.entry(key).or_default();
         entry.0 += relation.occurrences.len();
         entry.1 += 1;
@@ -476,8 +611,12 @@ pub fn totals(groups: &[DirGroup]) -> (usize, usize) {
     (groups.iter().map(|dir| dir.calls).sum(), items)
 }
 
-/// The parts of `primary`: a file's or a type's constructs, a directory's open
-/// files. Empty for a construct with nothing in it.
+/// The parts of `primary`: every construct inside a file or a type, however
+/// deep (a type and its fields, an enum and its variants, the methods of an
+/// `impl`), in source order; a directory's files. An inherent `impl` block
+/// is not a member itself: its methods are. Empty for a construct with
+/// nothing in it. This is the count of the reference: its "4 of 46 members"
+/// of ripgrep's `parse.rs` are these 46.
 pub fn members(scene: &Scene, primary: &ConstructKey) -> Vec<ConstructKey> {
     if primary.is_path() && !scene.files.contains_key(primary.as_str()) {
         let mut files: Vec<ConstructKey> = scene
@@ -501,12 +640,13 @@ fn collect_members(scene: &Scene, parent: &Construct, out: &mut Vec<ConstructKey
         if matches!(child.kind, ConstructKind::Header | ConstructKind::Footer | ConstructKind::InnerAttribute) {
             continue;
         }
-        // A group made only to hold items has no card of its own.
-        if key.as_str().rsplit("::").next().is_some_and(|last| last.starts_with('{')) {
-            collect_members(scene, child, out);
-        } else {
+        // A group made only to hold items has no card of its own, and
+        // neither has an inherent `impl`: what they hold has.
+        let holder = key.as_str().rsplit("::").next().is_some_and(|last| last.starts_with('{')) || child.kind == ConstructKind::Impl;
+        if !holder {
             out.push(key.clone());
         }
+        collect_members(scene, child, out);
     }
 }
 
@@ -516,10 +656,13 @@ pub fn touched(scene: &Scene, primary: &ConstructKey, direction: Direction, othe
     let members = members(scene, primary);
     let mut out = HashSet::new();
     for (_, inner, outer) in scene.links(primary, direction) {
-        if other.is_some_and(|other| !scene.relations.is_within(outer, other)) {
+        if other.is_some_and(|other| !scene.is_within(outer, other)) {
             continue;
         }
-        if let Some(member) = members.iter().find(|member| scene.relations.is_within(inner, member)) {
+        // The innermost one: a use of a variant touches the variant, not
+        // its enum. Members are in source order, so the last that holds the
+        // end is the deepest.
+        if let Some(member) = members.iter().rev().find(|member| scene.is_within(inner, member)) {
             out.insert(member.clone());
         }
     }
@@ -548,7 +691,7 @@ pub fn visible_members(scene: &Scene, frame: &Frame, options: &Options) -> Membe
     };
     // A widened frame keeps the construct it was widened from in view.
     if let Some(scope) = &frame.scope
-        && let Some(member) = members(scene, primary).into_iter().find(|member| scene.relations.is_within(scope, member))
+        && let Some(member) = members(scene, primary).into_iter().find(|member| scene.is_within(scope, member))
         && !shown.contains(&member)
     {
         shown.push(member);
@@ -592,7 +735,7 @@ pub struct CallSite {
 pub fn call_sites(scene: &Scene, primary: &ConstructKey, other: &ConstructKey, direction: Direction) -> Vec<CallSite> {
     let mut out: Vec<CallSite> = Vec::new();
     for (relation, _, outer) in scene.links(primary, direction) {
-        if !scene.relations.is_within(outer, other) {
+        if !scene.is_within(outer, other) {
             continue;
         }
         for occurrence in &relation.occurrences {
@@ -624,10 +767,11 @@ pub fn widen_target(scene: &Scene, key: &ConstructKey) -> Result<ConstructKey, &
     if key.as_str() == ConstructKey::ROOT {
         return Err("The project root has nothing above it");
     }
-    scene.relations.parent_of(key).ok_or("Nothing holds this construct in the open files")
+    scene.parent_of(key).ok_or("Nothing holds this construct in the files that were read")
 }
 
 pub mod actions;
+pub mod reach;
 
 #[cfg(test)]
 mod tests;

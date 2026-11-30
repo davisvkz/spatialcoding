@@ -296,6 +296,7 @@ impl SpatialCodingApp {
         if batch.is_empty() {
             return;
         }
+        self.state.reach.disk_changed();
         let applied = workspace::apply_fs_changes(&mut self.state, &batch);
         for path in &applied.reloaded {
             self.highlighter.invalidate(path);
@@ -1513,6 +1514,29 @@ impl SpatialCodingApp {
                 let gold = crate::ui::tokens::tokens().trace_gold;
                 code_clip.rect_filled(rect, 0.0, gold.gamma_multiply(0.18));
                 code_clip.rect_filled(egui::Rect::from_min_size(rect.left_top(), egui::vec2(3.0 * zoom, rect.height())), 0.0, gold);
+                // The callout: a box over the name that is used there, and a
+                // beam from it to the edge of the line the traced card is on
+                // the side of, where the gold wire leaves.
+                let callout = trace.as_ref().and_then(|trace| {
+                    let (start, end) = trace.site_name?;
+                    let (x0, x1) = name_x_range(&code_clip, lod, lines.get(line)?, start, end, font_size * zoom)?;
+                    let origin = rows.text_origin(rect);
+                    let pad = 2.0 * zoom;
+                    let name = egui::Rect::from_min_max(egui::pos2(origin.x + x0 - pad, rect.top() + zoom), egui::pos2(origin.x + x1 + pad, rect.bottom() - zoom));
+                    let look = if trace.relative { crate::ui::tokens::Callout::Relative } else { crate::ui::tokens::Callout::Focus };
+                    let traced_right = trace.primary.and_then(|mark| store.get_file(mark.node)).is_some_and(|other| other.id != node.id && other.position.x > node.position.x);
+                    Some((name, look, traced_right))
+                });
+                if let Some((name, look, traced_right)) = callout {
+                    let (fill, stroke) = look.colors();
+                    let stroke = egui::Stroke::new(1.0_f32.max(zoom), stroke);
+                    code_clip.rect(name.intersect(rect), 2.0 * zoom, fill, stroke, egui::StrokeKind::Inside);
+                    let y = name.center().y;
+                    let (from, to) = if traced_right { (name.right(), rect.right()) } else { (name.left(), rect.left() + 3.0 * zoom) };
+                    if (to - from).abs() > 1.0 {
+                        code_clip.line_segment([egui::pos2(from, y), egui::pos2(to, y)], stroke);
+                    }
+                }
             }
 
             // File nodes › "Highlight top-level symbols".
@@ -1975,6 +1999,10 @@ impl eframe::App for SpatialCodingApp {
         crate::workspace::poll_lsp(&mut self.state);
         if self.state.canvas_mode() != CanvasMode::Classic || self.state.trace.is_some() {
             crate::workspace::refresh_relations(&mut self.state);
+        }
+        crate::trace::reach::refresh(&mut self.state);
+        if self.state.reach.is_loading() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         // Syntax trees parsed in the background: take in the finished ones.
         self.state.cst.poll(ctx, &self.state.node_store);

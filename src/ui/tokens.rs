@@ -18,6 +18,29 @@ pub fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
+/// The look of a callout: the box over the name at a call site of the trace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Callout {
+    /// The current call site, read from the step before on the trail.
+    Focus,
+    /// Another call site of the same perspective.
+    Member,
+    /// The current call site of the caller or dependency that was picked.
+    Relative,
+}
+
+impl Callout {
+    /// The fill and the stroke of the box.
+    pub fn colors(self) -> (Color32, Color32) {
+        let tokens = tokens();
+        match self {
+            Self::Focus => (with_alpha(tokens.focus, 18), with_alpha(tokens.focus, 140)),
+            Self::Member => (with_alpha(Color32::WHITE, 10), with_alpha(Color32::WHITE, 89)),
+            Self::Relative => (with_alpha(tokens.relative, 18), with_alpha(tokens.relative, 140)),
+        }
+    }
+}
+
 /// Every color token. Get the shared instance with [`tokens`].
 #[derive(Debug, Clone, Copy)]
 pub struct Tokens {

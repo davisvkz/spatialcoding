@@ -164,6 +164,18 @@ fn story_traces_chain_the_changed_scopes_that_use_each_other() {
     assert!(texts.iter().all(|(_, steps)| *steps == 2), "main() uses the two changed functions of util.rs: {texts:?}");
     app.get_by_label(&format!("STORY TRACES ({})", trails.len()));
     assert!(app.query_all_by_label_contains("2 steps").next().is_some());
+
+    // A story trace is read in the trace tray: its whole trail, at the last step.
+    assert!(app.app_state().trace.is_none());
+    let steps: Vec<String> = trails[0].steps.iter().map(|key| key.as_str().to_owned()).collect();
+    app.get_by_label(&format!("Open in trace: {}", trails[0].text())).click();
+    app.run();
+    let trace = app.app_state().trace.as_ref().expect("the tray is open");
+    let trail: Vec<String> = trace.frame().trail.iter().map(|step| step.key.as_str().to_owned()).collect();
+    assert_eq!(trail, steps);
+    assert_eq!(trace.primary().as_str(), steps[1]);
+    let state = spatialcoding::trace::actions::describe(app.app_state());
+    assert_eq!(state["call_site"]["index"], serde_json::json!(1), "the place where the first step uses the second");
 }
 
 #[test]

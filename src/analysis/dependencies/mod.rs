@@ -287,6 +287,17 @@ pub(crate) fn usage_occurrences(
     open: &OpenFiles,
     finder: &mut StatementFinder,
 ) -> Vec<UsageOccurrence> {
+    usage_occurrences_up_to(target, locations, open, finder, MAX_LINKS_PER_SYMBOL)
+}
+
+/// [`usage_occurrences`] with the most of them to keep given.
+pub(crate) fn usage_occurrences_up_to(
+    target: &Path,
+    locations: &[Location],
+    open: &OpenFiles,
+    finder: &mut StatementFinder,
+    most: usize,
+) -> Vec<UsageOccurrence> {
     let mut sorted: Vec<&Location> = locations.iter().collect();
     sorted.sort();
     // (source, span, is_import), in reference order per file
@@ -307,7 +318,7 @@ pub(crate) fn usage_occurrences(
     found
         .iter()
         .filter(|(source, _, is_import, _)| !is_import || !uses_outside_imports(source))
-        .take(MAX_LINKS_PER_SYMBOL)
+        .take(most)
         .map(|(source, span, _, range)| UsageOccurrence { source: source.to_path_buf(), span: *span, range: *range })
         .collect()
 }

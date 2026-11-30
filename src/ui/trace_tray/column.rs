@@ -14,10 +14,9 @@ use crate::highlight::syntect_hl::Highlighter;
 use crate::model::{Construct, ConstructKey, ConstructKind, Hue};
 use crate::trace::{DirGroup, Direction, Fold, Members, totals, visible_members};
 use crate::ui::icons;
-use crate::ui::tokens::{tokens, with_alpha};
+use crate::ui::tokens::{Callout, tokens, with_alpha};
 use crate::ui::widgets;
 
-const COLUMN_WIDTH: f32 = 340.0;
 const TRAIL_WIDTH: f32 = 150.0;
 const GUTTER_WIDTH: f32 = 96.0;
 
@@ -27,6 +26,7 @@ pub(super) fn columns(ui: &mut egui::Ui, view: &View, highlighter: &mut Highligh
     let callers = groups(view, Direction::Callers);
     let dependencies = groups(view, Direction::Dependencies);
     ribbon::clear(ui);
+    ui.data_mut(|data| data.insert_temp(egui::Id::new(super::CONTENT_HEIGHT), 0.0_f32));
     let scrolled = egui::ScrollArea::horizontal().id_salt("trace-columns").auto_shrink([false, false]).show(ui, |ui| {
         ui.horizontal_top(|ui| {
             ui.add_space(6.0);
@@ -36,13 +36,17 @@ pub(super) fn columns(ui: &mut egui::Ui, view: &View, highlighter: &mut Highligh
             match frame.direction {
                 Direction::Callers => {
                     connected_column(ui, view, highlighter, &callers, height, acts);
+                    divider(ui, view, height, acts);
                     gutter(ui, view, height, acts);
                     primary_column(ui, view, highlighter, (&callers, &dependencies), height, acts);
+                    divider(ui, view, height, acts);
                 }
                 Direction::Dependencies => {
                     primary_column(ui, view, highlighter, (&callers, &dependencies), height, acts);
+                    divider(ui, view, height, acts);
                     gutter(ui, view, height, acts);
                     connected_column(ui, view, highlighter, &dependencies, height, acts);
+                    divider(ui, view, height, acts);
                 }
             }
             for (index, step) in frame.trail.iter().enumerate().skip(frame.primary + 1) {
@@ -68,12 +72,30 @@ pub(super) fn columns(ui: &mut egui::Ui, view: &View, highlighter: &mut Highligh
 fn fixed(ui: &mut egui::Ui, id: impl std::hash::Hash, width: f32, height: f32, add: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(Vec2::new(width, height), Layout::top_down(egui::Align::Min), |ui| {
         ui.set_width(width);
-        egui::ScrollArea::vertical().id_salt(id).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
+        let shown = egui::ScrollArea::vertical().id_salt(id).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
             ui.set_width(width - 12.0);
             add(ui);
         });
+        // The tallest column is what the tray is fitted to.
+        ui.data_mut(|data| {
+            let tallest = data.get_temp_mut_or_default::<f32>(egui::Id::new(super::CONTENT_HEIGHT));
+            *tallest = tallest.max(shown.content_size.y);
+        });
     });
     ui.add_space(6.0);
+}
+
+/// The edge of a column, dragged to make both columns wider or narrower.
+fn divider(ui: &mut egui::Ui, view: &View, height: f32, acts: &mut Vec<Act>) {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(5.0, height), egui::Sense::drag());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Resize the trace columns"));
+    let response = response.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    if response.dragged() && response.drag_delta().x != 0.0 {
+        acts.push(Act::ColumnWidth(view.trace.column_width + response.drag_delta().x));
+    }
+    let strong = response.hovered() || response.dragged();
+    let color = if strong { tokens().relative } else { with_alpha(view.theme.text_muted, 50) };
+    ui.painter().line_segment([rect.center_top(), rect.center_bottom()], egui::Stroke::new(if strong { 2.0_f32 } else { 1.0_f32 }, color));
 }
 
 fn trail_step(ui: &mut egui::Ui, view: &View, index: usize, key: &ConstructKey, height: f32, acts: &mut Vec<Act>) {
@@ -107,24 +129,79 @@ fn signature_of(view: &View, construct: &Construct) -> RangeInclusive<usize> {
         .unwrap_or(construct.decl_line..=construct.decl_line)
 }
 
-/// The card of `key`, or `None` when its file is not open.
+/// The path and the text of the file that goes by `id`: an open file's node,
+/// or a closed file that was read.
+fn source_of<'a>(view: &'a View, id: u64) -> Option<(&'a std::path::Path, &'a str)> {
+    if let Some(file) = view.scene.closed_file(id) {
+        return Some((file.path.as_path(), &*file.text));
+    }
+    let node = view.state.node_store.get_file(id)?;
+    Some((node.path.as_path(), node.content.as_str()))
+}
+
+/// Why the closed files only show their imports, when that is so: no
+/// language server answers for the kind of file being traced.
+fn imports_only(view: &View) -> Option<String> {
+    use crate::analysis::lsp::manager::ServerStatus;
+    if view.scene.closed_count() == 0 {
+        return None;
+    }
+    let root = view.state.loaded_dir.as_deref()?;
+    let file = view.trace.primary().file_part();
+    let extension = std::path::Path::new(file).extension()?.to_string_lossy().into_owned();
+    let answering = crate::analysis::lsp::server_for(std::path::Path::new(file))
+        .is_some_and(|(server, _)| !matches!(view.state.lsp.manager.status(server, root), None | Some(ServerStatus::Failed(_))));
+    (!answering).then(|| format!("Closed files: imports only. No language server answers for .{extension}"))
+}
+
+/// A line that says what the list may be missing.
+fn notice(ui: &mut egui::Ui, text: &str) {
+    let warning = tokens().warning;
+    egui::Frame::NONE
+        .fill(with_alpha(warning, 26))
+        .stroke(egui::Stroke::new(1.0_f32, with_alpha(warning, 110)))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(text).size(10.5).color(warning)).wrap());
+        });
+}
+
+/// "in the 5 open files", and the closed ones when some were read.
+fn where_read(view: &View) -> String {
+    let open = plural(view.scene.file_count(), "open file", "open files");
+    match view.scene.closed_count() {
+        0 => format!("in the {open}"),
+        closed => format!("in the {open} and {}", plural(closed, "closed one", "closed ones")),
+    }
+}
+
+/// The card of `key`, or `None` when its file was not read.
 fn card_for<'a>(view: &'a View, key: &ConstructKey, fold: Fold, emphasized: bool) -> Option<Card<'a>> {
     let construct = view.scene.construct(key)?;
     let node_id = view.scene.node_of(key)?;
-    let node = view.state.node_store.get_file(node_id)?;
+    let (path, content) = source_of(view, node_id)?;
     let lines = construct.lines.start..=construct.lines.end;
     let count = construct.lines.end + 1 - construct.lines.start;
-    let marked = view
-        .sites
-        .get(view.trace.frame().call_site)
-        .filter(|site| site.node == node_id && lines.contains(&site.line))
-        .map(|site| site.line);
+    let current = view.sites.get(view.trace.frame().call_site).filter(|site| site.node == node_id && lines.contains(&site.line));
+    let marked = current.map(|site| site.line);
+    // The name at a call site, counted from the start of its line; a place
+    // known only by its line has no name to box.
+    let file = view.scene.file(key);
+    let name_of = |site: &crate::trace::CallSite| {
+        let line = file?.line_bytes(site.line);
+        (site.bytes != line && site.bytes.start >= line.start).then(|| (site.bytes.start - line.start, site.bytes.end - line.start))
+    };
+    // Read through a picked caller or dependency, the call site is the
+    // relative focus's; read from the step before, it is the trail's.
+    let look = if view.trace.frame().focus.is_some() { Callout::Relative } else { Callout::Focus };
+    let callout = current.and_then(name_of).map(|name| (name, look));
     let sites = view
         .sites
         .iter()
         .enumerate()
         .filter(|(_, site)| site.node == node_id && lines.contains(&site.line))
-        .map(|(place, site)| (place, site.line))
+        .map(|(place, site)| (place, site.line, name_of(site)))
         .collect();
     let body = if fold == Fold::Folded || construct.kind == ConstructKind::File {
         Body::Folded
@@ -135,11 +212,12 @@ fn card_for<'a>(view: &'a View, key: &ConstructKey, fold: Fold, emphasized: bool
         name: view.scene.name(key),
         kind: construct.kind,
         access: construct.access,
-        path: &node.path,
-        content: &node.content,
+        path,
+        content,
         signature: signature_of(view, construct),
         lines,
         marked,
+        callout,
         sites,
         body,
         emphasized,
@@ -152,11 +230,18 @@ fn primary_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter,
     let trace = view.trace;
     let frame = trace.frame();
     let primary = trace.primary();
-    fixed(ui, "trace-primary", COLUMN_WIDTH, height, |ui| {
+    fixed(ui, "trace-primary", view.trace.column_width, height, |ui| {
         breadcrumb(ui, view, primary, acts);
         let name = view.scene.name(primary);
         ui.label(RichText::new(format!("Exploring {name}")).strong().size(13.0));
-        if view.scene.node_of(primary).is_some() && ui.link(format!("go to {name} on the canvas")).clicked() {
+        if view.scene.is_closed(primary) {
+            ui.horizontal(|ui| {
+                widgets::chip(ui, "closed", muted(view)).on_hover_text("This file is not on the canvas: it was read from disk");
+                if ui.link(format!("Open {name} on the canvas")).clicked() {
+                    acts.push(Act::GoTo);
+                }
+            });
+        } else if view.scene.node_of(primary).is_some() && ui.link(format!("go to {name} on the canvas")).clicked() {
             acts.push(Act::GoTo);
         }
         ui.horizontal_wrapped(|ui| {
@@ -203,7 +288,7 @@ fn primary_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter,
             .unwrap_or(primary)
             .clone();
         for key in &shown {
-            let emphasized = key == primary || frame.scope.as_ref().is_some_and(|scope| view.scene.relations().is_within(scope, key));
+            let emphasized = key == primary || frame.scope.as_ref().is_some_and(|scope| view.scene.is_within(scope, key));
             match card_for(view, key, trace.options.traced, emphasized) {
                 Some(card) => {
                     let response = card::draw(ui, view.theme, highlighter, &card);
@@ -225,7 +310,7 @@ fn primary_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter,
 fn breadcrumb(ui: &mut egui::Ui, view: &View, primary: &ConstructKey, acts: &mut Vec<Act>) {
     let mut chain = vec![primary.clone()];
     let mut at = primary.clone();
-    while let Some(parent) = view.scene.relations().parent_of(&at) {
+    while let Some(parent) = view.scene.parent_of(&at) {
         if parent.as_str() == ConstructKey::ROOT {
             break;
         }
@@ -286,7 +371,7 @@ fn skeleton(ui: &mut egui::Ui) {
 fn connected_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter, groups: &[DirGroup], height: f32, acts: &mut Vec<Act>) {
     let frame = view.trace.frame();
     let callers = frame.direction == Direction::Callers;
-    fixed(ui, "trace-connected", COLUMN_WIDTH, height, |ui| {
+    fixed(ui, "trace-connected", view.trace.column_width, height, |ui| {
         let (calls, items) = totals(groups);
         let side = if callers { "CALLERS" } else { "DEPENDENCIES" };
         // Never "0" while the answers are still coming.
@@ -298,8 +383,11 @@ fn connected_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighte
             } else {
                 ui.add_space(8.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new(format!("No {} in the {} open files", if callers { "callers" } else { "dependencies" }, view.scene.file_count())).color(muted(view)));
+                    ui.label(RichText::new(format!("No {} {}", if callers { "callers" } else { "dependencies" }, where_read(view))).color(muted(view)));
                 });
+                for text in [imports_only(view), view.scene.left_out()].into_iter().flatten() {
+                    notice(ui, &text);
+                }
             }
             return;
         }
@@ -309,18 +397,13 @@ fn connected_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighte
             format!("{} to {}", plural(calls, "call", "calls"), plural(items, "dependency", "dependencies"))
         };
         ui.label(RichText::new(summary).strong().size(12.0));
-        ui.label(RichText::new(format!("in the {} open files", view.scene.file_count())).size(10.5).color(muted(view)));
+        ui.label(RichText::new(where_read(view)).size(10.5).color(muted(view)));
         if view.loading {
             // A partial answer: what is listed is real, and there may be more.
-            let warning = tokens().warning;
-            egui::Frame::NONE
-                .fill(with_alpha(warning, 26))
-                .stroke(egui::Stroke::new(1.0_f32, with_alpha(warning, 110)))
-                .corner_radius(4.0)
-                .inner_margin(egui::Margin::symmetric(6, 2))
-                .show(ui, |ui| {
-                    ui.label(RichText::new("Loading\u{2026} more may come").size(10.5).color(warning));
-                });
+            notice(ui, "Loading\u{2026} more may come");
+        }
+        for text in [imports_only(view), view.scene.left_out()].into_iter().flatten() {
+            notice(ui, &text);
         }
         ui.add_space(4.0);
         // A tree: directory, file, construct. A directory or a file folds.
@@ -379,6 +462,7 @@ fn item_row(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter, item:
     let selected = view.trace.frame().focus.as_ref() == Some(&item.key);
     let kind = view.scene.construct(&item.key).map_or(ConstructKind::Function, |c| c.kind);
     let name = view.scene.name(&item.key);
+    let closed = view.scene.is_closed(&item.key);
     let text = if item.calls > 0 { format!("{name} \u{b7} {}", plural(item.calls, "call", "calls")) } else { format!("{name} \u{b7} linked") };
     let response = ui
         .horizontal(|ui| {
@@ -386,7 +470,11 @@ fn item_row(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter, item:
             // The icon is in the color of the construct's kind, as its card.
             let color = view.scene.construct(&item.key).and_then(|c| c.hue).map_or(muted(view), |hue| scope_palette(hue).color);
             ui.label(icons::icon(icons::construct_icon(kind).unwrap_or(icons::FILE), 12.0).color(color));
-            ui.selectable_label(selected, text).on_hover_text(item.key.as_str())
+            let response = ui.selectable_label(selected, text).on_hover_text(item.key.as_str());
+            if closed {
+                widgets::chip(ui, "closed", muted(view)).on_hover_text("This file is not on the canvas: it was read from disk");
+            }
+            response
         })
         .inner;
     if response.double_clicked() {
@@ -404,6 +492,14 @@ fn item_row(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter, item:
             })
             .inner;
         ribbon::remember(ui, ribbon::FOCUSED_CARD, response.rect);
+        if closed {
+            ui.horizontal(|ui| {
+                ui.add_space(TREE_INDENT * 2.0 + 6.0);
+                if ui.link(format!("Open {name} on the canvas")).clicked() {
+                    acts.push(Act::Open(item.key.clone()));
+                }
+            });
+        }
         ui.add_space(4.0);
     }
 }

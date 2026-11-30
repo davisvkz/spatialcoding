@@ -223,6 +223,8 @@ pub fn sync(state: &mut AppState, root: &Path, compared: Option<(Option<String>,
 /// What a click asks for, done after drawing.
 enum Act {
     Select(ConstructKey),
+    /// Reads a story trace in the trace tray.
+    Trace(Vec<ConstructKey>),
     Isolate(Isolate),
 }
 
@@ -359,12 +361,21 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState) {
             if ui.add(egui::Button::new(RichText::new(text).monospace().size(10.5)).frame(false)).on_hover_text("Go to the first step").clicked() {
                 acts.push(Act::Select(trail.steps[0].clone()));
             }
+            let open = ui.add(egui::Button::new(RichText::new("Open in trace").size(10.5)).small()).on_hover_text("Read this trail in the trace tray, at its last step");
+            let label = format!("Open in trace: {}", trail.text());
+            open.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.clone()));
+            if open.clicked() {
+                acts.push(Act::Trace(trail.steps.clone()));
+            }
         });
     }
 
     for act in acts {
         match act {
             Act::Isolate(isolate) => state.structure.isolate = isolate,
+            Act::Trace(steps) => {
+                let _ = crate::trace::actions::open_trail(state, steps);
+            }
             Act::Select(key) => {
                 if let Some(change) = diff.get(&key).cloned() {
                     focus(state, &change);

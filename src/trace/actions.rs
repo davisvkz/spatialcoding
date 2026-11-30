@@ -11,9 +11,10 @@ use crate::workspace;
 
 type Outcome = Result<Value, String>;
 
-/// The tray's view of the open files.
+/// The tray's view of the open files and of the closed ones read so far.
 pub fn scene_of(state: &AppState) -> Scene<'_> {
     Scene::new(&state.relations, state.node_store.file_nodes.keys().filter_map(|&id| state.constructs.read(id).map(|constructs| (id, constructs))))
+        .with_reading(state.reach.reading())
 }
 
 /// Runs `f` with the tray and what it can see. `None` with the tray closed.
@@ -108,6 +109,12 @@ pub struct CanvasTrace {
     pub direction: Direction,
     /// File node and 0-based line of the current call site.
     pub site: Option<(u64, usize)>,
+    /// The bytes of the name at that call site, counted from the start of
+    /// its line: what the callout boxes. `None` when only the line is known.
+    pub site_name: Option<(usize, usize)>,
+    /// Whether the call site is read through a picked caller or dependency
+    /// (the relative focus) or from the step before on the trail.
+    pub relative: bool,
 }
 
 impl CanvasTrace {
@@ -144,7 +151,7 @@ pub fn on_canvas(state: &AppState) -> Option<CanvasTrace> {
     let scene = scene_of(state);
     let mark = |key: &ConstructKey| {
         let construct = scene.construct(key)?;
-        let node = scene.node_of(key)?;
+        let node = scene.open_node_of(key)?;
         let whole = matches!(construct.kind, crate::model::ConstructKind::File | crate::model::ConstructKind::Directory);
         Some(CanvasMark {
             node,
@@ -154,12 +161,19 @@ pub fn on_canvas(state: &AppState) -> Option<CanvasTrace> {
     };
     let frame = trace.frame();
     let places = sites(trace, &scene);
+    let place = places.get(frame.call_site.min(places.len().saturating_sub(1))).filter(|site| !super::reach::is_closed_id(site.node));
+    let site_name = place.and_then(|site| {
+        let line = scene.file(&site.from)?.line_bytes(site.line);
+        (site.bytes != line && site.bytes.start >= line.start).then(|| (site.bytes.start - line.start, site.bytes.end - line.start))
+    });
     Some(CanvasTrace {
         primary: mark(trace.primary()),
         connected: rows_of(trace, &scene).iter().filter_map(mark).collect(),
         focus: frame.focus.as_ref().and_then(mark),
         direction: trace.direction(),
-        site: places.get(frame.call_site.min(places.len().saturating_sub(1))).map(|site| (site.node, site.line)),
+        site: place.map(|site| (site.node, site.line)),
+        site_name,
+        relative: frame.focus.is_some(),
     })
 }
 
@@ -177,6 +191,7 @@ pub fn describe(state: &AppState) -> Value {
     let view = visible_members(&scene, frame, &trace.options);
     let places = sites(trace, &scene);
     let shown = connected(&scene, primary, frame.direction);
+    let closed: Vec<String> = rows(&shown).iter().filter(|key| scene.is_closed(key)).map(|key| key.as_str().to_owned()).collect();
     json!({
         "open": true,
         "primary": primary.as_str(),
@@ -190,8 +205,14 @@ pub fn describe(state: &AppState) -> Value {
         "members": { "shown": view.shown.len(), "total": view.total },
         "call_site": { "index": if places.is_empty() { 0 } else { frame.call_site + 1 }, "count": places.len() },
         "position": { "at": trace.position().0, "of": trace.position().1 },
+        "keys": if trace.keys { "tray" } else { "canvas" },
+        "height": trace.resize_to.unwrap_or(trace.height),
+        "column_width": trace.column_width,
         "files": scene.file_count(),
-        "loading": state.deps.is_waiting(),
+        "closed_files": scene.closed_count(),
+        "closed_rows": closed,
+        "left_out": scene.left_out(),
+        "loading": is_loading(state),
     })
 }
 
@@ -206,6 +227,70 @@ pub fn explore(state: &mut AppState, args: &Value) -> Outcome {
         None => selected_key(state).ok_or("select a file or a symbol first, or pass a key")?,
     };
     open(state, key, direction);
+    Ok(describe(state))
+}
+
+/// Opens the tray on a trail already walked, each step used by the one
+/// before it: `args.keys`, as a story trace of the structural diff gives them.
+pub fn explore_trail(state: &mut AppState, args: &Value) -> Outcome {
+    let keys: Vec<ConstructKey> =
+        args.get("keys").and_then(Value::as_array).map(|keys| keys.iter().filter_map(Value::as_str).map(ConstructKey::new).collect()).unwrap_or_default();
+    open_trail(state, keys)?;
+    Ok(describe(state))
+}
+
+/// Opens the tray on the trail `steps`, read at its last step.
+pub fn open_trail(state: &mut AppState, steps: Vec<ConstructKey>) -> Result<(), String> {
+    if steps.is_empty() {
+        return Err("a trail needs at least one step".into());
+    }
+    for key in &steps {
+        if let Some(node) = node_of(state, key) {
+            ensure_constructs(state, node);
+        }
+    }
+    match &mut state.trace {
+        Some(trace) => {
+            trace.explore_trail(steps);
+            if trace.tray == TrayMode::Minimized {
+                trace.tray = TrayMode::Docked;
+            }
+        }
+        None => state.trace = TraceState::with_trail(steps),
+    }
+    Ok(())
+}
+
+/// Space and Shift+Space: who the plain keys belong to, the canvas or the
+/// tray.
+pub fn give_keys(state: &mut AppState, to_tray: bool) -> Outcome {
+    require_open(state)?;
+    if let Some(trace) = &mut state.trace {
+        trace.keys = to_tray;
+    }
+    Ok(describe(state))
+}
+
+/// How far an arrow on the bar moves the top of the tray.
+pub const RESIZE_STEP: f32 = 40.0;
+
+/// Makes the docked tray `delta` taller (or shorter, when negative).
+pub fn resize(state: &mut AppState, delta: f32) -> Outcome {
+    require_open(state)?;
+    if let Some(trace) = &mut state.trace {
+        trace.tray = TrayMode::Docked;
+        trace.resize_to = Some((trace.resize_to.unwrap_or(trace.height) + delta).max(0.0));
+    }
+    Ok(describe(state))
+}
+
+/// Makes the docked tray as tall as `height`.
+pub fn resize_to(state: &mut AppState, height: f32) -> Outcome {
+    require_open(state)?;
+    if let Some(trace) = &mut state.trace {
+        trace.tray = TrayMode::Docked;
+        trace.resize_to = Some(height.max(0.0));
+    }
     Ok(describe(state))
 }
 
@@ -295,7 +380,10 @@ pub fn call_site(state: &mut AppState, delta: i64) -> Outcome {
     })
     .flatten();
     let (node, line) = place.ok_or("there are no call sites to go to")?;
-    workspace::pan_to_line(state, node, line);
+    // A place in a closed file is read in the tray: the canvas stays as it is.
+    if !super::reach::is_closed_id(node) {
+        workspace::pan_to_line(state, node, line);
+    }
     Ok(describe(state))
 }
 
@@ -306,8 +394,15 @@ pub fn go_to(state: &mut AppState, key: Option<ConstructKey>) -> Outcome {
         Some(key) => key,
         None => state.trace.as_ref().map(|trace| trace.primary().clone()).ok_or("the trace tray is not open")?,
     };
-    let node = node_of(state, &key).ok_or("that construct is not open on the canvas")?;
-    let line = scene_of(state).construct(&key).map_or(0, |construct| construct.decl_line);
+    let scene = scene_of(state);
+    let line = scene.construct(&key).map_or(0, |construct| construct.decl_line);
+    let closed = scene.node_of(&key).and_then(|id| scene.closed_file(id)).map(|file| file.path.clone());
+    let node = match (node_of(state, &key), closed) {
+        (Some(node), _) => node,
+        // Asking for a construct of a closed file opens the file.
+        (None, Some(path)) => workspace::open_file(state, &path),
+        (None, None) => return Err("that construct is not in a file that was read".into()),
+    };
     state.selection.select(node);
     workspace::pan_to_line(state, node, line);
     Ok(describe(state))
@@ -355,8 +450,17 @@ pub fn toggle_minimize(state: &mut AppState) -> Outcome {
     Ok(describe(state))
 }
 
+/// "Open on the canvas": the file of the picked caller or dependency, or
+/// else of the construct being traced, opened and shown.
+pub fn open_on_canvas(state: &mut AppState) -> Outcome {
+    require_open(state)?;
+    let key = state.trace.as_ref().map(|trace| trace.frame().focus.clone().unwrap_or_else(|| trace.primary().clone()));
+    go_to(state, key)
+}
+
 /// Whether the tray's columns can be trusted to be complete: false while the
-/// dependency indexer still waits for answers.
+/// dependency indexer still waits for answers or the closed files are being
+/// read.
 pub fn is_loading(state: &AppState) -> bool {
-    state.deps.is_waiting()
+    state.deps.is_waiting() || state.reach.is_loading()
 }

@@ -361,3 +361,43 @@ fn a_directory_is_traced_by_what_its_files_use_outside_of_it() {
     // Everything is in src: nothing crosses its border.
     assert!(connected(&scene, &key("src"), Direction::Callers).is_empty());
 }
+
+#[test]
+fn a_trail_and_the_history_stop_growing_and_drop_the_oldest() {
+    let mut state = TraceState::new(key("f0"), Direction::Dependencies);
+    for n in 1..=MAX_TRAIL + 5 {
+        state.select(Some(key(&format!("f{n}"))));
+        assert!(state.step_into());
+    }
+    let frame = state.frame();
+    assert_eq!(frame.trail.len(), MAX_TRAIL);
+    assert_eq!(frame.trail[0].key, key("f6"), "the first six steps were dropped");
+    assert_eq!(frame.trail[0].via, None, "the first step has nothing before it");
+    assert_eq!(frame.primary, MAX_TRAIL - 1);
+    assert_eq!(state.primary(), &key(&format!("f{}", MAX_TRAIL + 5)));
+
+    for n in 0..MAX_HISTORY + 20 {
+        state.explore(key(&format!("g{n}")), Direction::Callers);
+    }
+    assert_eq!(state.position(), (MAX_HISTORY, MAX_HISTORY));
+    assert!(state.go_back(), "the points that are kept can still be gone back to");
+}
+
+#[test]
+fn a_trail_given_whole_is_read_at_its_last_step_with_the_one_before_as_its_caller() {
+    assert!(TraceState::with_trail(Vec::new()).is_none());
+    let state = TraceState::with_trail(vec![key("src/run.rs::run()"), key("src/parse.rs::alpha()")]).unwrap();
+    assert_eq!(state.primary(), &key("src/parse.rs::alpha()"));
+    assert_eq!(state.frame().trail.len(), 2);
+    assert_eq!(state.perspective(), Some((key("src/run.rs::run()"), Direction::Callers)));
+    assert!(state.can_step_back() && !state.can_step_forward());
+    // The places between the two are the ones of their link.
+    let world = World::new();
+    let (other, direction) = state.perspective().unwrap();
+    assert_eq!(call_sites(&world.scene(), state.primary(), &other, direction).len(), 1);
+
+    let long: Vec<ConstructKey> = (0..MAX_TRAIL + 3).map(|n| key(&format!("f{n}"))).collect();
+    let state = TraceState::with_trail(long).unwrap();
+    assert_eq!(state.frame().trail.len(), MAX_TRAIL);
+    assert_eq!(state.frame().trail[0].via, None);
+}

@@ -45,6 +45,13 @@ pub enum LspRequest {
         text: String,
         position: Position,
     },
+    /// The files that define what is at each of `positions`.
+    Definitions {
+        path: PathBuf,
+        language_id: &'static str,
+        text: String,
+        positions: Vec<Position>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +59,7 @@ pub enum LspResponse {
     Symbols(Result<Vec<LspSymbol>, String>),
     References(Result<Vec<Location>, String>),
     SymbolGraph(Result<super::graph::SymbolGraph, String>),
+    Definitions(Result<Vec<PathBuf>, String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,6 +189,7 @@ fn failure(request: &LspRequest, err: String) -> LspResponse {
         LspRequest::Symbols { .. } => LspResponse::Symbols(Err(err)),
         LspRequest::References { .. } => LspResponse::References(Err(err)),
         LspRequest::SymbolGraph { .. } => LspResponse::SymbolGraph(Err(err)),
+        LspRequest::Definitions { .. } => LspResponse::Definitions(Err(err)),
     }
 }
 
@@ -266,6 +275,17 @@ fn run(client: &mut LspClient, request: &LspRequest) -> LspResponse {
             client
                 .sync_document(path, language_id, text)
                 .and_then(|_| client.symbol_graph(path, *position))
+                .map_err(|e| e.to_string()),
+        ),
+        LspRequest::Definitions {
+            path,
+            language_id,
+            text,
+            positions,
+        } => LspResponse::Definitions(
+            client
+                .sync_document(path, language_id, text)
+                .and_then(|_| client.definition_files(path, positions))
                 .map_err(|e| e.to_string()),
         ),
     }

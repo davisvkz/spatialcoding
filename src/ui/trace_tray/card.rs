@@ -13,7 +13,7 @@ use crate::highlight::syntect_hl::Highlighter;
 use crate::model::{Access, ConstructKind, Hue};
 use crate::ui::icons;
 use crate::ui::theme::Theme;
-use crate::ui::tokens::{tokens, with_alpha};
+use crate::ui::tokens::{Callout, tokens, with_alpha};
 
 const HEADER: f32 = 34.0;
 /// Width of the stripe along the left edge, as on the canvas at Code.
@@ -79,8 +79,12 @@ pub struct Card<'a> {
     pub signature: RangeInclusive<usize>,
     /// A line to mark (a call site), 0-based.
     pub marked: Option<usize>,
-    /// The other call sites in the card: which place each is, and its line.
-    pub sites: Vec<(usize, usize)>,
+    /// The bytes of the name the marked line's call site is at, counted from
+    /// the start of the line, and the look of its callout.
+    pub callout: Option<((usize, usize), Callout)>,
+    /// The call sites in the card: which place each is, its line and the
+    /// bytes of the name there, counted from the start of the line.
+    pub sites: Vec<Site>,
     pub body: Body,
     /// Drawn as the one the tray is about.
     pub emphasized: bool,
@@ -89,6 +93,10 @@ pub struct Card<'a> {
     /// The construct's key: what the card's own fold is remembered by.
     pub key: &'a str,
 }
+
+/// A call site in a card: which place it is, its line, and the bytes of
+/// the name there counted from the start of the line, when they are known.
+pub type Site = (usize, usize, Option<(usize, usize)>);
 
 /// Where the user's fold of one card is kept: it lasts while the app runs.
 fn fold_id(key: &str) -> egui::Id {
@@ -225,10 +233,10 @@ pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, car
                     painter.rect_filled(Rect::from_min_size(row_rect.min, Vec2::new(2.0, ROW)), 0.0, relative);
                     // Where the ribbon of the call site leaves from.
                     super::ribbon::remember(ui, super::ribbon::MARKED_LINE, row_rect);
-                } else if card.sites.iter().any(|(_, site)| site == line) {
+                } else if card.sites.iter().any(|(_, site, _)| site == line) {
                     painter.rect_filled(row_rect, 0.0, with_alpha(relative, 26));
                 }
-                for (place, _) in card.sites.iter().filter(|(_, site)| site == line) {
+                for (place, _, _) in card.sites.iter().filter(|(_, site, _)| site == line) {
                     super::ribbon::remember_site(ui, *place, row_rect);
                 }
                 painter.text(
@@ -242,6 +250,31 @@ pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, car
                     let clipped = painter.with_clip_rect(row_rect.shrink2(Vec2::new(2.0, 0.0)));
                     let galley = clipped.layout_job(line_job(spans, theme.text_primary));
                     clipped.galley(Pos2::new(text_left + 8.0, top + (ROW - galley.size().y) / 2.0), galley, Color32::WHITE);
+                    // The callouts: a box over the name at each call site of
+                    // the line, the current one in its own look.
+                    let text: String = spans.iter().map(|(_, text)| text.as_str()).collect();
+                    let width = |part: &str| clipped.layout_no_wrap(part.to_owned(), FontId::monospace(FONT), Color32::PLACEHOLDER).size().x;
+                    let boxed = |(start, end): (usize, usize)| {
+                        let left = text_left + 8.0 + width(text.get(..start)?);
+                        let name = width(text.get(start..end)?);
+                        (name > 0.0).then(|| Rect::from_min_max(Pos2::new(left - 2.0, top + 1.0), Pos2::new(left + name + 2.0, top + ROW - 1.0)))
+                    };
+                    let current = card.callout.filter(|_| card.marked == Some(*line));
+                    for (_, _, name) in card.sites.iter().filter(|(_, site, name)| site == line && current.is_none_or(|(at, _)| Some(at) != *name)) {
+                        if let Some(rect) = name.and_then(boxed) {
+                            let (fill, stroke) = Callout::Member.colors();
+                            clipped.rect(rect, 2.0, fill, Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
+                        }
+                    }
+                    if let Some((name, look)) = current
+                        && let Some(rect) = boxed(name)
+                    {
+                        let (fill, stroke) = look.colors();
+                        clipped.rect(rect, 2.0, fill, Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
+                        // Where the beam to the ribbon starts.
+                        super::ribbon::remember(ui, super::ribbon::CALLOUT, rect);
+                        ui.data_mut(|data| data.insert_temp(egui::Id::new(super::ribbon::CALLOUT_LOOK), look));
+                    }
                 }
             }
         }

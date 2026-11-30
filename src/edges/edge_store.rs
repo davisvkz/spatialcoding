@@ -353,6 +353,26 @@ impl EdgeStore {
         id
     }
 
+    /// Adds the edge of `link` between nodes `source` and `target`, with what
+    /// the link says of its statements, names, relationship and evidence.
+    pub fn add_link(&mut self, source: u64, target: u64, link: &crate::analysis::dependencies::DependencyLink) -> u64 {
+        let span = |(line, start_byte, end_byte): (usize, usize, usize)| NameSpan { line, start_byte, end_byte };
+        let id = self.add_full(
+            source,
+            target,
+            Some(link.label.clone()),
+            link.source_label.clone(),
+            Some(link.usage),
+            Some(link.definition),
+            link.name_span.map(span),
+            link.source_name_span.map(span),
+            link.kind,
+        );
+        self.set_relationship(id, link.relationship);
+        self.set_evidence(id, link.evidence);
+        id
+    }
+
     /// Highlight data per node: both ends of every edge that touches a node
     /// in `selected`, with kind labels and exact name spans at both ends.
     /// Sorted and deduplicated by (statement span, kind, name span).

@@ -200,6 +200,7 @@ impl LspPanelState {
                 _ => return Some(LspResponse::Symbols(result)),
             },
             LspResponse::References(result) => return Some(LspResponse::References(result)),
+            LspResponse::Definitions(result) => return Some(LspResponse::Definitions(result)),
         }
         None
     }

@@ -16,6 +16,11 @@ pub const PRIMARY_CARD: &str = "trace-ribbon-primary-card";
 /// The card the call site reaches when it is the focused caller or dependency's.
 pub const FOCUSED_CARD: &str = "trace-ribbon-focused-card";
 
+/// The callout of the current call site: the box over the name.
+pub const CALLOUT: &str = "trace-ribbon-callout";
+/// The look that callout was drawn in.
+pub const CALLOUT_LOOK: &str = "trace-ribbon-callout-look";
+
 /// The lines of the other call sites, by which place each is.
 const SITE_LINES: &str = "trace-ribbon-site-lines";
 /// The cards of the primary column, by the key of their construct.
@@ -36,9 +41,10 @@ fn key(name: &str) -> Id {
 /// Forgets what the previous frame recorded.
 pub fn clear(ui: &Ui) {
     ui.data_mut(|data| {
-        for name in [MARKED_LINE, PRIMARY_CARD, FOCUSED_CARD] {
+        for name in [MARKED_LINE, PRIMARY_CARD, FOCUSED_CARD, CALLOUT] {
             data.remove::<Rect>(key(name));
         }
+        data.remove::<crate::ui::tokens::Callout>(key(CALLOUT_LOOK));
         data.remove::<Vec<(usize, Rect)>>(key(SITE_LINES));
         data.remove::<Vec<(String, Rect)>>(key(CARDS));
     });
@@ -109,6 +115,21 @@ pub fn mesh(from: Rect, to: Rect, color: Color32) -> Option<(Mesh, [Vec<Pos2>; 2
     Some((mesh, [top, bottom]))
 }
 
+/// The ends of the beam that joins the callout box to the edge of its line
+/// on the side the ribbon to `to` leaves. `None` when the box already
+/// touches that edge or the ribbon has no side to leave from.
+pub fn beam(callout: Rect, line: Rect, to: Rect) -> Option<[Pos2; 2]> {
+    let y = callout.center().y;
+    let (from, edge) = if to.left() > line.right() {
+        (callout.right(), line.right())
+    } else if to.right() < line.left() {
+        (callout.left(), line.left())
+    } else {
+        return None;
+    };
+    ((edge - from).abs() > 1.0).then_some([Pos2::new(from, y), Pos2::new(edge, y)])
+}
+
 fn paint_band(painter: &Painter, from: Rect, to: Rect, alpha: u8) {
     let color = tokens().relative;
     let Some((mesh, [top, bottom])) = mesh(from, to, with_alpha(color, alpha)) else { return };
@@ -137,6 +158,13 @@ pub fn paint(ui: &Ui, painter: &Painter, clip: Rect, to_name: &str, current: usi
     }
     if let (Some(from), Some(to)) = (recall(ui, MARKED_LINE), reached) {
         paint_band(&painter, from, to, CURRENT_ALPHA);
+        // The beam: from the name to the edge of the line the ribbon leaves.
+        let look = ui.data(|data| data.get_temp::<crate::ui::tokens::Callout>(key(CALLOUT_LOOK)));
+        if let (Some(callout), Some(look)) = (recall(ui, CALLOUT), look)
+            && let Some(ends) = beam(callout, from, to)
+        {
+            painter.line_segment(ends, Stroke::new(1.0_f32, look.colors().1));
+        }
     }
 }
 
@@ -172,6 +200,16 @@ mod tests {
         assert_eq!(top.first().unwrap().x, 400.0);
         assert_eq!(top.last().unwrap().x, 300.0, "lands on the right edge of the card");
         assert_eq!((top.first().unwrap().y, top.last().unwrap().y), (100.0, 40.0));
+    }
+
+    #[test]
+    fn the_beam_runs_from_the_callout_to_the_edge_the_ribbon_leaves() {
+        let line = rect(0.0, 100.0, 200.0, 16.0);
+        let callout = rect(60.0, 101.0, 40.0, 14.0);
+        assert_eq!(beam(callout, line, rect(300.0, 40.0, 200.0, 120.0)), Some([Pos2::new(100.0, 108.0), Pos2::new(200.0, 108.0)]));
+        assert_eq!(beam(callout, line, rect(-300.0, 40.0, 200.0, 120.0)), Some([Pos2::new(60.0, 108.0), Pos2::new(0.0, 108.0)]));
+        assert_eq!(beam(callout, line, rect(50.0, 0.0, 100.0, 50.0)), None, "no ribbon, no beam");
+        assert_eq!(beam(rect(160.0, 101.0, 40.0, 14.0), line, rect(300.0, 40.0, 200.0, 120.0)), None, "already at the edge");
     }
 
     #[test]

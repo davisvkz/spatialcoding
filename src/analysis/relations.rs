@@ -247,6 +247,11 @@ impl RelationIndex {
         }
     }
 
+    /// Whether `key` is a construct of a file this index has read.
+    pub fn knows(&self, key: &ConstructKey) -> bool {
+        self.kinds.contains_key(key)
+    }
+
     /// Whether `key` is `container` or inside it.
     pub fn is_within(&self, key: &ConstructKey, container: &ConstructKey) -> bool {
         let mut at = Some(key.clone());

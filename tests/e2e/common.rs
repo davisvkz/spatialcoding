@@ -97,6 +97,9 @@ pub fn app_sized(size: Vec2, step_dt: f32) -> App {
         .with_step_dt(step_dt)
         .build_eframe(|cc| SpatialCodingApp::new(cc));
     harness.state_mut().state_mut().lsp.manager.set_launcher(fake_lsp::launcher());
+    // The closed files are read on the frame's thread, so that every run sees
+    // the same thing on the same frame.
+    harness.state_mut().state_mut().reach.inline = true;
     harness.run();
     harness
 }

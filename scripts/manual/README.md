@@ -31,6 +31,7 @@ scripts/manual/04-edges.sh python
 | `19-github.sh` | Repositório público do GitHub aberto sem clone: árvore pela API e texto de cada arquivo ao abrir (TASK-15); usa a rede | nenhuma | app vazio |
 | `20-ai-overlays.sh` | Overlays de IA: documentos em .spatialcoding/docs, links de construct e contorno de grupo (TASK-112) | `rust` + dois documentos | todos os arquivos + layout |
 | `21-structural-diff.sh` | Diff estrutural no painel Changes: escopos alterados, filtros, Before, Story traces e Isolate (TASK-111) | `showcase` | todos os arquivos + layout |
+| `22-trace-closed-files.sh` | Trace além dos arquivos abertos: chamadores e dependências fechados, callout, teclas, barra, colunas e story trace na bandeja (TASK-118 a 120) | `rust` | só `src/net/server.rs` |
 | `15-git-diff-watcher.sh` | Branch na barra, painel Changes, janela de diff e file watcher (TASK-14, TASK-18, TASK-13) | `showcase` | só a pasta (canvas vazio) |
 
 ## Fixtures

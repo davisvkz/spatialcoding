@@ -752,34 +752,57 @@ fn trace_commands(v: &mut Vec<Command>) {
     fn open(s: &AppState) -> bool {
         s.trace.is_some()
     }
+    /// The tray is open and the plain keys are its own.
+    fn keys(s: &AppState) -> bool {
+        s.trace.as_ref().is_some_and(|trace| trace.keys)
+    }
+    fn keys_on_canvas(s: &AppState) -> bool {
+        s.trace.as_ref().is_some_and(|trace| !trace.keys)
+    }
     v.push(
         cmd("trace:explore", "Trace: explore the selection", actions::explore)
             .group("Trace")
             .anchor("trace"),
     );
+    v.push(cmd("trace:exploreTrail", "Trace: explore a trail", actions::explore_trail).hidden());
+    v.push(
+        cmd("trace:keysToCanvas", "Trace: give the keys to the canvas", |s, _| actions::give_keys(s, false))
+            .group("Trace")
+            .keys(keys![Chord::new(Key::Space)])
+            .when(keys),
+    );
+    v.push(
+        cmd("trace:keysToTray", "Trace: take the keys back to the tray", |s, _| actions::give_keys(s, true))
+            .group("Trace")
+            .keys(keys![Chord::shift(Key::Space)])
+            .when(keys_on_canvas),
+    );
+    v.push(cmd("trace:taller", "Trace: make the tray taller", |s, _| actions::resize(s, actions::RESIZE_STEP)).when(open));
+    v.push(cmd("trace:shorter", "Trace: make the tray shorter", |s, _| actions::resize(s, -actions::RESIZE_STEP)).when(open));
     v.push(
         cmd("trace:callers", "Trace: callers", |s, _| actions::side(s, Direction::Callers))
             .group("Trace")
             .keys(keys![Chord::new(Key::H)])
-            .when(open),
+            .when(keys),
     );
     v.push(
         cmd("trace:dependencies", "Trace: dependencies", |s, _| actions::side(s, Direction::Dependencies))
             .group("Trace")
             .keys(keys![Chord::new(Key::L)])
-            .when(open),
+            .when(keys),
     );
-    v.push(cmd("trace:nextRow", "Trace: next row", |s, _| actions::move_row(s, 1)).group("Trace").keys(keys![Chord::new(Key::J)]).when(open));
-    v.push(cmd("trace:previousRow", "Trace: previous row", |s, _| actions::move_row(s, -1)).group("Trace").keys(keys![Chord::new(Key::K)]).when(open));
-    v.push(cmd("trace:stepIn", "Trace: follow the picked row", |s, _| actions::step_into(s)).group("Trace").keys(keys![Chord::new(Key::Enter)]).when(open));
-    v.push(cmd("trace:stepBack", "Trace: previous step of the trail", |s, _| actions::step_trail(s, false)).group("Trace").keys(keys![Chord::shift(Key::H)]).when(open));
-    v.push(cmd("trace:stepForward", "Trace: next step of the trail", |s, _| actions::step_trail(s, true)).group("Trace").keys(keys![Chord::shift(Key::L)]).when(open));
+    v.push(cmd("trace:nextRow", "Trace: next row", |s, _| actions::move_row(s, 1)).group("Trace").keys(keys![Chord::new(Key::J)]).when(keys));
+    v.push(cmd("trace:previousRow", "Trace: previous row", |s, _| actions::move_row(s, -1)).group("Trace").keys(keys![Chord::new(Key::K)]).when(keys));
+    v.push(cmd("trace:stepIn", "Trace: follow the picked row", |s, _| actions::step_into(s)).group("Trace").keys(keys![Chord::new(Key::Enter)]).when(keys));
+    v.push(cmd("trace:stepBack", "Trace: previous step of the trail", |s, _| actions::step_trail(s, false)).group("Trace").keys(keys![Chord::shift(Key::H)]).when(keys));
+    v.push(cmd("trace:stepForward", "Trace: next step of the trail", |s, _| actions::step_trail(s, true)).group("Trace").keys(keys![Chord::shift(Key::L)]).when(keys));
     v.push(cmd("trace:back", "Trace: back in the history", |s, _| actions::history(s, false)).group("Trace").keys(keys![Chord::alt(Key::ArrowLeft)]).when(open));
     v.push(cmd("trace:forward", "Trace: forward in the history", |s, _| actions::history(s, true)).group("Trace").keys(keys![Chord::alt(Key::ArrowRight)]).when(open));
     v.push(cmd("trace:widen", "Trace: read the construct that holds this one", |s, _| actions::widen(s, None)).when(open));
-    v.push(cmd("trace:nextCallSite", "Trace: next call site", |s, _| actions::call_site(s, 1)).group("Trace").keys(keys![Chord::new(Key::Period)]).when(open));
-    v.push(cmd("trace:previousCallSite", "Trace: previous call site", |s, _| actions::call_site(s, -1)).group("Trace").keys(keys![Chord::new(Key::Comma)]).when(open));
+    v.push(cmd("trace:nextCallSite", "Trace: next call site", |s, _| actions::call_site(s, 1)).group("Trace").keys(keys![Chord::new(Key::Period)]).when(keys));
+    v.push(cmd("trace:previousCallSite", "Trace: previous call site", |s, _| actions::call_site(s, -1)).group("Trace").keys(keys![Chord::new(Key::Comma)]).when(keys));
     v.push(cmd("trace:goTo", "Trace: go to the construct on the canvas", |s, _| actions::go_to(s, None)).when(open));
+    v.push(cmd("trace:openOnCanvas", "Trace: open the file on the canvas", |s, _| actions::open_on_canvas(s)).when(open));
     v.push(cmd("trace:clearFocus", "Trace: let go of the relative focus", |s, _| actions::clear_focus(s)).when(open));
     v.push(cmd("trace:toggleMaximize", "Trace: maximize or restore", |s, _| actions::toggle_maximize(s)).when(open));
     v.push(cmd("trace:minimize", "Trace: minimize or open", |s, _| actions::toggle_minimize(s)).when(open));

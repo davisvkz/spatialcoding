@@ -220,7 +220,7 @@ fn widening_reads_the_container_and_the_history_goes_back() {
 fn a_construct_with_no_relation_says_so_and_never_shows_a_bare_zero() {
     let mut w = world();
     explore(&mut w.app, "src/parse.rs::eps()", "callers");
-    assert!(shown(&w.app, "No callers in the 5 open files"));
+    assert!(shown(&w.app, "No callers in the 5 open files and 6 closed ones"), "the rest of the folder was read too");
     assert!(shown(&w.app, "Callers \u{b7} 0"), "settled, so zero is true");
 
     // While the indexer waits, an empty column is a column still loading.
@@ -231,7 +231,7 @@ fn a_construct_with_no_relation_says_so_and_never_shows_a_bare_zero() {
     app.step();
     assert!(app.app_state().deps.is_waiting(), "the servers have not answered yet");
     assert!(shown(&app, "Loading\u{2026}"), "waiting for the servers");
-    assert!(app.query_by_label("No callers in the 1 open files").is_none());
+    assert!(app.query_by_label("No callers in the 1 open file and 5 closed ones").is_none());
     assert!(!shown(&app, "Callers \u{b7} 0"), "an empty column that is still loading is not zero");
     assert!(shown(&app, "Callers \u{b7} \u{2026}"));
     // Once they answered, the same column says what it found.
@@ -492,4 +492,361 @@ fn the_call_site_is_joined_to_the_traced_card_by_a_ribbon() {
     press(&mut w.app, Key::Escape);
     press(&mut w.app, Key::Escape);
     let _ = (w.entry, w.types, w.boot);
+}
+
+/// Only `util.rs` is open: `main.rs`, which calls `hello`, is not.
+fn only_util() -> (App, Fixture, u64) {
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    let util = app.open(&fx.path("src/util.rs"));
+    (app, fx, util)
+}
+
+fn describe(app: &mut App) -> serde_json::Value {
+    spatialcoding::trace::actions::describe(app.app_state())
+}
+
+#[test]
+fn a_caller_in_a_closed_file_is_listed_read_and_followed_without_opening_it() {
+    let (mut app, _fx, util) = only_util();
+    explore(&mut app, "src/util.rs::hello()", "callers");
+    app.settle_edges();
+    let state = describe(&mut app);
+    assert_eq!(state["rows"], json!(["src/main.rs::main()"]), "the caller is in a file that is not open");
+    assert_eq!(state["closed_rows"], json!(["src/main.rs::main()"]));
+    assert_eq!((state["files"].as_u64(), state["loading"].as_bool()), (Some(1), Some(false)));
+    assert!(shown(&app, "in the 1 open file and 5 closed ones"));
+    assert!(shown(&app, "closed"), "the row says its file is closed");
+
+    // Picked, it shows its code and the place of the call, from disk.
+    press(&mut app, Key::J);
+    let state = describe(&mut app);
+    assert_eq!(state["focus"], json!("src/main.rs::main()"));
+    assert_eq!(state["call_site"], json!({ "index": 1, "count": 1 }));
+    assert!(shown(&app, "Open main on the canvas"));
+    // Going through the call sites opens nothing and leaves the canvas alone.
+    let before = (app.app_state().viewport.offset, app.app_state().node_store.file_nodes.len());
+    spatialcoding::commands::run(app.app_state_mut(), "trace:nextCallSite", &json!({})).unwrap();
+    app.run();
+    assert_eq!((app.app_state().viewport.offset, app.app_state().node_store.file_nodes.len()), before);
+
+    // Followed, the closed construct is the one being read: what it uses is
+    // the open file it came from.
+    press(&mut app, Key::Enter);
+    app.settle_edges();
+    let state = describe(&mut app);
+    assert_eq!(state["primary"], json!("src/main.rs::main()"));
+    assert!(shown(&app, "Exploring main"));
+    spatialcoding::commands::run(app.app_state_mut(), "trace:dependencies", &json!({})).unwrap();
+    app.settle_edges();
+    let state = describe(&mut app);
+    assert_eq!(state["rows"], json!(["src/util.rs::hello()"]));
+    assert_eq!(state["closed_rows"], json!([]));
+    assert_eq!(app.app_state().node_store.file_nodes.len(), 1, "reading a closed file does not open it");
+    assert!(app.app_state().node_store.get_file(util).is_some());
+}
+
+#[test]
+fn opening_a_closed_construct_on_the_canvas_opens_its_file_and_goes_there() {
+    let (mut app, fx, _util) = only_util();
+    explore(&mut app, "src/util.rs::hello()", "callers");
+    app.settle_edges();
+    press(&mut app, Key::J);
+    spatialcoding::commands::run(app.app_state_mut(), "trace:openOnCanvas", &json!({})).unwrap();
+    app.settle_edges();
+    let main = app.app_state().node_store.file_nodes.values().find(|node| node.path == fx.path("src/main.rs")).map(|node| node.id);
+    assert!(main.is_some(), "main.rs is on the canvas now");
+    assert_eq!(app.selected(), vec![main.unwrap()]);
+    let state = describe(&mut app);
+    assert_eq!(state["rows"], json!(["src/main.rs::main()"]), "the same caller, from the edges now");
+    assert_eq!(state["closed_rows"], json!([]));
+    assert_eq!(state["call_site"]["count"], json!(1), "not counted twice");
+}
+
+#[test]
+fn the_canvas_reads_the_same_edges_and_relations_with_the_closed_files_read() {
+    let mut w = world();
+    let before = (w.app.app_state().edge_store.len(), w.app.app_state().edge_store.revision());
+    explore(&mut w.app, "src/parse.rs", "callers");
+    w.app.settle_edges();
+    let relations = w.app.app_state().relations.len();
+    assert!(w.app.app_state().reach.reading().is_some(), "the folder was read");
+    assert_eq!((w.app.app_state().edge_store.len(), w.app.app_state().edge_store.revision()), before, "reading past the open files adds no edge");
+    spatialcoding::commands::run(w.app.app_state_mut(), "trace:close", &json!({})).unwrap();
+    w.app.run();
+    assert!(w.app.app_state().reach.reading().is_none(), "nothing is kept with the tray closed");
+    assert_eq!(w.app.app_state().relations.len(), relations);
+
+    // A closed caller has no mark on the canvas: only what is open has.
+    let (mut app, _fx, _util) = only_util();
+    explore(&mut app, "src/util.rs::hello()", "callers");
+    app.settle_edges();
+    let on_canvas = spatialcoding::trace::actions::on_canvas(app.app_state()).unwrap();
+    assert!(on_canvas.primary.is_some());
+    assert!(on_canvas.connected.is_empty() && on_canvas.site.is_none());
+}
+
+#[test]
+fn with_no_language_server_the_closed_files_show_their_imports_and_the_tray_says_so() {
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    app.app_state_mut().lsp.manager.set_launcher(std::sync::Arc::new(|_, _| Err("no server here".to_owned())));
+    app.open(&fx.path("web/a.ts"));
+    explore(&mut app, "web/a.ts", "callers");
+    app.settle_edges();
+    let state = describe(&mut app);
+    assert_eq!(state["rows"], json!(["web/app.ts"]), "the import was read from the syntax of the closed file");
+    assert_eq!(state["closed_rows"], json!(["web/app.ts"]));
+    assert!(shown(&app, "Closed files: imports only. No language server answers for .ts"));
+}
+
+#[test]
+fn the_column_is_loading_while_the_closed_files_are_being_read() {
+    let (mut app, _fx, _util) = only_util();
+    app.app_state_mut().reach.inline = false;
+    spatialcoding::commands::run(app.app_state_mut(), "trace:explore", &json!({ "key": "src/util.rs::hello()" })).unwrap();
+    app.step();
+    assert!(app.app_state().reach.is_loading(), "the folder is read away from the frame");
+    assert!(shown(&app, "Loading\u{2026}"));
+    assert!(!shown(&app, "Callers \u{b7} 0"), "not zero while the closed files are unread");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.app_state().reach.is_loading() || app.app_state().deps.is_waiting() {
+        assert!(std::time::Instant::now() < deadline, "timed out reading the closed files");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.step();
+    }
+    app.run();
+    assert_eq!(describe(&mut app)["rows"], json!(["src/main.rs::main()"]));
+    assert!(!shown(&app, "Loading\u{2026}"));
+}
+
+/// How many boxes and beams the frame has in the stroke of `look`.
+fn callouts(app: &App, look: spatialcoding::ui::tokens::Callout) -> (usize, usize) {
+    let stroke = look.colors().1;
+    let shapes = frame_shapes(app);
+    let boxes = shapes.iter().filter(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.stroke.color == stroke)).count();
+    let beams = shapes.iter().filter(|shape| matches!(shape, egui::Shape::LineSegment { stroke: line, .. } if line.color == stroke)).count();
+    (boxes, beams)
+}
+
+#[test]
+fn the_call_site_has_a_callout_over_its_name_with_a_beam_and_the_others_a_faint_one() {
+    use spatialcoding::trace::actions::on_canvas;
+    use spatialcoding::ui::tokens::Callout;
+
+    let mut w = world();
+    explore(&mut w.app, "src/parse.rs", "callers");
+    // Other things of the tray are drawn in these strokes too: count from here.
+    let (no_boxes, no_beams) = callouts(&w.app, Callout::Relative);
+    assert_eq!(no_boxes, 0, "no call site is read yet");
+    assert_eq!(on_canvas(w.app.app_state()).unwrap().site_name, None);
+    press(&mut w.app, Key::J);
+    press(&mut w.app, Key::J);
+    // run() is picked: its four calls are in its card, the first is current.
+    let (boxes, beams) = callouts(&w.app, Callout::Relative);
+    assert!(boxes >= 1 && beams > no_beams, "a box over the name and a beam to the ribbon: {boxes} boxes, {beams} beams");
+    assert_eq!(callouts(&w.app, Callout::Member).0, 3, "the other three call sites");
+    assert_eq!(callouts(&w.app, Callout::Focus).0, 0);
+    let marks = on_canvas(w.app.app_state()).unwrap();
+    assert_eq!((marks.site, marks.site_name, marks.relative), (Some((w.run, 3)), Some((11, 15)), true), "the canvas boxes the same name");
+
+    // The next call site moves the callout with it.
+    press(&mut w.app, Key::Period);
+    assert_eq!(on_canvas(w.app.app_state()).unwrap().site, Some((w.run, 4)));
+    assert_eq!(callouts(&w.app, Callout::Member).0, 3);
+
+    // Followed, run() is read from the step before: the callout is the trail's.
+    press(&mut w.app, Key::Enter);
+    let marks = on_canvas(w.app.app_state()).unwrap();
+    assert!(!marks.relative && marks.site_name.is_some());
+    assert!(callouts(&w.app, Callout::Focus).0 >= 1);
+    assert_eq!(callouts(&w.app, Callout::Relative).0, 0);
+}
+
+#[test]
+fn space_gives_the_keys_to_the_canvas_and_shift_space_takes_them_back() {
+    let mut w = world();
+    explore(&mut w.app, "src/parse.rs", "callers");
+    assert_eq!(describe(&mut w.app)["keys"], json!("tray"));
+    press(&mut w.app, Key::Space);
+    assert_eq!(describe(&mut w.app)["keys"], json!("canvas"));
+    assert!(shown(&w.app, "Keys: canvas"));
+    press(&mut w.app, Key::J);
+    assert_eq!(describe(&mut w.app)["focus"], json!(null), "j is not the tray's now");
+    w.app.press_key_modifiers(Modifiers::SHIFT, Key::Space);
+    w.app.step();
+    w.app.step();
+    assert_eq!(describe(&mut w.app)["keys"], json!("tray"));
+    assert!(!shown(&w.app, "Keys: canvas"));
+    press(&mut w.app, Key::J);
+    assert!(describe(&mut w.app)["focus"].is_string());
+}
+
+#[test]
+fn the_bar_resizes_the_tray_and_the_columns_are_dragged_wider() {
+    let mut w = world();
+    explore(&mut w.app, "src/parse.rs", "callers");
+    let height = |app: &App| trace(app).height;
+    let start = height(&w.app);
+    spatialcoding::commands::run(w.app.app_state_mut(), "trace:taller", &json!({})).unwrap();
+    w.app.run();
+    assert_eq!(height(&w.app), start + 40.0);
+    // With the bar focused the arrows do the same.
+    w.app.get_by_label("Trace tray bar").click();
+    w.app.run();
+    press(&mut w.app, Key::ArrowDown);
+    w.app.run();
+    assert_eq!(height(&w.app), start);
+    press(&mut w.app, Key::ArrowUp);
+    w.app.run();
+    assert_eq!(height(&w.app), start + 40.0);
+
+    // The edge of a column is dragged to make the columns wider.
+    assert_eq!(trace(&w.app).column_width, 340.0);
+    let edge = center_of(&w.app.query_all_by_label("Resize the trace columns").next().unwrap());
+    drag(&mut w.app, edge, edge + egui::vec2(60.0, 0.0));
+    let wide = trace(&w.app).column_width;
+    assert!((wide - 400.0).abs() <= 2.0, "60 points wider: {wide}");
+    let edge = center_of(&w.app.query_all_by_label("Resize the trace columns").next().unwrap());
+    drag(&mut w.app, edge, edge - egui::vec2(900.0, 0.0));
+    assert_eq!(trace(&w.app).column_width, 240.0, "never narrower than its least");
+}
+
+#[test]
+fn a_double_click_on_the_bar_fits_the_tray_to_its_content() {
+    // Frames of 1/60 s: both clicks of a double click are close enough.
+    let fx = fixture();
+    write_files(&fx);
+    let app = app_with_stepping(&fx, 1.0 / 60.0);
+    let mut w = world_on(fx, app);
+    explore(&mut w.app, "src/parse.rs", "callers");
+    for _ in 0..30 {
+        w.app.step();
+    }
+    let start = trace(&w.app).height;
+    let bar = center_of(&w.app.get_by_label("Trace tray bar"));
+    double_click_at(&mut w.app, bar);
+    let fitted = trace(&w.app).height;
+    assert_ne!(fitted, start, "the tray took the height of what it shows");
+    // What it shows is the same, so fitting again changes nothing.
+    double_click_at(&mut w.app, bar);
+    assert_eq!(trace(&w.app).height, fitted);
+}
+
+#[test]
+fn a_dependency_no_import_names_is_found_by_asking_where_the_names_are_defined() {
+    let fx = fixture();
+    // solo() calls hello() of util.rs with no `mod` and no `use`.
+    std::fs::write(fx.path("src/solo.rs"), "fn solo() {\n    hello();\n}\n").unwrap();
+    let mut app = app_with(&fx);
+    app.open(&fx.path("src/solo.rs"));
+    explore(&mut app, "src/solo.rs::solo()", "dependencies");
+    app.settle_edges();
+    let state = describe(&mut app);
+    assert_eq!(state["rows"], json!(["src/util.rs::hello()"]), "the language server said where hello is defined");
+    assert_eq!(state["closed_rows"], json!(["src/util.rs::hello()"]));
+    assert_eq!(state["loading"], json!(false));
+    assert_eq!(app.app_state().node_store.file_nodes.len(), 1);
+}
+
+fn center_of(node: &egui_kittest::kittest::Node<'_>) -> egui::Pos2 {
+    let bounds = node.raw_bounds().expect("the widget has bounds");
+    egui::pos2((bounds.x0 + bounds.x1) as f32 / 2.0, (bounds.y0 + bounds.y1) as f32 / 2.0)
+}
+
+/// One frame's worth of what keeps the tray up to date, without a window.
+fn tick(state: &mut spatialcoding::state::AppState) {
+    spatialcoding::workspace::poll_lsp(state);
+    spatialcoding::workspace::refresh_relations(state);
+    spatialcoding::trace::reach::refresh(state);
+}
+
+/// Ticks until the servers and the reading have been quiet for a while.
+fn settle(state: &mut spatialcoding::state::AppState, what: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1200);
+    let mut quiet = 0;
+    while quiet < 50 {
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        tick(state);
+        quiet = if spatialcoding::trace::actions::is_loading(state) { 0 } else { quiet + 1 };
+    }
+}
+
+fn run_command(state: &mut spatialcoding::state::AppState, id: &str, args: serde_json::Value) -> serde_json::Value {
+    spatialcoding::commands::run(state, id, &args).unwrap_or_else(|why| panic!("{id}: {why}"))
+}
+
+/// Picks `key` in the column and answers with the state.
+fn pick(state: &mut spatialcoding::state::AppState, key: &str) -> serde_json::Value {
+    let trace = state.trace.as_mut().expect("the tray is open");
+    trace.select(Some(spatialcoding::model::ConstructKey::new(key)));
+    spatialcoding::trace::actions::describe(state)
+}
+
+/// The replays of chapter 05 on the repository they were recorded on, with
+/// the real rust-analyzer and only the starting file on the canvas:
+/// `SPATIALCODING_FIXTURES=~/.cache/spatialcoding-fixtures cargo test --test e2e -- --ignored the_replays_on_ripgrep --nocapture`.
+#[test]
+#[ignore = "needs ripgrep at 9d738ad0c009 in SPATIALCODING_FIXTURES and rust-analyzer; takes minutes"]
+fn the_replays_on_ripgrep_with_only_the_starting_file_open() {
+    use spatialcoding::trace::actions::describe;
+
+    let fixtures = std::env::var_os("SPATIALCODING_FIXTURES").expect("SPATIALCODING_FIXTURES is not set");
+    let root = std::fs::canonicalize(std::path::Path::new(&fixtures).join("ripgrep@9d738ad0c009")).expect("the ripgrep checkout");
+    let mut state = spatialcoding::state::AppState { loaded_dir: Some(root.clone()), ..Default::default() };
+    const PARSE: &str = "crates/core/flags/parse.rs";
+    spatialcoding::workspace::open_file(&mut state, &root.join(PARSE));
+
+    // D10: the column is loading before it lists anything.
+    run_command(&mut state, "trace:explore", json!({ "key": PARSE, "direction": "callers" }));
+    tick(&mut state);
+    let first = describe(&state);
+    assert_eq!((first["loading"].as_bool(), first["rows"].as_array().map(Vec::len)), (Some(true), Some(0)), "the answers are still coming");
+    settle(&mut state, "the callers of parse.rs");
+
+    // D7: who uses parse.rs. Its callers are all in files that are not open.
+    let callers = describe(&state);
+    let rows: Vec<&str> = callers["rows"].as_array().unwrap().iter().filter_map(|row| row.as_str()).collect();
+    assert_eq!(callers["closed_rows"].as_array().unwrap().len(), rows.len());
+    assert!(rows.contains(&"crates/core/main.rs::run()") && rows.contains(&"crates/core/main.rs::main()"), "{rows:?}");
+    let main = pick(&mut state, "crates/core/main.rs::main()");
+    assert_eq!((&main["members"], &main["call_site"]), (&json!({ "shown": 1, "total": 46 }), &json!({ "index": 1, "count": 1 })), "main: 1 of 46 and 1/1, as recorded");
+    // The recording has 4 of 46 and 1/4 here: see decision-162.
+    let run = pick(&mut state, "crates/core/main.rs::run()");
+    assert_eq!((&run["members"], &run["call_site"]), (&json!({ "shown": 1, "total": 46 }), &json!({ "index": 1, "count": 5 })));
+
+    // What parse.rs uses: HiArgs, through the one member that names it.
+    run_command(&mut state, "trace:dependencies", json!({}));
+    settle(&mut state, "the dependencies of parse.rs");
+    const HIARGS: &str = "crates/core/flags/hiargs.rs::HiArgs";
+    let hiargs = pick(&mut state, HIARGS);
+    assert_eq!((&hiargs["members"], &hiargs["call_site"]), (&json!({ "shown": 1, "total": 46 }), &json!({ "index": 1, "count": 2 })), "HiArgs: 1 of 46 and 1/2, as recorded");
+    {
+        let scene = spatialcoding::trace::actions::scene_of(&state);
+        let trace = state.trace.as_ref().unwrap();
+        let shown = spatialcoding::trace::visible_members(&scene, trace.frame(), &trace.options).shown;
+        assert_eq!(shown.iter().map(|key| key.as_str()).collect::<Vec<_>>(), ["crates/core/flags/parse.rs::parse()"], "its only member is parse");
+    }
+    // Letting go of the focus shows every member that uses something again.
+    run_command(&mut state, "trace:nextCallSite", json!({}));
+    let released = run_command(&mut state, "trace:clearFocus", json!({}));
+    assert!(released["members"]["shown"].as_u64().unwrap() > 1 && released["focus"].is_null());
+
+    // D1: a trail of three steps through closed files, and back to the second.
+    pick(&mut state, HIARGS);
+    run_command(&mut state, "trace:stepIn", json!({}));
+    settle(&mut state, "what HiArgs uses");
+    let second = run_command(&mut state, "trace:nextCallSite", json!({}));
+    assert_eq!((second["primary"].as_str(), &second["call_site"]), (Some(HIARGS), &json!({ "index": 2, "count": 2 })), "read from parse.rs, the step before");
+    let next = second["rows"].as_array().unwrap().first().and_then(|row| row.as_str()).expect("HiArgs uses something").to_owned();
+    pick(&mut state, &next);
+    let third = run_command(&mut state, "trace:stepIn", json!({}));
+    assert_eq!(third["trail"], json!([PARSE, HIARGS, next]));
+    let back = run_command(&mut state, "trace:back", json!({}));
+    assert_eq!((back["primary"].as_str(), back["trail"].as_array().map(Vec::len)), (Some(HIARGS), Some(2)));
+    assert_eq!(back["call_site"], json!({ "index": 1, "count": back["call_site"]["count"] }), "the place it had when it was left: the picked row's first");
+
+    assert_eq!(state.node_store.file_nodes.len(), 1, "nothing else was opened");
+    println!("callers of parse.rs: {}; dependencies: {}; closed files read: {}", rows.len(), released["dependencies"], released["closed_files"]);
 }
