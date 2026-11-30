@@ -549,7 +549,7 @@ impl SpatialCodingApp {
         let visibility = crate::edges::edge_store::EdgeVisibility::new(
             &self.state.node_store, &self.state.edge_style,
         );
-        let ports = self.collect_ports(&visibility);
+        let ports = self.collect_ports(&visibility, canvas_rect);
         drop(part);
         // The web of dependencies lies below the nodes; the selection's edges
         // and highlighted backwards edges are drawn over them.
@@ -964,9 +964,12 @@ impl SpatialCodingApp {
         let zoom = self.state.viewport.zoom;
         let root = self.state.loaded_dir.clone().unwrap_or_default();
         let diff_color = crate::ui::tokens::tokens().diff_mod_hi;
-        let mut ids = store.all_folder_ids();
         // Outer folders first, so their labels claim space before nested ones.
-        ids.sort_by_key(|&id| (store.folder_depth(id, &root), id));
+        // The depth of a folder is read from its path once, not at every
+        // comparison of the sort and again for the fog.
+        let mut by_depth: Vec<(usize, u64)> = store.folder_nodes.keys().map(|&id| (store.folder_depth(id, &root), id)).collect();
+        by_depth.sort_unstable();
+        let ids: Vec<u64> = by_depth.iter().map(|&(_, id)| id).collect();
         let mut labels: Vec<(egui::Rect, String, f32, egui::Color32)> = Vec::new();
         // The files under each folder drawn as a card, found once per frame
         // by walking up from each file, not by asking every file per card.
@@ -977,7 +980,7 @@ impl SpatialCodingApp {
             .collect();
         let files_in = files_under_cards(store, &cards);
         let files_of = |id: u64| files_in.get(&id).map_or(&[][..], Vec::as_slice);
-        for id in ids {
+        for (depth, id) in by_depth {
             if hidden.contains(&id) {
                 continue;
             }
@@ -989,7 +992,7 @@ impl SpatialCodingApp {
                 && crate::folder_actions::folder_has_changes(&self.state, id);
             // Zoom Fog: deeper folders fade as the view zooms out.
             let fog = if settings.zoom_fog {
-                let depth = store.folder_depth(id, &root).max(1) as i32;
+                let depth = depth.max(1) as i32;
                 (zoom / 0.5).clamp(0.1, 1.0).powi(depth).max(0.08)
             } else {
                 1.0
@@ -1204,7 +1207,7 @@ impl SpatialCodingApp {
     }
 
     /// Ports of this frame, or none while they are off or nodes are blocks.
-    fn collect_ports(&self, visibility: &crate::edges::edge_store::EdgeVisibility) -> HashMap<u64, Vec<Port>> {
+    fn collect_ports(&self, visibility: &crate::edges::edge_store::EdgeVisibility, canvas_rect: egui::Rect) -> HashMap<u64, Vec<Port>> {
         let state = &self.state;
         if state.canvas_mode().is_overview() || state.canvas_mode() == CanvasMode::Module
             || !state.edge_style.show_ports
@@ -1212,17 +1215,19 @@ impl SpatialCodingApp {
         {
             return HashMap::new();
         }
-        let mut ports = ports::collect_visible_ports(
-            &state.edge_store,
-            &state.node_store,
-            &state.edge_style,
-            &state.selection,
-            (state.settings.node_width, state.settings.font_size),
-            visibility,
-        );
-        // Files hidden in a collapsed folder show no ports.
-        ports.retain(|&id, _| !state.node_store.view.hidden_files.contains(&id));
-        ports
+        // Only a node in view draws its ports and their rows (`draw_ports`,
+        // `draw_file_nodes`), and one hidden in a collapsed folder shows none.
+        let (width, font) = (state.settings.node_width, state.settings.font_size);
+        let visible_world = state.viewport.visible_world_rect(canvas_rect);
+        let hidden = &state.node_store.view.hidden_files;
+        let in_view: HashSet<u64> = state
+            .node_store
+            .file_nodes
+            .values()
+            .filter(|node| !hidden.contains(&node.id) && node.world_rect(width, font).intersects(visible_world))
+            .map(|node| node.id)
+            .collect();
+        ports::collect_visible_ports(&state.edge_store, &state.node_store, &state.edge_style, &state.selection, (width, font), visibility, Some(&in_view))
     }
 
     /// Port circles on the node borders, over the edge ends they collect.

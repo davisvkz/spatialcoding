@@ -194,14 +194,13 @@ pub fn edge_width_px(selected: bool, backwards: bool, zoom: f32) -> f32 {
 /// Folders between two files: the steps up from one's folder to the closest
 /// folder both share, plus the steps down to the other's.
 pub fn folder_distance(a: &Path, b: &Path) -> usize {
-    let dirs = |p: &Path| -> Vec<std::ffi::OsString> {
-        p.parent()
-            .map(|d| d.components().map(|c| c.as_os_str().to_owned()).collect())
-            .unwrap_or_default()
-    };
-    let (da, db) = (dirs(a), dirs(b));
-    let common = da.iter().zip(&db).take_while(|(x, y)| x == y).count();
-    (da.len() - common) + (db.len() - common)
+    // Counted on the paths as they are: this is asked of every edge drawn,
+    // on every frame, and used to copy every folder name of both paths.
+    fn dirs(path: &Path) -> std::path::Components<'_> {
+        path.parent().unwrap_or(Path::new("")).components()
+    }
+    let common = dirs(a).zip(dirs(b)).take_while(|(x, y)| x == y).count();
+    (dirs(a).count() - common) + (dirs(b).count() - common)
 }
 
 /// Opacity of an idle edge. Depth: 1 inside one folder, .5 up to two

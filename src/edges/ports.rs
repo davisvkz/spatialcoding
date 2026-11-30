@@ -79,6 +79,7 @@ pub fn collect_ports(
         selection,
         (node_width, font_size),
         &visibility,
+        None,
     )
 }
 
@@ -89,9 +90,21 @@ pub fn collect_visible_ports(
     selection: &Selection,
     dimensions: (f32, f32),
     visibility: &EdgeVisibility,
+    only: Option<&std::collections::HashSet<u64>>,
 ) -> HashMap<u64, Vec<Port>> {
-    let mut by_key: HashMap<(u64, usize, PortSide), Port> = HashMap::new();
+    // `only` names the nodes whose ports are wanted (the ones in view): an
+    // edge between two others is not looked at, and an end on another node
+    // is not a port here.
+    let wanted = |node: u64| only.is_none_or(|only| only.contains(&node));
+    // Every end of an edge that is a port, then the ends put in order: the
+    // ones of a node are together, by line and side, and the ones that share
+    // a port follow each other. This runs on every frame that draws code,
+    // and a map from (node, line, side) to the port was most of its time.
+    let mut met: Vec<(u64, usize, PortSide, PortKind, bool)> = Vec::with_capacity(edges.len() * 2);
     for edge in edges.all_edges() {
+        if !wanted(edge.source_node) && !wanted(edge.target_node) {
+            continue;
+        }
         let (Some(src), Some(tgt)) = (
             nodes.get_file(edge.source_node),
             nodes.get_file(edge.target_node),
@@ -108,7 +121,7 @@ pub fn collect_visible_ports(
             (tgt, edge.target_span, TARGET_SIDE, target_kind(edge)),
         ];
         for (node, span, side, kind) in ends {
-            if visibility.proxy(node.id).is_some() {
+            if !wanted(node.id) || visibility.proxy(node.id).is_some() {
                 continue;
             }
             let Some(span) = span else { continue };
@@ -116,24 +129,31 @@ pub fn collect_visible_ports(
             let Some(row) = node.anchor_row(span.start) else {
                 continue;
             };
-            let port = by_key.entry((node.id, row, side)).or_insert(Port {
-                line: row,
-                side,
-                kind,
-                emphasized,
-            });
-            if kind == PortKind::Import {
-                port.kind = PortKind::Import;
-            }
-            port.emphasized |= emphasized;
+            met.push((node.id, row, side, kind, emphasized));
         }
     }
+    met.sort_unstable_by_key(|&(node, row, side, _, _)| (node, row, side == PortSide::Right));
     let mut out: HashMap<u64, Vec<Port>> = HashMap::new();
-    for ((node, _, _), port) in by_key {
-        out.entry(node).or_default().push(port);
+    let mut of_node: Option<(u64, Vec<Port>)> = None;
+    for (node, row, side, kind, emphasized) in met {
+        if of_node.as_ref().is_none_or(|(current, _)| *current != node)
+            && let Some((done, ports)) = of_node.replace((node, Vec::new()))
+        {
+            out.insert(done, ports);
+        }
+        let ports = &mut of_node.as_mut().expect("set above").1;
+        match ports.last_mut() {
+            Some(port) if port.line == row && port.side == side => {
+                if kind == PortKind::Import {
+                    port.kind = PortKind::Import;
+                }
+                port.emphasized |= emphasized;
+            }
+            _ => ports.push(Port { line: row, side, kind, emphasized }),
+        }
     }
-    for ports in out.values_mut() {
-        ports.sort_by_key(|p| (p.line, p.side == PortSide::Right));
+    if let Some((done, ports)) = of_node {
+        out.insert(done, ports);
     }
     out
 }
@@ -206,6 +226,38 @@ mod tests {
                 emphasized: false
             }]
         );
+    }
+
+    /// The canvas asks only for the nodes in view: each has the ports it has
+    /// when every node is asked for, in order, and the others have none.
+    #[test]
+    fn the_ports_of_the_nodes_asked_for_are_the_ones_they_have_among_all() {
+        let mut nodes = NodeStore::default();
+        let content = "x\n".repeat(12);
+        let ids: Vec<u64> = (0..5).map(|n| nodes.add_file(format!("f{n}.ts").into(), content.clone(), egui::pos2(n as f32 * 300.0, 0.0))).collect();
+        let mut edges = EdgeStore::default();
+        for (n, &from) in ids.iter().enumerate() {
+            for step in [1, 2, 3] {
+                let to = ids[(n + step) % ids.len()];
+                // Lines repeat, so several edges share a port.
+                let id = edges.add_spanned(from, to, Some("fn".into()), line((n + step) % 4), line(step * 2), name(step * 2));
+                if step == 2 {
+                    edges.set_relationship(id, RelationshipType::Imports);
+                }
+            }
+        }
+        let config = EdgeStyleConfig::default();
+        let selection = Selection::default();
+        let visibility = EdgeVisibility::new(&nodes, &config);
+        let all = collect_visible_ports(&edges, &nodes, &config, &selection, (WIDTH, FONT), &visibility, None);
+        assert_eq!(all.len(), 5);
+        assert!(all.values().all(|ports| ports.len() >= 4 && ports.windows(2).all(|w| (w[0].line, w[0].side == PortSide::Right) < (w[1].line, w[1].side == PortSide::Right))), "by line, the left side first, none twice: {all:?}");
+        let only: std::collections::HashSet<u64> = [ids[1], ids[4]].into();
+        let some = collect_visible_ports(&edges, &nodes, &config, &selection, (WIDTH, FONT), &visibility, Some(&only));
+        assert_eq!(some.len(), 2);
+        assert_eq!((&some[&ids[1]], &some[&ids[4]]), (&all[&ids[1]], &all[&ids[4]]));
+        let none = collect_visible_ports(&edges, &nodes, &config, &selection, (WIDTH, FONT), &visibility, Some(&Default::default()));
+        assert!(none.is_empty());
     }
 
     #[test]
