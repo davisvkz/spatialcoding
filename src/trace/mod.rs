@@ -400,12 +400,14 @@ pub struct Scene<'a> {
     /// By the key of the file.
     files: HashMap<String, (u64, Arc<FileConstructs>)>,
     open: usize,
+    /// The text of the open files, by node, when the scene was given it.
+    texts: HashMap<u64, &'a str>,
 }
 
 impl<'a> Scene<'a> {
     pub fn new(relations: &'a RelationIndex, files: impl IntoIterator<Item = (u64, Arc<FileConstructs>)>) -> Self {
         let files: HashMap<_, _> = files.into_iter().map(|(node, constructs)| (constructs.file().key.as_str().to_owned(), (node, constructs))).collect();
-        Self { relations, beyond: None, open: files.len(), files }
+        Self { relations, beyond: None, open: files.len(), files, texts: HashMap::new() }
     }
 
     /// Also reads the closed files of `reading`. A file that has been opened
@@ -417,6 +419,18 @@ impl<'a> Scene<'a> {
         }
         self.beyond = Some(reading);
         self
+    }
+
+    /// Also knows the text of the open files, so that the names of one path
+    /// (`Enum::Variant`) are read as one place.
+    pub fn with_texts(mut self, texts: impl IntoIterator<Item = (u64, &'a str)>) -> Self {
+        self.texts = texts.into_iter().collect();
+        self
+    }
+
+    /// The text of the file that goes by `node`, open or closed.
+    fn text_of(&self, node: u64) -> Option<&'a str> {
+        self.texts.get(&node).copied().or_else(|| self.closed_file(node).map(|file| &*file.text))
     }
 
     /// How many open files the tray reads from.
@@ -752,7 +766,32 @@ pub fn call_sites(scene: &Scene, primary: &ConstructKey, other: &ConstructKey, d
         }
     }
     out.sort_by(|a, b| (a.from.file_part(), a.line, a.bytes.start).cmp(&(b.from.file_part(), b.line, b.bytes.start)));
-    out
+    // The names of one path (`ParseResult::Err`, `parse.alpha`) are one
+    // place: the place of the last name, which is the most exact, over the
+    // whole path.
+    let mut merged: Vec<CallSite> = Vec::with_capacity(out.len());
+    for site in out {
+        let joined = merged.last().is_some_and(|before| {
+            before.node == site.node
+                && before.line == site.line
+                && before.bytes.end <= site.bytes.start
+                && scene.text_of(site.node).and_then(|text| text.get(before.bytes.end..site.bytes.start)).is_some_and(|between| matches!(between, "::" | "."))
+        });
+        match merged.last_mut() {
+            Some(before) if joined => {
+                before.bytes.end = site.bytes.end;
+                before.to = site.to;
+            }
+            _ => merged.push(site),
+        }
+    }
+    // An import is a place only when the caller has no other: the statement
+    // that brings a name in is not a use of it.
+    let is_import = |site: &CallSite| scene.construct(&site.from).is_some_and(|construct| construct.kind == ConstructKind::Import);
+    if merged.iter().any(|site| !is_import(site)) {
+        merged.retain(|site| !is_import(site));
+    }
+    merged
 }
 
 /// How many callers and dependencies `primary` has, for the buttons that open

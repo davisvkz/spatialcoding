@@ -75,6 +75,15 @@ A box over the exact name at the call site, in three looks, with a beam to the e
 - `src/ui/trace_tray/column.rs::divider()`
 - `src/commands/registry.rs::trace_commands()`
 
+## Enum variants and what a call site is
+
+A variant is a symbol the indexer asks about, so a use of `Enum::Variant` touches the variant. The names of one path are one call site and an import counts only when it is the caller's only place: on ripgrep `run` now reads 4 of 46 and 1/4, as recorded.
+
+- `src/analysis/lsp/mod.rs::SymbolKind`
+- `src/analysis/dependencies/mod.rs::pick_symbols()`
+- `src/trace/mod.rs::call_sites()`
+- `src/trace/mod.rs::impl Scene<'a>::with_texts()`
+
 ## Tests
 
 The e2e harness reads the closed files on the frame so every run sees the same thing; the ripgrep test is ignored and needs the fixture and rust-analyzer.

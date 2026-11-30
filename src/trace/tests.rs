@@ -401,3 +401,53 @@ fn a_trail_given_whole_is_read_at_its_last_step_with_the_one_before_as_its_calle
     assert_eq!(state.frame().trail.len(), MAX_TRAIL);
     assert_eq!(state.frame().trail[0].via, None);
 }
+
+#[test]
+fn the_names_of_one_path_are_one_place_and_an_import_is_a_place_only_when_alone() {
+    const ENUM: &str = "pub enum E {\n    V,\n}\n";
+    const USER: &str = "fn f() {\n    use crate::a::E;\n    E::V;\n    g(E, E);\n}\n";
+    let files = vec![(1, file("src/a.rs", ENUM)), (2, file("src/b.rs", USER))];
+    // `from_line`, the bytes of the name there, and the line of what is named.
+    let edge = |store: &mut EdgeStore, line: usize, cols: (usize, usize), to_line: usize, to_cols: (usize, usize)| {
+        store.add_full(
+            2,
+            1,
+            Some("enum".into()),
+            Some("function".into()),
+            Some(LineSpan { start: line, end: line }),
+            Some(LineSpan { start: to_line, end: to_line }),
+            Some(NameSpan { line: to_line, start_byte: to_cols.0, end_byte: to_cols.1 }),
+            Some(NameSpan { line, start_byte: cols.0, end_byte: cols.1 }),
+            EdgeKind::Direct,
+        );
+    };
+    let build = |with_uses: bool| {
+        let mut store = EdgeStore::default();
+        edge(&mut store, 1, (18, 19), 0, (9, 10));
+        if with_uses {
+            edge(&mut store, 2, (4, 5), 0, (9, 10));
+            edge(&mut store, 2, (7, 8), 1, (4, 5));
+            edge(&mut store, 3, (6, 7), 0, (9, 10));
+            edge(&mut store, 3, (9, 10), 0, (9, 10));
+        }
+        let lookup = files.clone();
+        RelationIndex::build(store.all_edges(), &move |id| lookup.iter().find(|(node, _)| *node == id).map(|(_, f)| f.clone()))
+    };
+    let (primary, caller) = (key("src/a.rs"), key("src/b.rs::f()"));
+    let index = build(true);
+    let scene = Scene::new(&index, files.clone()).with_texts([(1, ENUM), (2, USER)]);
+    let sites = call_sites(&scene, &primary, &caller, Direction::Callers);
+    let read: Vec<(usize, &str, &str)> = sites.iter().map(|site| (site.line, &USER[site.bytes.clone()], site.to.as_str())).collect();
+    assert_eq!(read, [(2, "E::V", "src/a.rs::E::V"), (3, "E", "src/a.rs::E"), (3, "E", "src/a.rs::E")], "the path is one place, the import none");
+    // The enum and its variant are both touched by f().
+    let members = touched(&scene, &primary, Direction::Callers, Some(&caller));
+    assert_eq!(members.len(), 2);
+    // Without the texts the two names of the path cannot be told to be one.
+    assert_eq!(call_sites(&Scene::new(&index, files.clone()), &primary, &caller, Direction::Callers).len(), 4);
+
+    // With nothing but the import, the import is the place.
+    let index = build(false);
+    let scene = Scene::new(&index, files.clone()).with_texts([(1, ENUM), (2, USER)]);
+    let sites = call_sites(&scene, &primary, &caller, Direction::Callers);
+    assert_eq!(sites.iter().map(|site| site.line).collect::<Vec<_>>(), [1]);
+}

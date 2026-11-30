@@ -15,6 +15,7 @@ type Outcome = Result<Value, String>;
 pub fn scene_of(state: &AppState) -> Scene<'_> {
     Scene::new(&state.relations, state.node_store.file_nodes.keys().filter_map(|&id| state.constructs.read(id).map(|constructs| (id, constructs))))
         .with_reading(state.reach.reading())
+        .with_texts(state.node_store.file_nodes.values().map(|node| (node.id, node.content.as_str())))
 }
 
 /// Runs `f` with the tray and what it can see. `None` with the tray closed.

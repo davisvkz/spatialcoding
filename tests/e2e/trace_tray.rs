@@ -812,9 +812,10 @@ fn the_replays_on_ripgrep_with_only_the_starting_file_open() {
     assert!(rows.contains(&"crates/core/main.rs::run()") && rows.contains(&"crates/core/main.rs::main()"), "{rows:?}");
     let main = pick(&mut state, "crates/core/main.rs::main()");
     assert_eq!((&main["members"], &main["call_site"]), (&json!({ "shown": 1, "total": 46 }), &json!({ "index": 1, "count": 1 })), "main: 1 of 46 and 1/1, as recorded");
-    // The recording has 4 of 46 and 1/4 here: see decision-162.
+    // run() names ParseResult in its signature and matches its three
+    // variants: the enum and each variant are touched, in four places.
     let run = pick(&mut state, "crates/core/main.rs::run()");
-    assert_eq!((&run["members"], &run["call_site"]), (&json!({ "shown": 1, "total": 46 }), &json!({ "index": 1, "count": 5 })));
+    assert_eq!((&run["members"], &run["call_site"]), (&json!({ "shown": 4, "total": 46 }), &json!({ "index": 1, "count": 4 })), "run: 4 of 46 and 1/4, as recorded");
 
     // What parse.rs uses: HiArgs, through the one member that names it.
     run_command(&mut state, "trace:dependencies", json!({}));

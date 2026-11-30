@@ -83,8 +83,8 @@ pub enum LinkEvidence {
 
 /// The symbols whose references become edges: every top-level symbol except
 /// containers without a name of their own (rust-analyzer's `impl` blocks), and
-/// the members of top-level types (methods, nested types), never their fields
-/// or a function's locals.
+/// the members of top-level types (methods, nested types, the variants of an
+/// enum), never their fields or a function's locals.
 pub fn pick_symbols(symbols: &[LspSymbol]) -> Vec<&LspSymbol> {
     let mut out = Vec::new();
     for symbol in symbols {
@@ -356,10 +356,14 @@ mod tests {
                 vec![symbol("new", SymbolKind::Method, vec![]), symbol("greet", SymbolKind::Method, vec![])],
             ),
             symbol("run", SymbolKind::Function, vec![symbol("local", SymbolKind::Variable, vec![])]),
-            symbol("Kind", SymbolKind::Enum, vec![symbol("A", SymbolKind::Field, vec![])]),
+            symbol("Kind", SymbolKind::Enum, vec![symbol("A", SymbolKind::EnumMember, vec![])]),
         ];
         let names: Vec<&str> = pick_symbols(&symbols).iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["Client", "new", "greet", "run", "Kind"]);
+        assert_eq!(names, ["Client", "new", "greet", "run", "Kind", "A"], "a variant is picked, a field is not");
+        // LSP's EnumMember (22) is a variant; its Property and Field are fields.
+        assert_eq!(SymbolKind::from_lsp(22), SymbolKind::EnumMember);
+        assert_eq!((SymbolKind::from_lsp(7), SymbolKind::from_lsp(8)), (SymbolKind::Field, SymbolKind::Field));
+        assert_eq!(SymbolKind::EnumMember.label(), "variant");
     }
 
     #[test]
