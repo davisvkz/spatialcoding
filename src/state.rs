@@ -134,6 +134,8 @@ pub struct AppState {
     /// canvas), set every frame for the commands that act under the mouse.
     pub canvas_rect: egui::Rect,
     pub hover_screen: Option<egui::Pos2>,
+    /// The legend of the semantic levels is open on the canvas.
+    pub legend_open: bool,
     /// What the app shell must do for a command (native dialogs).
     pub pending_app_actions: Vec<crate::commands::AppAction>,
     /// Docs window (Ctrl+Shift+/) and Zoom Levels panel (Shift+V).
@@ -582,6 +584,7 @@ impl Default for AppState {
             workspace_index_cache: Default::default(),
             canvas_rect: egui::Rect::ZERO,
             hover_screen: None,
+            legend_open: false,
             pending_app_actions: Vec::new(),
             show_docs: false,
             show_zoom_levels: false,

@@ -1,5 +1,5 @@
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::analysis::dependencies::LineSpan;
 use crate::canvas::viewport::Viewport;
@@ -37,7 +37,75 @@ pub struct WireContext {
     pub cycles: HashSet<u64>,
     /// How many edges there are, to thin the stroke when there are very many.
     pub wire_count: usize,
+    /// The card or file the pointer is on: its wires are lit.
+    pub focus: Option<WireFocus>,
+    /// Where the pointer is on the canvas, to find the wire under it.
+    pub pointer: Option<Pos2>,
+    /// The ends of the path being traced, drawn in gold over everything.
+    pub trace: Vec<(WireFocus, WireFocus)>,
 }
+
+/// A file, or the lines of one of its cards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WireFocus {
+    pub node: u64,
+    /// First and last line of the card; `None` for the whole file.
+    pub lines: Option<(usize, usize)>,
+}
+
+impl WireFocus {
+    /// Whether an edge end at `span` of `node` is inside it.
+    pub fn holds(&self, node: u64, span: Option<LineSpan>) -> bool {
+        self.node == node
+            && match (self.lines, span) {
+                (None, _) => true,
+                (Some((first, last)), Some(span)) => (first..=last).contains(&span.start),
+                (Some(_), None) => false,
+            }
+    }
+}
+
+/// The wire under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WireHover {
+    pub source_node: u64,
+    pub target_node: u64,
+    /// How many edges the wire stands for.
+    pub count: usize,
+}
+
+/// A wire of a semantic level before it is painted: the edges that join the
+/// same two points are one of these, with a count.
+struct WireJob {
+    src: Pos2,
+    tgt: Pos2,
+    src_dir: f32,
+    tgt_dir: f32,
+    /// Room on each side of the end to spread the wires that share it.
+    src_room: f32,
+    tgt_room: f32,
+    /// Part of the selection (or a highlighted change).
+    connected: bool,
+    /// Something is selected and this is not part of it.
+    lowlight: bool,
+    /// Touches the card under the pointer.
+    focused: bool,
+    /// On the path being traced.
+    traced: bool,
+    cycle: bool,
+    override_color: Option<Color32>,
+    count: usize,
+    source_node: u64,
+    target_node: u64,
+    /// Where the name of the definition is, for the labels.
+    name: Option<NameSpan>,
+}
+
+/// How strong a wire is when nothing asks for it: the web is quiet until a
+/// card is pointed at or selected.
+const IDLE_STRENGTH: u8 = 170;
+/// A wire off the selection.
+const LOWLIGHT_STRENGTH: u8 = 128;
 
 /// An edge end after collapse routing: a shown file or a collapsed folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -79,10 +147,11 @@ pub fn draw_edges(
     visibility: &EdgeVisibility,
     collapse: &CollapseRouting,
     layer: EdgeLayer,
-) {
+) -> Option<WireHover> {
     let clip = painter.clip_rect();
     let zoom = viewport.zoom;
     let mut arrows: Vec<ArrowJob> = Vec::new();
+    let mut jobs: Vec<WireJob> = Vec::new();
     let lod = LodLevel::from_zoom(zoom);
     let min_len_px = config.hide_short_pct * MIN_VISIBLE_LEN_PX;
     let nothing_selected = selection.count() == 0 && selection.symbols().is_empty();
@@ -146,6 +215,10 @@ pub fn draw_edges(
             let tgt_glyphs = glyph_ends && tgt_proxy.is_none();
             let projection = |rect, side| box_anchor(rect, side).0;
 
+            // The room at each end to spread the wires that share it: half
+            // the side of the card or of the folder, none on a word of code.
+            let side_room = |rect: Rect| (rect.height() * 0.5 - 3.0).max(0.0);
+            let (mut src_room, mut tgt_room) = (0.0, 0.0);
             let src_screen = edge
                 .source_name_span
                 .filter(|_| src_glyphs)
@@ -156,9 +229,17 @@ pub fn draw_edges(
                         .is_none()
                         .then(|| projected_rect(src, edge.source_span))
                         .flatten()
-                        .map(|rect| projection(rect, SOURCE_SIDE))
+                        .map(|rect| {
+                            src_room = side_room(rect);
+                            projection(rect, SOURCE_SIDE)
+                        })
                 })
-                .unwrap_or_else(|| viewport.world_to_screen(src_point));
+                .unwrap_or_else(|| {
+                    if src_proxy.is_some() {
+                        src_room = side_room(viewport.world_to_screen_rect(src_rect));
+                    }
+                    viewport.world_to_screen(src_point)
+                });
             let tgt_screen = edge
                 .name_span
                 .filter(|_| tgt_glyphs)
@@ -169,9 +250,17 @@ pub fn draw_edges(
                         .is_none()
                         .then(|| projected_rect(tgt, edge.target_span))
                         .flatten()
-                        .map(|rect| projection(rect, TARGET_SIDE))
+                        .map(|rect| {
+                            tgt_room = side_room(rect);
+                            projection(rect, TARGET_SIDE)
+                        })
                 })
-                .unwrap_or_else(|| viewport.world_to_screen(tgt_point));
+                .unwrap_or_else(|| {
+                    if tgt_proxy.is_some() {
+                        tgt_room = side_room(viewport.world_to_screen_rect(tgt_rect));
+                    }
+                    viewport.world_to_screen(tgt_point)
+                });
             let edge_rect = egui::Rect::from_two_pos(src_screen, tgt_screen);
             if !clip.intersects(edge_rect) {
                 continue;
@@ -252,49 +341,31 @@ pub fn draw_edges(
                 }
             });
             if let Some(context) = &collapse.wires {
-                // The semantic levels: a wire is direct, a bridge or a cycle,
-                // 2 px wide on the screen whatever the zoom. What is not part
-                // of the selection is grey and half seen.
-                let lowlight = !nothing_selected && emphasize_selection && !is_connected;
-                let strength = symbol_dimmed(if lowlight { 128 } else { 255 }, is_connected, collapse.symbol_dim);
-                if strength < 2 {
-                    continue;
-                }
-                let curve = wires::direct_curve(src_screen, src_dir, tgt_screen, tgt_dir);
-                let kind = wires::classify(
-                    world_backwards || context.cycles.contains(&edge.id),
-                    curve,
-                    clip.width(),
-                    &context.obstacles,
-                );
-                let colors = match (override_color, kind) {
-                    (Some(color), _) => WireColors { start: color, end: color },
-                    (None, _) if lowlight => WireColors::lowlight(),
-                    (None, WireKind::Cycle) => WireColors::cycle(),
-                    (None, _) => WireColors::normal(),
+                // The semantic levels: the edge joins the wire between its two
+                // points, painted after the loop (see `paint_wires`).
+                let ends = |focus: &WireFocus| {
+                    focus.holds(edge.source_node, edge.source_span) || focus.holds(edge.target_node, edge.target_span)
                 };
-                let width = wires::stroke_px(context.wire_count);
-                let arrow_from = paint_wire(painter, kind, curve, src_screen, tgt_screen, colors, strength, width);
-                if config.show_connection_markers {
-                    let marker = style::MARKER_COLOR.gamma_multiply(0.5);
-                    let line_h = crate::nodes::file_node::line_height(font_size);
-                    let radius = |proxy: bool| geometry::marker_radius(line_h, proxy, zoom);
-                    painter.circle_filled(src_screen, radius(src_proxy.is_some()), marker);
-                    painter.circle_filled(tgt_screen, radius(tgt_proxy.is_some()), marker);
-                }
-                if arrow_head_visible(config, is_connected, nothing_selected) {
-                    arrows.push(ArrowJob {
-                        from: arrow_from,
-                        tip: tgt_screen,
-                        color: colors.end.gamma_multiply(strength as f32 / 255.0),
-                        length: geometry::arrow_length(zoom, config.min_size_pct, config.scale_arrow_heads),
-                        priority: geometry::arrow_priority(
-                            selected_edge,
-                            false,
-                            selected_edge && !selection.symbols().is_empty(),
-                        ),
-                    });
-                }
+                jobs.push(WireJob {
+                    src: src_screen,
+                    tgt: tgt_screen,
+                    src_dir,
+                    tgt_dir,
+                    src_room,
+                    tgt_room,
+                    connected: connected_pass,
+                    lowlight: !nothing_selected && emphasize_selection && !is_connected,
+                    focused: context.focus.as_ref().is_some_and(ends),
+                    traced: context.trace.iter().any(|(from, to)| {
+                        from.holds(edge.source_node, edge.source_span) && to.holds(edge.target_node, edge.target_span)
+                    }),
+                    cycle: world_backwards || context.cycles.contains(&edge.id),
+                    override_color,
+                    count: 1,
+                    source_node: edge.source_node,
+                    target_node: edge.target_node,
+                    name: edge.name_span,
+                });
                 continue;
             }
             let color = base_color.gamma_multiply(alpha as f32 / 255.0);
@@ -381,6 +452,234 @@ pub fn draw_edges(
         let a = &arrows[index];
         draw_arrow_head(painter, a.from, a.tip, a.color, a.length);
     }
+    collapse.wires.as_ref().and_then(|context| paint_wires(painter, jobs, context, nodes, collapse.symbol_dim))
+}
+
+/// The edges that join the same two points become one wire with a count.
+fn merge_wires(jobs: Vec<WireJob>) -> Vec<WireJob> {
+    type Point = (i32, i32);
+    let key = |point: Pos2| -> Point { (point.x.round() as i32, point.y.round() as i32) };
+    let mut wires: Vec<WireJob> = Vec::new();
+    let mut at: HashMap<(Point, Point), usize> = HashMap::new();
+    for job in jobs {
+        match at.entry((key(job.src), key(job.tgt))) {
+            std::collections::hash_map::Entry::Occupied(found) => {
+                let wire = &mut wires[*found.get()];
+                wire.count += 1;
+                wire.connected |= job.connected;
+                wire.focused |= job.focused;
+                wire.traced |= job.traced;
+                wire.cycle |= job.cycle;
+                wire.lowlight &= job.lowlight;
+                wire.override_color = wire.override_color.or(job.override_color);
+            }
+            std::collections::hash_map::Entry::Vacant(free) => {
+                free.insert(wires.len());
+                wires.push(job);
+            }
+        }
+    }
+    wires
+}
+
+/// Spreads the wires that share an end along the side they share.
+fn fan_out(wires: &mut [WireJob]) {
+    let key = |point: Pos2| (point.x.round() as i32, point.y.round() as i32);
+    for at_source in [true, false] {
+        let mut groups: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        for (index, wire) in wires.iter().enumerate() {
+            groups.entry(key(if at_source { wire.src } else { wire.tgt })).or_default().push(index);
+        }
+        for group in groups.values().filter(|group| group.len() > 1) {
+            let ends: Vec<(Pos2, f32)> = group
+                .iter()
+                .map(|&index| {
+                    let wire = &wires[index];
+                    if at_source { (wire.tgt, wire.src_room) } else { (wire.src, wire.tgt_room) }
+                })
+                .collect();
+            for (&index, offset) in group.iter().zip(wires::fan_offsets(&ends)) {
+                if at_source {
+                    wires[index].src.y += offset;
+                } else {
+                    wires[index].tgt.y += offset;
+                }
+            }
+        }
+    }
+}
+
+/// The name a wire's end is called by in a label: the word of the definition
+/// when the edge names one, with its file.
+fn end_name(nodes: &NodeStore, node: u64, name: Option<NameSpan>) -> String {
+    let Some(file) = nodes.get_file(node) else { return String::new() };
+    let word = name.and_then(|span| file.content.lines().nth(span.line)?.get(span.start_byte..span.end_byte));
+    match word {
+        Some(word) => format!("{}  ·  {word}", file.file_name()),
+        None => file.file_name().to_owned(),
+    }
+}
+
+/// A small label on the canvas: the destination of a bridge, the file a wire
+/// leaves the view for, what the wire under the pointer joins.
+fn paint_pill(painter: &egui::Painter, at: Pos2, align: egui::Align2, text: &str) {
+    let tokens = crate::ui::tokens::tokens();
+    let galley = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(10.5), tokens.fg2);
+    let size = galley.size() + egui::vec2(12.0, 6.0);
+    let mut rect = align.anchor_size(at, size);
+    // Kept inside the canvas.
+    let clip = painter.clip_rect().shrink(4.0);
+    if clip.width() > size.x && clip.height() > size.y {
+        rect = rect.translate(egui::vec2(
+            (clip.left() - rect.left()).max(0.0) - (rect.right() - clip.right()).max(0.0),
+            (clip.top() - rect.top()).max(0.0) - (rect.bottom() - clip.bottom()).max(0.0),
+        ));
+    }
+    painter.rect(rect, 6.0, tokens.bg3, Stroke::new(1.0_f32, tokens.border1), egui::StrokeKind::Inside);
+    painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, tokens.fg2);
+}
+
+/// Paints the wires of a semantic level: merged by their ends, spread where
+/// they share one, the quiet ones first and the ones being read on top.
+/// Returns the wire under the pointer.
+fn paint_wires(
+    painter: &egui::Painter,
+    jobs: Vec<WireJob>,
+    context: &WireContext,
+    nodes: &NodeStore,
+    symbol_dim: Option<f32>,
+) -> Option<WireHover> {
+    let clip = painter.clip_rect();
+    let mut wires = merge_wires(jobs);
+    fan_out(&mut wires);
+    let shape = |wire: &WireJob| {
+        let curve = wires::direct_curve(wire.src, wire.src_dir, wire.tgt, wire.tgt_dir);
+        (curve, wires::classify(wire.cycle, curve, clip.width(), &context.obstacles))
+    };
+    // The loops that leave the same end run side by side.
+    let mut lanes: HashMap<(i32, i32), usize> = HashMap::new();
+    let lane_of: Vec<usize> = wires
+        .iter()
+        .map(|wire| {
+            if shape(wire).1 != WireKind::Cycle {
+                return 0;
+            }
+            let lane = lanes.entry((wire.src.x.round() as i32, (wire.src.y / 24.0).round() as i32)).or_default();
+            *lane += 1;
+            *lane - 1
+        })
+        .collect();
+    // The wire under the pointer: the nearest within reach. A bridge is
+    // only where it is drawn, at its two ends.
+    let hovered = context.pointer.filter(|at| clip.contains(*at)).and_then(|at| {
+        wires
+            .iter()
+            .enumerate()
+            .map(|(index, wire)| {
+                let (curve, kind) = shape(wire);
+                let distance = match kind {
+                    WireKind::Direct => wires::distance_to_curve(curve, at),
+                    WireKind::Bridge => wires::bridge_stubs(curve)
+                        .iter()
+                        .map(|stub| wires::distance_to_curve(*stub, at))
+                        .fold(f32::INFINITY, f32::min),
+                    WireKind::Cycle => wires::distance_to_path(&wires::cycle_path(wire.src, wire.tgt, lane_of[index]), at),
+                };
+                (index, distance)
+            })
+            .filter(|(_, distance)| *distance <= wires::HIT_PX)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index)
+    });
+    // The quiet web first, then what is being read, then the traced path.
+    let rank = |index: usize| {
+        let wire = &wires[index];
+        (wire.traced, hovered == Some(index), wire.connected || wire.focused)
+    };
+    let mut order: Vec<usize> = (0..wires.len()).collect();
+    order.sort_by_key(|&index| rank(index));
+    let base = wires::stroke_px(context.wire_count);
+    for index in order {
+        let wire = &wires[index];
+        let pointed = hovered == Some(index);
+        let lit = wire.connected || wire.focused || wire.traced || pointed;
+        let (curve, kind) = shape(wire);
+        let colors = match (wire.override_color, kind) {
+            _ if wire.traced => WireColors::trace(),
+            (Some(color), _) => WireColors { start: color, end: color },
+            (None, _) if wire.lowlight && !lit => WireColors::lowlight(),
+            (None, WireKind::Cycle) => WireColors::cycle(),
+            (None, _) => WireColors::normal(),
+        };
+        let strength = if lit {
+            255
+        } else if wire.lowlight {
+            LOWLIGHT_STRENGTH
+        } else {
+            IDLE_STRENGTH
+        };
+        let strength = symbol_dimmed(strength, wire.connected || wire.traced, symbol_dim);
+        if strength < 2 {
+            continue;
+        }
+        let fade = strength as f32 / 255.0;
+        let width = wires::weight_px(base, wire.count) + if pointed { 1.0 } else { 0.0 };
+        let arrow_from = paint_wire(painter, kind, curve, wire.src, wire.tgt, colors, strength, width, lane_of[index]);
+        // Every wire ends in an open arrow head.
+        let head_color = colors.end.gamma_multiply(fade);
+        if let Some(head) = wires::arrow_head(arrow_from, wire.tgt, (width / wires::STROKE_PX).max(1.0)) {
+            painter.add(egui::Shape::line(head.to_vec(), Stroke::new(width.min(3.0), head_color)));
+        }
+        if !lit {
+            continue;
+        }
+        match kind {
+            WireKind::Direct => {
+                // Marks along the wire show which way it goes.
+                for (at, way) in wires::flow_marks(curve) {
+                    let Some(mark) = wires::arrow_head(at - way, at, 0.8) else { continue };
+                    let t = ((at.x - wire.src.x) / (wire.tgt.x - wire.src.x).abs().max(1.0)).abs();
+                    painter.add(egui::Shape::line(mark.to_vec(), Stroke::new(1.25_f32, colors.at(t).gamma_multiply(0.9))));
+                }
+            }
+            WireKind::Bridge => {
+                // The hidden middle of the bridge under the pointer, dashed.
+                if pointed {
+                    let middle = wires::split_cubic(curve, wires::STUB_FRACTION, 1.0 - wires::STUB_FRACTION);
+                    let points: Vec<Pos2> = (0..=CURVE_SAMPLES).map(|i| cubic(middle, i as f32 / CURVE_SAMPLES as f32)).collect();
+                    painter.extend(egui::Shape::dashed_line(&points, Stroke::new(1.5_f32, colors.at(0.5).gamma_multiply(0.7)), 6.0, 5.0));
+                }
+                // Where each end goes, since the wire does not show it.
+                let [first, last] = wires::bridge_stubs(curve);
+                if clip.contains(first[3]) {
+                    paint_pill(painter, first[3] + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, &format!("→ {}", end_name(nodes, wire.target_node, wire.name)));
+                }
+                if clip.contains(last[0]) && !clip.contains(first[3]) {
+                    paint_pill(painter, last[0] - egui::vec2(6.0, 0.0), egui::Align2::RIGHT_CENTER, &format!("{} →", end_name(nodes, wire.source_node, None)));
+                }
+            }
+            WireKind::Cycle => {}
+        }
+        // An end out of view is named at the border the wire leaves by.
+        if kind != WireKind::Bridge {
+            if let Some(at) = wires::exit_point(wire.src, wire.tgt, clip) {
+                paint_pill(painter, at, egui::Align2::CENTER_CENTER, &format!("→ {}", end_name(nodes, wire.target_node, wire.name)));
+            } else if let Some(at) = wires::exit_point(wire.tgt, wire.src, clip) {
+                paint_pill(painter, at, egui::Align2::CENTER_CENTER, &format!("{} →", end_name(nodes, wire.source_node, None)));
+            }
+        }
+    }
+    let wire = &wires[hovered?];
+    if let Some(at) = context.pointer {
+        let uses = if wire.count == 1 { "1 use".to_owned() } else { format!("{} uses", wire.count) };
+        let text = format!(
+            "{}  →  {}  ·  {uses}",
+            end_name(nodes, wire.source_node, None),
+            end_name(nodes, wire.target_node, wire.name)
+        );
+        paint_pill(painter, at + egui::vec2(12.0, -14.0), egui::Align2::LEFT_BOTTOM, &text);
+    }
+    Some(WireHover { source_node: wire.source_node, target_node: wire.target_node, count: wire.count })
 }
 
 /// Paints one wire of a semantic level and returns the point the arrow head
@@ -396,6 +695,7 @@ fn paint_wire(
     colors: WireColors,
     strength: u8,
     width: f32,
+    lane: usize,
 ) -> Pos2 {
     use egui::epaint::{CubicBezierShape, PathStroke};
 
@@ -424,7 +724,7 @@ fn paint_wire(
             cubic(last, 0.9)
         }
         WireKind::Cycle => {
-            let path = wires::cycle_path(src, tgt);
+            let path = wires::cycle_path(src, tgt, lane);
             let from = path[path.len().saturating_sub(2)];
             painter.add(egui::Shape::line(path, stroke(colors)));
             from

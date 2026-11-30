@@ -56,6 +56,8 @@ pub struct ConstructGhost {
     pub hue: Option<Hue>,
     /// A thin strip for a line that is not a scope: an import, a constant.
     pub strip: bool,
+    /// Which of the constructs given it stands for.
+    pub index: usize,
 }
 
 /// One ghost per construct directly inside a file, stacked inside `area` in
@@ -75,8 +77,9 @@ pub fn construct_ghosts(
     let per_line = area.height() / total_lines as f32;
     top_level
         .iter()
-        .filter(|construct| !matches!(construct.kind, ConstructKind::Header | ConstructKind::Footer))
-        .map(|construct| {
+        .enumerate()
+        .filter(|(_, construct)| !matches!(construct.kind, ConstructKind::Header | ConstructKind::Footer))
+        .map(|(index, construct)| {
             let strip = construct.hue.is_none();
             let top = area.top() + construct.lines.start as f32 * per_line;
             let lines = (construct.lines.end + 1).saturating_sub(construct.lines.start).max(1);
@@ -84,7 +87,7 @@ pub fn construct_ghosts(
             let width = if strip { area.width() * 0.6 } else { area.width() };
             let rect = Rect::from_min_size(Pos2::new(area.left(), top), vec2(width, height))
                 .intersect(area);
-            ConstructGhost { rect, hue: construct.hue, strip }
+            ConstructGhost { rect, hue: construct.hue, strip, index }
         })
         .filter(|ghost| ghost.rect.height() > 0.0)
         .collect()

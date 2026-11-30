@@ -1,12 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::canvas::minimap::Minimap;
 use crate::cli::StartupOptions;
 use crate::canvas::renderer::CanvasRenderer;
 use crate::canvas::ghosts::{architecture_ghosts, construct_ghosts};
-use crate::canvas::scope_palette::{oklch, scope_palette};
-use crate::canvas::semantic::{CanvasMode, CardArea, CodeRows, SemanticCache};
+use crate::canvas::scope_palette::scope_palette;
+use crate::canvas::semantic::{CanvasMode, CardArea, CodeRows, MIN_LABEL_PX, SemanticCache};
 use crate::model::Hue;
 use crate::edges::ports::{self, Port, PortKind, PortSide};
 use crate::edges::renderer as edge_renderer;
@@ -52,6 +52,9 @@ pub struct SpatialCodingApp {
     /// Tokens of the pinned symbol graphs painted this frame.
     pin_marks: Vec<ui::pin_overlay::PinMark>,
     semantic_blocks: SemanticCache,
+    /// The wire of a semantic level under the pointer, as of the last frame:
+    /// a click on it selects the two files it joins.
+    hovered_wire: Option<edge_renderer::WireHover>,
     /// The socket MCP agents reach this app through (binary only).
     #[cfg(unix)]
     bridge: Option<crate::server::bridge::Bridge>,
@@ -77,6 +80,7 @@ impl SpatialCodingApp {
             repaint: cc.egui_ctx.clone(),
             pin_marks: Vec::new(),
             semantic_blocks: SemanticCache::default(),
+            hovered_wire: None,
             #[cfg(unix)]
             bridge: None,
         }
@@ -387,6 +391,7 @@ impl SpatialCodingApp {
     }
 
     fn apply_layout(&mut self) {
+        self.sync_card_rows();
         let input = self.state.layout_input();
         crate::layout::hierarchical::apply_layout(
             &mut self.state.node_store,
@@ -490,14 +495,18 @@ impl SpatialCodingApp {
         let ports = self.collect_ports(&visibility);
         // The web of dependencies lies below the nodes; the selection's edges
         // and highlighted backwards edges are drawn over them.
-        self.draw_edges(&painter, &visibility, edge_renderer::EdgeLayer::Below);
+        let below = self.draw_edges(&painter, &visibility, edge_renderer::EdgeLayer::Below);
         self.draw_file_nodes(&painter, canvas_rect, &ports);
-        self.draw_edges(&painter, &visibility, edge_renderer::EdgeLayer::Above);
+        let above = self.draw_edges(&painter, &visibility, edge_renderer::EdgeLayer::Above);
+        self.hovered_wire = above.or(below);
         self.draw_ports(&painter, canvas_rect, &ports);
         // Token edges and, zoomed out, a name pill on every pinned token.
         let pills = self.state.viewport.zoom < crate::nodes::lod::THRESHOLDS[0];
         ui::pin_overlay::paint_connections(&painter, self.state.lsp.pins.pins(), &self.pin_marks, pills);
         self.draw_out_of_view_tags(ui, &painter, canvas_rect);
+        if self.state.canvas_mode() != CanvasMode::Classic {
+            ui::legend::draw(ui, canvas_rect, &self.state.theme, &mut self.state.legend_open);
+        }
 
         if self.state.settings.show_minimap {
             let node_rects = self.collect_node_rects();
@@ -572,6 +581,9 @@ impl SpatialCodingApp {
                             ui::symbol_pins::pin(Some(ui.ctx()), &mut self.state, id, line, byte, additive);
                         }
                     }
+                } else if let Some(wire) = self.hovered_wire {
+                    // A wire, which runs over the folders: the two files it joins.
+                    self.state.selection.select_all([wire.source_node, wire.target_node]);
                 } else if let Some(id) = self.folder_block_at(world_pos) {
                     if ui.input(|i| i.modifiers.shift) {
                         self.state.selection.toggle(id);
@@ -641,6 +653,24 @@ impl SpatialCodingApp {
         }
     }
 
+    /// Reads how many rows the cards of each open file add to its source
+    /// lines, and says whether a semantic level is on. The rows depend on the
+    /// source only, so a layout keeps the same room for a file at every level
+    /// and changing the level never moves a node. It runs before the frame's
+    /// layout, so a file opened in the last frame is placed with its rows.
+    /// Every open file is read, not only the ones in view, because a layout
+    /// places them all; a wire then ends on the same card whether or not its
+    /// file is in view.
+    fn sync_card_rows(&mut self) {
+        let titled = self.state.canvas_mode() != CanvasMode::Classic;
+        let (width, char_width) = (self.state.settings.node_width, code_char_width(self.state.settings.font_size));
+        for node in self.state.node_store.file_nodes.values_mut() {
+            self.semantic_blocks.prepare(node, width, char_width);
+            node.extra_rows = self.semantic_blocks.extra_rows(node.id);
+            node.titled = titled;
+        }
+    }
+
     fn prepare_semantic_blocks(&mut self, canvas_rect: egui::Rect) {
         let state = &self.state;
         let store = &state.node_store;
@@ -699,9 +729,11 @@ impl SpatialCodingApp {
             return false;
         }
         let Some(node) = self.state.node_store.get_file(node_id) else { return false };
-        let Some(row) = node.marker_row() else { return false };
+        if node.marker_row().is_none() {
+            return false;
+        }
         let line_h = line_height(self.state.settings.font_size);
-        let top = node.position.y + HEADER_HEIGHT + CODE_PADDING + row as f32 * line_h;
+        let top = node.position.y + HEADER_HEIGHT + CODE_PADDING + node.marker_offset() * line_h;
         (top..top + line_h).contains(&world.y)
     }
 
@@ -933,7 +965,11 @@ impl SpatialCodingApp {
             }
             // Sized in world units so a nested folder's label never runs
             // into its parent's at overview zoom; hidden below Min Size.
-            let label_px = (FOLDER_LABEL_WORLD_PX * zoom).min(16.0);
+            let mut label_px = (FOLDER_LABEL_WORLD_PX * zoom).min(16.0);
+            if self.state.canvas_mode() != CanvasMode::Classic {
+                // The levels keep a directory's name readable at any zoom.
+                label_px = label_px.max(MIN_LABEL_PX);
+            }
             if label_px < min_label_px(settings.min_size_pct).max(1.0) {
                 continue;
             }
@@ -1030,16 +1066,14 @@ impl SpatialCodingApp {
                 egui::Stroke::new((zoom * 8.0).clamp(0.5, 1.0), file_colors.border.gamma_multiply(fog.max(0.5))),
                 egui::StrokeKind::Inside,
             );
-            if rect.height() >= 8.0 && rect.width() >= 24.0 {
-                let size = (rect.height() * 0.4).clamp(5.0, 13.0);
-                draw_fitted_label(
-                    painter,
-                    &ghost.label,
+            if rect.height() >= MIN_LABEL_PX + 3.0 && rect.width() >= 24.0 {
+                // At a size that can be read, cut by the ghost when too long.
+                let size = (rect.height() * 0.4).clamp(MIN_LABEL_PX, 13.0);
+                painter.with_clip_rect(rect.intersect(painter.clip_rect())).text(
                     rect.left_top() + egui::vec2(3.0, 2.0),
                     egui::Align2::LEFT_TOP,
-                    rect.width() - 6.0,
-                    size,
-                    4.0,
+                    &ghost.label,
+                    egui::FontId::proportional(size),
                     file_colors.color.gamma_multiply(fog.max(0.5)),
                 );
             }
@@ -1056,13 +1090,25 @@ impl SpatialCodingApp {
         if name_width > room && room > 0.0 {
             name_px *= room / name_width;
         }
+        if !ghosts.is_empty() {
+            // With ghosts the name is above the card, as on an open folder,
+            // so it never covers the files it names.
+            let name_px = (FOLDER_LABEL_WORLD_PX * zoom).clamp(MIN_LABEL_PX, 16.0);
+            painter.text(
+                screen_rect.left_top() - egui::vec2(0.0, 3.0),
+                egui::Align2::LEFT_BOTTOM,
+                format!("{}  ·  {inside} files · collapsed", folder.label),
+                egui::FontId::monospace(name_px),
+                name_color,
+            );
+            return;
+        }
         if name_px < 5.0 {
             return;
         }
         let has_detail = name_px * 2.4 <= screen_rect.height();
         let text_x = screen_rect.left() + (12.0 * zoom).clamp(3.0, 12.0);
-        // With ghosts the title sits at the top, above the files it names.
-        let center_y = if ghosts.is_empty() { screen_rect.center().y } else { screen_rect.top() + name_px * 1.25 };
+        let center_y = screen_rect.center().y;
         painter.text(
             egui::pos2(text_x, center_y - if has_detail { 1.0 } else { -name_px * 0.5 }),
             egui::Align2::LEFT_BOTTOM,
@@ -1164,6 +1210,14 @@ impl SpatialCodingApp {
         let font_size = self.state.settings.font_size;
         let visible_world = self.state.viewport.visible_world_rect(canvas_rect);
         let edge_spans = self.state.edge_store.focused_spans(&self.state.selection, &self.state.edge_style);
+        let related = self.related_lines();
+        let no_lines = HashSet::new();
+        // The open trace says which cards are read; it comes before the selection.
+        let trace = if matches!(self.state.canvas_mode(), CanvasMode::Code | CanvasMode::Module | CanvasMode::Classic) {
+            crate::trace::actions::on_canvas(&self.state)
+        } else {
+            None
+        };
 
         let store = &self.state.node_store;
         let hidden_files = &store.view.hidden_files;
@@ -1289,7 +1343,7 @@ impl SpatialCodingApp {
             if cards {
                 // The folded corner of a file card.
                 let file_colors = scope_palette(Hue::File);
-                crate::canvas::card_style::paint_file_fold(painter, screen_rect, zoom, theme.canvas_bg, file_colors.border);
+                crate::canvas::card_style::paint_file_fold(painter, screen_rect, zoom, file_colors.border);
             }
 
             // Reserve the top of the body as padding (where the header bar used to sit),
@@ -1298,7 +1352,7 @@ impl SpatialCodingApp {
                 screen_rect.left_top(),
                 egui::vec2(screen_rect.width(), HEADER_HEIGHT * zoom),
             );
-            if cards && names.show_names && header_rect.height() >= 8.0 {
+            if cards && names.show_names && header_rect.height() >= MIN_LABEL_PX + 2.0 {
                 let header = painter.with_clip_rect(header_rect.intersect(painter.clip_rect()));
                 header.rect_filled(header_rect, 0.0, scope_palette(Hue::File).well);
                 draw_fitted_label(
@@ -1307,8 +1361,8 @@ impl SpatialCodingApp {
                     header_rect.left_center() + egui::vec2(8.0 * zoom, 0.0),
                     egui::Align2::LEFT_CENTER,
                     header_rect.width() - 12.0 * zoom,
-                    (12.0 * zoom).max(6.0),
-                    5.0,
+                    (12.0 * zoom).max(MIN_LABEL_PX),
+                    MIN_LABEL_PX,
                     theme.text_secondary,
                 );
             }
@@ -1324,11 +1378,24 @@ impl SpatialCodingApp {
             let line_h = line_height(font_size) * zoom;
             let code_clip = painter.with_clip_rect(screen_rect.intersect(painter.clip_rect()));
             if cards {
-                self.semantic_blocks.paint(&code_clip, node.id, semantic_area(&self.state, node), self.state.selection.symbols());
+                let pointer = self.state.hover_screen.filter(|at| screen_rect.contains(*at));
+                let traced_lines = trace.as_ref().map(|trace| trace.lines_of(node.id));
+                let marks = match &trace {
+                    Some(trace) => crate::canvas::semantic::CardMarks {
+                        related: traced_lines.as_ref(),
+                        traced: trace.primary.filter(|mark| mark.node == node.id && mark.lines.is_some()).map(|mark| mark.decl_line),
+                        focused: trace.focus.filter(|mark| mark.node == node.id).map(|mark| mark.decl_line),
+                    },
+                    None => crate::canvas::semantic::CardMarks {
+                        related: related.as_ref().map(|lines| lines.get(&node.id).unwrap_or(&no_lines)),
+                        ..Default::default()
+                    },
+                };
+                self.semantic_blocks.paint(&code_clip, node.id, semantic_area(&self.state, node), self.state.selection.symbols(), pointer, marks);
             }
             if module_cards {
-                if let Some(row) = node.marker_row() {
-                    paint_long_file_marker(&code_clip, node, screen_rect, code_origin.y + row as f32 * line_h, line_h, font_size * zoom, theme);
+                if node.marker_row().is_some() {
+                    paint_long_file_marker(&code_clip, node, screen_rect, code_origin.y + node.marker_offset() * line_h, line_h, font_size * zoom, theme);
                 }
                 continue;
             }
@@ -1393,6 +1460,15 @@ impl SpatialCodingApp {
                         code_clip.rect_filled(name_rect.intersect(row), 1.5, color.gamma_multiply(0.30));
                     }
                 }
+            }
+
+            // The call site the trace tray is on: a gold band on its line.
+            if let Some((_, line)) = trace.as_ref().and_then(|trace| trace.site).filter(|site| site.0 == node.id)
+                && let Some(rect) = rows.row(line)
+            {
+                let gold = crate::ui::tokens::tokens().trace_gold;
+                code_clip.rect_filled(rect, 0.0, gold.gamma_multiply(0.18));
+                code_clip.rect_filled(egui::Rect::from_min_size(rect.left_top(), egui::vec2(3.0 * zoom, rect.height())), 0.0, gold);
             }
 
             // File nodes › "Highlight top-level symbols".
@@ -1497,8 +1573,8 @@ impl SpatialCodingApp {
 
             // A long file ends with a clickable row; the cut-off lines'
             // edges and symbols attach to it.
-            if let Some(row) = node.marker_row() {
-                paint_long_file_marker(&code_clip, node, screen_rect, code_origin.y + row as f32 * line_h, line_h, font_size * zoom, theme);
+            if node.marker_row().is_some() {
+                paint_long_file_marker(&code_clip, node, screen_rect, code_origin.y + node.marker_offset() * line_h, line_h, font_size * zoom, theme);
             }
         }
         self.pin_marks = pin_marks;
@@ -1507,10 +1583,12 @@ impl SpatialCodingApp {
     fn draw_semantic_file_card(&self, painter: &egui::Painter, node: &crate::nodes::file_node::FileNode, rect: egui::Rect, border: egui::Color32, zoom: f32) {
         let theme = &self.state.theme;
         painter.rect(rect, 2.0, theme.node_bg, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
-        let label_size = (13.0 * zoom).clamp(7.0, 14.0);
-        draw_fitted_label(painter, &format!("{}  ·  file", node.file_name()),
-            rect.left_top() + egui::vec2(8.0 * zoom, 6.0 * zoom),
-            egui::Align2::LEFT_TOP, rect.width() - 16.0 * zoom, label_size, 5.0, theme.text_primary);
+        let label_size = (13.0 * zoom).clamp(MIN_LABEL_PX, 14.0);
+        if rect.height() >= label_size * 1.4 {
+            draw_fitted_label(painter, &format!("{}  ·  file", node.file_name()),
+                rect.left_top() + egui::vec2(8.0 * zoom, 6.0 * zoom),
+                egui::Align2::LEFT_TOP, rect.width() - 16.0 * zoom, label_size, MIN_LABEL_PX, theme.text_primary);
+        }
         if self.state.canvas_mode() == CanvasMode::Package {
             self.draw_construct_ghosts(painter, node, rect, label_size, zoom);
         }
@@ -1526,17 +1604,23 @@ impl SpatialCodingApp {
             egui::pos2(rect.right() - inset, rect.bottom() - inset),
         );
         let stroke = (zoom * 6.0).clamp(0.5, 1.0);
-        let well = oklch(0.23, 0.004, 0.0);
-        let well_border = oklch(0.425, 0.012, 0.0);
+        let file = scope_palette(Hue::File);
         for ghost in construct_ghosts(&top, area, node.line_count.max(1), 2.0, 1.0) {
-            let (fill, line) = match ghost.hue {
-                Some(hue) => {
-                    let palette = scope_palette(hue);
-                    (palette.bg, palette.border)
-                }
-                None => (well, well_border),
-            };
+            let palette = ghost.hue.map(scope_palette);
+            let (fill, line) = palette.map_or((file.well, file.border), |palette| (palette.bg, palette.border));
             painter.rect(ghost.rect, 1.0, fill, egui::Stroke::new(stroke, line), egui::StrokeKind::Inside);
+            // The construct's name, when its ghost is tall enough to read it.
+            let name = top.get(ghost.index).map_or("", |construct| construct.name.as_str());
+            if let Some(palette) = palette.filter(|_| !name.is_empty() && ghost.rect.height() >= MIN_LABEL_PX + 4.0) {
+                let clip = painter.with_clip_rect(ghost.rect.intersect(painter.clip_rect()));
+                clip.text(
+                    ghost.rect.left_top() + egui::vec2(4.0, 2.0),
+                    egui::Align2::LEFT_TOP,
+                    name,
+                    egui::FontId::proportional(MIN_LABEL_PX),
+                    palette.text,
+                );
+            }
         }
     }
 
@@ -1573,7 +1657,52 @@ impl SpatialCodingApp {
             obstacles,
             cycles: self.state.relations.cycle_edges().clone(),
             wire_count: self.state.edge_store.len(),
+            focus: self.wire_focus(),
+            pointer: self.state.hover_screen,
+            trace: crate::trace::actions::on_canvas(&self.state)
+                .map(|trace| {
+                    let focus = |mark: crate::trace::actions::CanvasMark| edge_renderer::WireFocus { node: mark.node, lines: mark.lines };
+                    trace.wires().into_iter().map(|(from, to)| (focus(from), focus(to))).collect()
+                })
+                .unwrap_or_default(),
         })
+    }
+
+    /// The card under the pointer, or the file when the level draws no cards
+    /// (or the pointer is on none): the wires that touch it are lit.
+    fn wire_focus(&self) -> Option<edge_renderer::WireFocus> {
+        let pointer = self.state.hover_screen?;
+        let world = self.state.viewport.screen_to_world(pointer);
+        let (width, font) = (self.state.settings.node_width, self.state.settings.font_size);
+        let node = self.state.node_store.node_at_position(world, width, font)?;
+        let file = self.state.node_store.get_file(node)?;
+        let lines = matches!(self.state.canvas_mode(), CanvasMode::Code | CanvasMode::Module)
+            .then(|| self.semantic_blocks.card_at(node, pointer, &semantic_area(&self.state, file)))
+            .flatten()
+            .map(|(symbol, _)| (symbol.span.start, symbol.span.end));
+        Some(edge_renderer::WireFocus { node, lines })
+    }
+
+    /// For each file, the lines the selected cards and their wires are on: a
+    /// card that holds none of them is not part of what is being read and is
+    /// drawn veiled. `None` when no card is selected.
+    fn related_lines(&self) -> Option<HashMap<u64, HashSet<usize>>> {
+        let selection = &self.state.selection;
+        if selection.symbols().is_empty() || !matches!(self.state.canvas_mode(), CanvasMode::Code | CanvasMode::Module) {
+            return None;
+        }
+        let mut lines: HashMap<u64, HashSet<usize>> = HashMap::new();
+        for symbol in selection.symbols() {
+            lines.entry(symbol.node_id).or_default().insert(symbol.span.start);
+        }
+        for edge in self.state.edge_store.all_edges().filter(|edge| edge.is_selected(selection)) {
+            for (node, span) in [(edge.source_node, edge.source_span), (edge.target_node, edge.target_span)] {
+                if let Some(span) = span {
+                    lines.entry(node).or_default().insert(span.start);
+                }
+            }
+        }
+        Some(lines)
     }
 
     fn draw_edges(
@@ -1581,7 +1710,7 @@ impl SpatialCodingApp {
         painter: &egui::Painter,
         visibility: &crate::edges::edge_store::EdgeVisibility,
         layer: edge_renderer::EdgeLayer,
-    ) {
+    ) -> Option<edge_renderer::WireHover> {
         profiling::function_scope!();
         let wires = self.wire_context();
         // LSP "Dim Dependency Edges": while a symbol is active.
@@ -1678,7 +1807,7 @@ impl SpatialCodingApp {
                 wires,
             },
             layer,
-        );
+        )
     }
 
     /// Out of View: a tag with the file name at the canvas border for every
@@ -1792,6 +1921,7 @@ impl eframe::App for SpatialCodingApp {
         }
         // The indexer's requests carry no context to wake the UI: check back
         // while answers are on their way.
+        self.sync_card_rows();
         if self.state.deps.is_waiting() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         } else if std::mem::take(&mut self.layout_when_indexed) {
@@ -2138,7 +2268,7 @@ fn semantic_area(state: &AppState, node: &crate::nodes::file_node::FileNode) -> 
     CardArea {
         file, first_line_y: file.top() + (HEADER_HEIGHT + CODE_PADDING) * zoom,
         line_h: line_height(state.settings.font_size) * zoom,
-        code_lines: node.code_lines(), zoom, mode: state.canvas_mode(),
+        body_rows: node.marker_offset(), zoom, mode: state.canvas_mode(),
     }
 }
 
@@ -2147,6 +2277,7 @@ fn code_rows<'a>(state: &AppState, cache: &'a SemanticCache, node: &crate::nodes
         area: semantic_area(state, node),
         projected: cache.code_rows(node.id, state.canvas_mode()),
         visible_lines: node.visible_lines(),
+        tail_row: node.marker_offset(),
     }
 }
 
@@ -2268,11 +2399,13 @@ fn paint_cst_tint(
 const MINIMAP_ALPHA: f32 = 0.4;
 /// L5 fill of a selected node (`#AED6FF`, the selected edge color).
 fn semantic_selected() -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(0xAE, 0xD6, 0xFF, 90)
+    let [r, g, b] = crate::edges::style::SELECTED_COLOR.map(|c| (c * 255.0).round() as u8);
+    egui::Color32::from_rgba_unmultiplied(r, g, b, 90)
 }
 /// L5 fill of a node with working-tree changes (added green `#4CD964`).
 fn semantic_diff() -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(0x4C, 0xD9, 0x64, 80)
+    let [r, g, b] = crate::edges::style::ADDED_COLOR.map(|c| (c * 255.0).round() as u8);
+    egui::Color32::from_rgba_unmultiplied(r, g, b, 80)
 }
 
 /// Minified LOD: each token drawn as a colored bar (minimap style). When lines

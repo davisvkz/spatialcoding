@@ -327,22 +327,140 @@ fn the_focused_card_shows_its_code_with_the_call_site_marked() {
     let shapes = frame_shapes(&w.app);
     assert!(texts_equal(&shapes, "    parse::alpha();") >= 1, "the caller's code is in its card");
     assert!(texts_equal(&shapes, "pub fn alpha() {}") >= 1, "and the traced file's members in theirs");
-    let mark = w.app.app_state().theme.accent.gamma_multiply(0.28);
+    // The marked row is in the tray's own color, not the amber of the canvas.
+    let mark = spatialcoding::ui::tokens::with_alpha(spatialcoding::ui::tokens::tokens().relative, 70);
     let marked = shapes.iter().filter(|shape| matches!(shape, egui::Shape::Rect(r) if r.fill == mark)).count();
     assert_eq!(marked, 1, "one row is marked: the place in main()'s card");
+    let amber = w.app.app_state().theme.accent.gamma_multiply(0.28);
+    assert!(!shapes.iter().any(|shape| matches!(shape, egui::Shape::Rect(r) if r.fill == amber)));
     // The members the focus does not touch are out of the column.
     assert!(!shown(&w.app, "Card eps"));
     assert!(shown(&w.app, "Card alpha") && shown(&w.app, "Card run"));
 }
 
-/// The ribbons are meshes in the focus tint; nothing else in the tray is.
-fn ribbons(app: &App) -> usize {
+/// The ribbons are meshes in the tray's tint; nothing else in the tray is.
+/// The one of the current call site is strong, the others faint.
+fn ribbons_of(app: &App, alpha: u8) -> usize {
     use spatialcoding::ui::tokens::{tokens, with_alpha};
-    let tint = with_alpha(tokens().relative, 77);
+    let tint = with_alpha(tokens().relative, alpha);
     frame_shapes(app)
         .iter()
         .filter(|shape| matches!(shape, egui::Shape::Mesh(mesh) if mesh.vertices.iter().all(|v| v.color == tint)))
         .count()
+}
+
+fn ribbons(app: &App) -> usize {
+    ribbons_of(app, spatialcoding::ui::trace_tray::CURRENT_ALPHA)
+}
+
+#[test]
+fn every_call_site_has_a_ribbon_and_the_current_one_is_the_strong_one() {
+    let mut w = world();
+    explore(&mut w.app, "src/parse.rs", "callers");
+    press(&mut w.app, Key::J);
+    press(&mut w.app, Key::J);
+    let other = spatialcoding::ui::trace_tray::OTHER_ALPHA;
+    let focus = |app: &App| trace(app).frame().focus.as_ref().map(|key| key.as_str().to_owned());
+    // run() calls four of the functions: the current place, and three more.
+    assert_eq!(focus(&w.app).as_deref(), Some("src/run.rs::run()"));
+    assert_eq!((ribbons(&w.app), ribbons_of(&w.app, other)), (1, 3));
+    // main() calls one: one ribbon.
+    press(&mut w.app, Key::K);
+    assert_eq!(focus(&w.app).as_deref(), Some("src/entry.rs::main()"));
+    assert_eq!((ribbons(&w.app), ribbons_of(&w.app, other)), (1, 0));
+}
+
+#[test]
+fn the_cards_of_the_tray_are_the_cards_of_the_canvas() {
+    let mut w = world();
+    explore(&mut w.app, "src/parse.rs", "callers");
+    press(&mut w.app, Key::J);
+    press(&mut w.app, Key::J);
+    let shapes = frame_shapes(&w.app);
+    // The fill of a function's card and the title of the canvas's cards.
+    let method = spatialcoding::canvas::scope_palette::scope_palette(spatialcoding::model::Hue::Method);
+    assert!(shapes.iter().any(|shape| matches!(shape, egui::Shape::Rect(r) if r.fill == method.bg)), "a card in the color of its kind");
+    assert!(texts_equal(&shapes, "function") >= 1 && texts_equal(&shapes, "PUBLIC") >= 1, "kind and visibility in the title");
+    // A card folds on its own: its code, then its signature, then its title.
+    assert!(texts_equal(&shapes, "pub fn alpha() {}") >= 1);
+    w.app.get_by_label("Fold card alpha").click();
+    w.app.run();
+    w.app.get_by_label("Fold card alpha").click();
+    w.app.run();
+    let shapes = frame_shapes(&w.app);
+    assert_eq!(texts_equal(&shapes, "pub fn alpha() {}"), 0, "only the title is left");
+    assert!(shown(&w.app, "Card alpha"));
+}
+
+#[test]
+fn the_options_are_in_the_header_when_it_is_wide_and_the_tree_of_callers_folds() {
+    let mut w = world();
+    explore(&mut w.app, "src/parse.rs", "callers");
+    // 1400 px wide: the options are in the header, not in a menu.
+    assert!(w.app.query_by_label("Options").is_none());
+    assert_eq!(trace(&w.app).options.members, spatialcoding::trace::Members::Connected);
+    w.app.get_by_label("Members: All").click();
+    w.app.run();
+    assert_eq!(trace(&w.app).options.members, spatialcoding::trace::Members::All);
+    w.app.get_by_label("Signatures: On").click();
+    w.app.run();
+    assert_eq!(trace(&w.app).options.signatures, spatialcoding::trace::Signatures::On);
+    // The callers are a tree: folding the file hides its constructs.
+    assert!(shown(&w.app, "run \u{b7} 4 calls"));
+    w.app.get_by_label("Fold run.rs").click();
+    w.app.run();
+    assert!(!shown(&w.app, "run \u{b7} 4 calls"));
+    assert!(shown(&w.app, "main \u{b7} 1 call"), "the other file's are still there");
+    w.app.get_by_label("Unfold run.rs").click();
+    w.app.run();
+    assert!(shown(&w.app, "run \u{b7} 4 calls"));
+}
+
+#[test]
+fn the_open_tray_marks_the_trace_on_the_canvas() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+    use spatialcoding::trace::actions::on_canvas;
+
+    let mut w = world();
+    w.app.app_state_mut().settings.canvas_mode = CanvasMode::Module;
+    w.app.run();
+    assert!(on_canvas(w.app.app_state()).is_none(), "nothing with the tray closed");
+    let gold = spatialcoding::ui::tokens::tokens().trace_gold;
+    let golden = |app: &App| {
+        frame_shapes(app)
+            .iter()
+            .filter(|shape| match shape {
+                egui::Shape::CubicBezier(curve) => matches!(curve.stroke.color, egui::epaint::ColorMode::Solid(color) if color == gold),
+                egui::Shape::Rect(rect) => rect.stroke.color == gold,
+                _ => false,
+            })
+            .count()
+    };
+    assert_eq!(golden(&w.app), 0);
+    explore(&mut w.app, "src/run.rs::run()", "dependencies");
+    let marks = on_canvas(w.app.app_state()).unwrap();
+    assert_eq!(marks.primary.map(|mark| (mark.node, mark.decl_line)), Some((w.run, 2)));
+    // run() uses four functions of parse.rs: four ends, and the wires to them.
+    assert_eq!(marks.connected.len(), 4);
+    assert!(marks.connected.iter().all(|mark| mark.node == w.parse));
+    assert_eq!(marks.wires().len(), 4);
+    assert!(marks.wires().iter().all(|(from, to)| from.node == w.run && to.node == w.parse));
+    assert_eq!(marks.lines_of(w.parse), [0, 1, 2, 3].into_iter().collect());
+    assert!(marks.lines_of(w.types).is_empty(), "a file the trace does not reach");
+    assert!(golden(&w.app) >= 1, "the traced card's ring or its wires are gold");
+    // The focused dependency and the place it is used at.
+    press(&mut w.app, Key::J);
+    let marks = on_canvas(w.app.app_state()).unwrap();
+    assert_eq!(marks.focus.map(|mark| (mark.node, mark.decl_line)), Some((w.parse, 0)));
+    assert_eq!(marks.site, Some((w.run, 3)), "the call of alpha() in run()");
+    // Callers read the other way: the wires end on the traced construct.
+    explore(&mut w.app, "src/run.rs::run()", "callers");
+    let marks = on_canvas(w.app.app_state()).unwrap();
+    assert!(marks.wires().iter().all(|(from, to)| from.node == w.boot && to.node == w.run), "{:?}", marks.wires());
+    press(&mut w.app, Key::Escape);
+    press(&mut w.app, Key::Escape);
+    assert!(on_canvas(w.app.app_state()).is_none());
+    assert_eq!(golden(&w.app), 0, "closing the tray clears the canvas");
 }
 
 #[test]

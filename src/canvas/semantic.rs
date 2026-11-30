@@ -1,9 +1,9 @@
 //! File scope hierarchy and its two projections: a tiled map and source rows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use egui::{Color32, Pos2, Rect};
+use egui::{Pos2, Rect};
 use tree_sitter::Node;
 
 use crate::analysis::cst::parse_tree;
@@ -13,12 +13,11 @@ use crate::analysis::scopes::{
 };
 use crate::analysis::dependencies::LineSpan;
 use crate::edges::edge_store::NameSpan;
-use crate::model::{Access, Construct, ConstructKind};
-use crate::ui::icons;
+use crate::model::{Construct, ConstructKind, Hue};
 
 use super::card_style;
-use super::scope_palette::{ScopePalette, scope_palette};
-use crate::ui::tokens::{LevelGeometry, tokens};
+use super::scope_palette::scope_palette;
+use crate::ui::tokens::LevelGeometry;
 use crate::nodes::file_node::FileNode;
 use crate::nodes::selection::SelectedSymbol;
 
@@ -115,15 +114,28 @@ impl CanvasMode {
     }
 }
 
-fn block_color(kind: BlockKind) -> Color32 {
-    let (r, g, b) = match kind {
-        BlockKind::Type => (206, 168, 93),
-        BlockKind::Callable => (113, 160, 231),
-        BlockKind::Value => (185, 141, 219),
-        BlockKind::Statement => (104, 178, 171),
-    };
-    Color32::from_rgb(r, g, b)
+/// The hue of a block the model has no construct for: types are in the type
+/// hue, callables in the method one, values with the fields and statements
+/// with the variants.
+fn block_hue(kind: BlockKind) -> Hue {
+    match kind {
+        BlockKind::Type => Hue::Type,
+        BlockKind::Callable => Hue::Method,
+        BlockKind::Value => Hue::Field,
+        BlockKind::Statement => Hue::Variant,
+    }
 }
+
+/// Rows a card's title takes above its code at the Code level.
+pub const TITLE_ROWS: f32 = 2.0;
+/// Rows left under a card's last line, inside its border.
+const CARD_PAD_ROWS: f32 = 0.5;
+/// Rows between a card and what follows it.
+const CARD_GAP_ROWS: f32 = 0.25;
+/// World pixels from a card's border to its rows and to the cards inside it.
+const CARD_INSET: f32 = 8.0;
+/// A label is drawn at this size on the screen or not at all.
+pub const MIN_LABEL_PX: f32 = 9.0;
 
 struct Block {
     kind: BlockKind,
@@ -179,14 +191,6 @@ impl Block {
             },
         }
     }
-
-    fn title(&self) -> String {
-        if self.name.is_empty() {
-            self.label.to_owned()
-        } else {
-            format!("{}  ·  {}", self.name, self.label)
-        }
-    }
 }
 
 struct FileBlocks(Vec<Block>);
@@ -205,7 +209,10 @@ fn scope_children(blocks: &[Block], code_lines: usize) -> Vec<Vec<usize>> {
             break;
         }
         parents.truncate(block.depth + 1);
-        children[*parents.last().unwrap_or(&root)].push(index);
+        // A statement is a row of its callable, not a card of its own.
+        if block.kind != BlockKind::Statement {
+            children[*parents.last().unwrap_or(&root)].push(index);
+        }
         parents.push(index);
     }
     children
@@ -244,6 +251,9 @@ impl Tiles {
 struct CodeLayout {
     cards: Vec<Rect>,
     rows: Vec<Rect>,
+    /// Rows from the first to the end of the last: the source rows plus the
+    /// titles and the padding of the cards.
+    height: f32,
 }
 
 const MIN_CODE_COLUMN: f32 = 240.0;
@@ -281,15 +291,17 @@ impl CodeLayout {
         let mut layout = Self {
             cards: vec![Rect::NOTHING; blocks.len()],
             rows: vec![Rect::NOTHING; n],
+            height: 0.0,
         };
-        packing.place(&mut layout, blocks.len(), 0..n, 0.0..1.0, 0.0);
+        layout.height = packing.place(&mut layout, blocks.len(), 0..n, 0.0..1.0, 0.0);
         layout
     }
 }
 
 impl CodePacking<'_> {
-    /// Fill a parent in source order. Only complete neighboring declarations
-    /// can share a row; executable statements stay vertically ordered.
+    /// Fill a parent in source order. A card has its title on top and its
+    /// rows and children inset; only complete neighboring declarations can
+    /// share a row. Statements are plain rows: they are not cards here.
     fn place(
         &self,
         layout: &mut CodeLayout,
@@ -298,60 +310,51 @@ impl CodePacking<'_> {
         x: std::ops::Range<f32>,
         top: f32,
     ) -> f32 {
-        let inset = (3.0 / self.file_width).min((x.end - x.start) * 0.03);
+        let is_card = parent < self.blocks.len();
+        let width = x.end - x.start;
+        let (inner, mut y) = if is_card {
+            let pad = (CARD_INSET / self.file_width).min(width * 0.04);
+            (x.start + pad..x.end - pad, top + TITLE_ROWS)
+        } else {
+            let pad = (CARD_INSET * 0.75 / self.file_width).min(width * 0.03);
+            (x.start + pad..x.end - pad, top)
+        };
+        let gap = (3.0 / self.file_width).min((inner.end - inner.start) * 0.03);
         let mut source = lines.start;
-        let mut y = top;
         // Do not compete with the owner's first line or duplicate a line
         // touched by two same-line declarations.
         let children = self.complete_children(parent, lines.clone());
         let mut next = 0;
         while let Some(&child) = children.get(next) {
             let block = &self.blocks[child];
-            y = place_code_rows(layout, source..block.start, &x, y);
+            y = place_code_rows(layout, source..block.start, &inner, y);
             let end = (block.end + 1).min(lines.end);
-            let half = (x.start + x.end) * 0.5;
+            let half = (inner.start + inner.end) * 0.5;
             if let Some(&sibling) = children.get(next + 1)
                 && self.can_pair(
                     child,
                     sibling,
                     end,
                     lines.end,
-                    (half - x.start - inset * 2.0) * self.file_width,
+                    (half - inner.start - gap) * self.file_width - CARD_INSET * 2.0,
                 )
             {
                 let sibling_start = self.blocks[sibling].start;
                 let sibling_end = (self.blocks[sibling].end + 1).min(lines.end);
-                let left_y = self.place(
-                    layout,
-                    child,
-                    block.start..end,
-                    x.start + inset..half - inset,
-                    y,
-                );
-                let right_y = self.place(
-                    layout,
-                    sibling,
-                    sibling_start..sibling_end,
-                    half + inset..x.end - inset,
-                    y,
-                );
-                y = place_code_rows(layout, end..sibling_start, &x, left_y.max(right_y));
+                let left_y = self.place(layout, child, block.start..end, inner.start..half - gap, y);
+                let right_y = self.place(layout, sibling, sibling_start..sibling_end, half + gap..inner.end, y);
+                y = place_code_rows(layout, end..sibling_start, &inner, left_y.max(right_y) + CARD_GAP_ROWS);
                 source = sibling_end;
                 next += 2;
             } else {
-                y = self.place(
-                    layout,
-                    child,
-                    block.start..end,
-                    x.start + inset..x.end - inset,
-                    y,
-                );
+                y = self.place(layout, child, block.start..end, inner.clone(), y) + CARD_GAP_ROWS;
                 source = end;
                 next += 1;
             }
         }
-        y = place_code_rows(layout, source..lines.end, &x, y);
-        if parent < self.blocks.len() {
+        y = place_code_rows(layout, source..lines.end, &inner, y);
+        if is_card {
+            y += CARD_PAD_ROWS;
             layout.cards[parent] = Rect::from_min_max(Pos2::new(x.start, top), Pos2::new(x.end, y));
         }
         y
@@ -364,7 +367,7 @@ impl CodePacking<'_> {
             .copied()
             .filter(|&child| {
                 let b = &self.blocks[child];
-                if b.start < after || b.start >= lines.end {
+                if b.kind == BlockKind::Statement || b.start < after || b.start >= lines.end {
                     return false;
                 }
                 after = b.end + 1;
@@ -612,6 +615,12 @@ impl SemanticCache {
         file.top_level.iter().filter_map(|&at| file.constructs.get(at)).collect()
     }
 
+    /// Rows a prepared file is taller by at the semantic levels than its
+    /// source lines: what the titles and the padding of its cards add.
+    pub fn extra_rows(&self, id: u64) -> f32 {
+        self.0.get(&id).map_or(0.0, |file| (file.code.height - file.lines as f32).max(0.0))
+    }
+
     pub fn has_blocks(&self, id: u64) -> bool {
         self.0
             .get(&id)
@@ -681,6 +690,8 @@ impl SemanticCache {
         id: u64,
         area: CardArea,
         selected: &[SelectedSymbol],
+        pointer: Option<Pos2>,
+        marks: CardMarks<'_>,
     ) {
         let Some(file) = self.0.get(&id) else {
             return;
@@ -690,6 +701,12 @@ impl SemanticCache {
         } else {
             &file.code.cards
         };
+        // The card under the pointer is the innermost one that holds it.
+        let hovered = pointer.and_then(|at| {
+            file.blocks.0.iter().zip(positions).rposition(|(block, tile)| {
+                block.kind != BlockKind::Statement && area.project_card(*tile).is_some_and(|rect| rect.contains(at))
+            })
+        });
         for (index, (block, tile)) in file.blocks.0.iter().zip(positions).enumerate() {
             let construct = file.owners.get(index).copied().flatten().and_then(|at| file.constructs.get(at));
             let rect = area.project_card(*tile);
@@ -704,9 +721,20 @@ impl SemanticCache {
             let header_height = if area.mode == CanvasMode::Module {
                 area.module_rect().height() / file.tiles.1
             } else {
-                area.line_h
+                area.line_h * TITLE_ROWS
             };
-            paint_card(painter, &area, block, construct, rect, header_height, active);
+            // With a card selected, a card that holds none of the lines the
+            // selection and its wires are on is not part of what is read.
+            let card = block.kind != BlockKind::Statement;
+            let dimmed = marks.related.is_some_and(|lines| !lines.iter().any(|line| (block.start..=block.end).contains(line)));
+            let state = CardState {
+                active: active || (card && marks.focused == Some(block.start)),
+                hovered: hovered == Some(index),
+                dimmed: dimmed && !active,
+                traced: card && marks.traced == Some(block.start),
+                ..CardState::default()
+            };
+            paint_card(painter, &area, block, construct, rect, header_height, state);
         }
     }
 }
@@ -715,7 +743,8 @@ pub struct CardArea {
     pub file: Rect,
     pub first_line_y: f32,
     pub line_h: f32,
-    pub code_lines: usize,
+    /// Rows of the file's body: its code lines and its extra rows.
+    pub body_rows: f32,
     pub zoom: f32,
     pub mode: CanvasMode,
 }
@@ -726,7 +755,7 @@ impl CardArea {
             Pos2::new(self.file.left(), self.first_line_y - 12.0 * self.zoom),
             Pos2::new(
                 self.file.right(),
-                self.first_line_y + self.line_h * self.code_lines as f32,
+                self.first_line_y + self.line_h * self.body_rows,
             ),
         )
     }
@@ -773,6 +802,8 @@ pub struct CodeRows<'a> {
     pub area: CardArea,
     pub projected: Option<&'a [Rect]>,
     pub visible_lines: usize,
+    /// The row after the code rows, where a long file's marker is.
+    pub tail_row: f32,
 }
 
 impl CodeRows<'_> {
@@ -781,16 +812,14 @@ impl CodeRows<'_> {
             return None;
         }
         let area = &self.area;
-        let rect = self
-            .projected
-            .and_then(|rows| rows.get(line))
-            .copied()
-            .unwrap_or_else(|| {
-                Rect::from_min_max(
-                    Pos2::new(0.0, line as f32),
-                    Pos2::new(1.0, line as f32 + 1.0),
-                )
-            });
+        let rect = match self.projected {
+            Some(rows) => rows.get(line).copied().unwrap_or_else(|| {
+                // The marker row of a long file, below the cards.
+                let y = self.tail_row + (line - rows.len().min(line)) as f32;
+                Rect::from_min_max(Pos2::new(0.0, y), Pos2::new(1.0, y + 1.0))
+            }),
+            None => Rect::from_min_max(Pos2::new(0.0, line as f32), Pos2::new(1.0, line as f32 + 1.0)),
+        };
         Some(area.code_rect(rect))
     }
 
@@ -836,6 +865,33 @@ impl CodeRows<'_> {
     }
 }
 
+/// What the selection or the trace says of the cards of one file.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CardMarks<'a> {
+    /// The lines that are part of what is being read; `None` when nothing
+    /// is. A card that holds none of them is veiled.
+    pub related: Option<&'a HashSet<usize>>,
+    /// The first line of the card being traced.
+    pub traced: Option<usize>,
+    /// The first line of the card in focus in the trace tray.
+    pub focused: Option<usize>,
+}
+
+/// How a card is shown besides what it is.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CardState {
+    /// It is the selection: it has the focus ring.
+    pub active: bool,
+    /// The pointer is on it: its outline is brighter.
+    pub hovered: bool,
+    /// It is not part of what is being read: it is veiled.
+    pub dimmed: bool,
+    /// It is not written in the code: its outline is dashed.
+    pub inferred: bool,
+    /// It is the construct the trace tray reads: it has a gold ring.
+    pub traced: bool,
+}
+
 fn paint_card(
     painter: &egui::Painter,
     area: &CardArea,
@@ -843,154 +899,136 @@ fn paint_card(
     construct: Option<&Construct>,
     rect: Rect,
     header_height: f32,
-    active: bool,
+    state: CardState,
 ) {
     if !rect.is_positive() || !painter.clip_rect().intersects(rect) || rect.height() < 2.0 {
         return;
     }
-    let palette = construct.and_then(|c| c.hue).map(scope_palette);
-    let color = palette.map_or_else(|| block_color(block.kind), |palette| palette.color);
+    let code = area.mode == CanvasMode::Code;
+    let palette = scope_palette(construct.and_then(|c| c.hue).unwrap_or_else(|| block_hue(block.kind)));
     let geometry = LevelGeometry::for_mode(area.mode);
     let outline_width = geometry.px(geometry.scope_border, area.zoom).max(1.0);
-    // A construct with a hue is a solid card of its recipe; a block without
-    // one (a statement, a plain row) keeps the old translucent tint.
-    let (fill, outline) = match palette {
-        Some(palette) => (palette.bg, palette.border),
-        None => {
-            let alpha = if block.kind == BlockKind::Statement { 0.06 } else { 0.11 };
-            (color.gamma_multiply(alpha), color.gamma_multiply(0.56))
-        }
+    let header = Rect::from_min_max(rect.min, Pos2::new(rect.right(), (rect.top() + header_height).min(rect.bottom())));
+    let label = match construct {
+        Some(construct) => card_style::HeaderLabel::of(construct),
+        None => card_style::HeaderLabel { icon: None, name: &block.name, kind: block.label, access: None },
     };
-    painter.rect(
-        rect,
-        2.0,
-        fill,
-        egui::Stroke::new(outline_width, outline),
-        egui::StrokeKind::Inside,
-    );
-    let header = Rect::from_min_max(
-        rect.min,
-        Pos2::new(
-            rect.right(),
-            (rect.top() + header_height).min(rect.bottom()),
-        ),
-    );
-    match (palette, construct) {
-        (Some(palette), Some(construct)) if block.kind != BlockKind::Statement => {
-            let stripe = card_style::stripe_width(construct.kind, geometry, area.zoom);
-            // The code sits in a darker well under the signature row.
-            if area.mode == CanvasMode::Code && rect.height() > header_height * 1.5 {
-                let inset = geometry.px(geometry.inset, area.zoom);
-                let well = Rect::from_min_max(
-                    Pos2::new(rect.left() + stripe.max(outline_width) + inset * 0.5, header.bottom()),
-                    Pos2::new(rect.right() - inset * 0.5, rect.bottom() - inset * 0.5),
-                );
-                if well.is_positive() {
-                    painter.rect_filled(well, 2.0, palette.well);
-                }
-            }
-            card_style::paint_stripe(painter, rect, stripe, palette.border);
-            if card_style::is_constructor(construct) {
-                card_style::paint_hatch(painter, rect, area.zoom);
-            }
+    // The largest size that fits the header, or none when that cannot be read.
+    let name_size = (if code { 12.5 } else { 11.0 } * area.zoom).max(MIN_LABEL_PX);
+    let readable = header.height() >= name_size * 1.15;
+    if block.kind == BlockKind::Statement {
+        // A statement is a light tint of the Module map, not a card.
+        let stroke = egui::Stroke::new(outline_width, palette.color.gamma_multiply(0.56));
+        painter.rect(rect, 2.0, palette.color.gamma_multiply(0.06), stroke, egui::StrokeKind::Inside);
+        if readable {
+            let clip = painter.with_clip_rect(header.intersect(painter.clip_rect()));
+            card_style::paint_header(&clip, header, name_size, area.zoom, !code, label, palette);
         }
-        _ if block.kind != BlockKind::Statement => {
-            painter.rect_filled(header.shrink(1.0), 1.0, color.gamma_multiply(0.16));
-        }
-        _ => {}
+        return;
     }
-    if active {
-        card_style::paint_focus_ring(painter, rect, area.zoom);
-    }
-    if area.mode == CanvasMode::Module && header.height() >= 5.5 {
-        let label_clip = painter.with_clip_rect(header.intersect(painter.clip_rect()));
-        match (construct, palette) {
-            (Some(construct), Some(palette)) => paint_display_card(&label_clip, header, area.zoom, construct, palette),
-            _ => {
-                label_clip.text(
-                    header.left_center() + egui::vec2(7.0 * area.zoom, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    block.title(),
-                    egui::FontId::proportional((11.0 * area.zoom).max(5.0).min(header.height() * 0.85)),
-                    color,
-                );
-            }
-        }
-    }
-}
-
-/// The Module level's card for a construct: its icon, its name, its kind in
-/// small capitals and, when it has one, its visibility. Two lines when the
-/// header is tall enough, one otherwise.
-fn paint_display_card(painter: &egui::Painter, header: Rect, zoom: f32, construct: &Construct, palette: ScopePalette) {
-    let height = header.height();
-    let name_size = (11.0 * zoom).max(5.0).min(height * 0.85);
-    let two_lines = height >= name_size * 2.3;
-    let mut x = header.left() + 7.0 * zoom;
-    if let Some(glyph) = icons::construct_icon(construct.kind) {
-        let size = (name_size * 1.25).min(height * 0.9);
-        let family = egui::FontFamily::Name(icons::ICON_FAMILY.into());
-        let used = painter.text(
-            egui::pos2(x, header.center().y),
-            egui::Align2::LEFT_CENTER,
-            glyph,
-            egui::FontId::new(size, family),
-            palette.color,
-        );
-        x = used.right() + 4.0 * zoom;
-    }
-    let name = if construct.name.is_empty() { construct.kind.label() } else { construct.name.as_str() };
-    let kind = construct.kind.label().to_uppercase();
-    let small = egui::FontId::monospace((name_size * 0.62).max(3.5));
-    let access = match construct.access {
-        Access::Public => Some("PUBLIC"),
-        Access::CratePublic => Some("CRATE PUBLIC"),
-        Access::Private | Access::Unknown => None,
-    };
-    let success = tokens().success;
-    let name_font = egui::FontId::proportional(name_size);
-    // The name is in the construct's own text color, as in the design.
-    let white = palette.text;
-    if two_lines {
-        let name_at = egui::pos2(x, header.top() + height * 0.32);
-        painter.text(name_at, egui::Align2::LEFT_CENTER, name, name_font, white);
-        let kind_at = egui::pos2(x, header.top() + height * 0.74);
-        let used = painter.text(kind_at, egui::Align2::LEFT_CENTER, &kind, small.clone(), palette.text);
-        if let Some(access) = access {
-            painter.text(
-                egui::pos2(used.right() + 5.0 * zoom, kind_at.y),
-                egui::Align2::LEFT_CENTER,
-                access,
-                small,
-                success,
-            );
-        }
+    let outline = egui::Stroke::new(outline_width, if state.hovered { palette.color } else { palette.border });
+    if state.inferred {
+        painter.rect_filled(rect, 2.0, palette.bg);
+        card_style::paint_dashed_rect(painter, rect.shrink(outline_width * 0.5), outline);
     } else {
-        let at = egui::pos2(x, header.center().y);
-        let used = painter.text(at, egui::Align2::LEFT_CENTER, name, name_font, white);
-        let used = painter.text(
-            egui::pos2(used.right() + 5.0 * zoom, at.y),
-            egui::Align2::LEFT_CENTER,
-            &kind,
-            small.clone(),
-            palette.text,
+        painter.rect(rect, 2.0, palette.bg, outline, egui::StrokeKind::Inside);
+    }
+    let stripe = match construct {
+        Some(construct) => card_style::stripe_width(construct.kind, geometry, area.zoom),
+        None => geometry.px(geometry.stripe, area.zoom),
+    };
+    // The code sits in a darker well under the title.
+    if code && rect.height() > header_height * 1.25 {
+        let inset = geometry.px(geometry.inset, area.zoom) * 0.5;
+        let well = Rect::from_min_max(
+            Pos2::new(rect.left() + stripe.max(outline_width) + inset, header.bottom()),
+            Pos2::new(rect.right() - inset, rect.bottom() - inset),
         );
-        if let Some(access) = access {
-            painter.text(
-                egui::pos2(used.right() + 5.0 * zoom, at.y),
-                egui::Align2::LEFT_CENTER,
-                access,
-                small,
-                success,
-            );
+        if well.is_positive() {
+            painter.rect_filled(well, 2.0, palette.well);
         }
+    }
+    card_style::paint_stripe(painter, rect, stripe, palette.border);
+    if construct.is_some_and(card_style::is_constructor) {
+        card_style::paint_hatch(painter, header.shrink(outline_width), area.zoom, palette.border);
+    }
+    if readable {
+        let text = Rect::from_min_max(Pos2::new(header.left() + stripe, header.top()), header.max);
+        let clip = painter.with_clip_rect(text.intersect(painter.clip_rect()));
+        card_style::paint_header(&clip, text, name_size, area.zoom, !code, label, palette);
+    }
+    if state.dimmed {
+        card_style::paint_veil(painter, rect);
+    }
+    if state.traced {
+        card_style::paint_ring(painter, rect, area.zoom, crate::ui::tokens::tokens().trace_gold);
+    } else if state.active {
+        card_style::paint_focus_ring(painter, rect, area.zoom);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockKind, CanvasMode, CodeLayout, ConstructKind, FileBlocks, Tiles, link_blocks};
+    use super::{BlockKind, CanvasMode, CodeLayout, ConstructKind, FileBlocks, SemanticCache, TITLE_ROWS, Tiles, link_blocks};
     use std::path::Path;
+
+    fn rust_node(source: &str) -> crate::nodes::file_node::FileNode {
+        crate::nodes::file_node::FileNode::new(1, "lib.rs".into(), source.into(), egui::Pos2::ZERO)
+    }
+
+    #[test]
+    fn a_card_has_a_title_above_its_first_line_and_holds_the_cards_inside_it() {
+        let node = rust_node("impl Counter {\n    fn count(&self) -> usize {\n        let n = 1;\n        n\n    }\n}\n");
+        let blocks = FileBlocks::parse(&node.path, &node.content);
+        let layout = CodeLayout::new(&blocks.0, &node, 700.0, 7.0);
+        let (outer, inner) = (layout.cards[0], layout.cards[1]);
+        // The title is the room between the top of a card and its first row.
+        assert_eq!(layout.rows[0].top() - outer.top(), TITLE_ROWS);
+        assert_eq!(layout.rows[1].top() - inner.top(), TITLE_ROWS);
+        assert!(outer.contains_rect(inner), "{outer:?} holds {inner:?}");
+        assert!(inner.left() > outer.left() && inner.right() < outer.right(), "the card inside is inset");
+        // Rows stay in source order and never share a place.
+        assert!(layout.rows.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()));
+        // Two titles and the padding of two cards make the file taller.
+        assert!(layout.height >= node.line_count as f32 + TITLE_ROWS * 2.0);
+        assert!(layout.rows.iter().all(|row| row.bottom() <= layout.height));
+    }
+
+    #[test]
+    fn a_statement_is_a_row_of_its_function_not_a_card() {
+        let node = rust_node("fn count() -> usize {\n    let n = 1;\n    if n > 0 {\n        return n;\n    }\n    0\n}\n");
+        let blocks = FileBlocks::parse(&node.path, &node.content);
+        assert!(blocks.0.iter().any(|block| block.kind == BlockKind::Statement));
+        let layout = CodeLayout::new(&blocks.0, &node, 700.0, 7.0);
+        let tiles = Tiles::new(&blocks.0, node.line_count);
+        for (index, block) in blocks.0.iter().enumerate() {
+            let is_card = block.kind != BlockKind::Statement;
+            assert_eq!(layout.cards[index].is_positive(), is_card, "{} at Code", block.label);
+            assert_eq!(tiles.0[index].is_positive(), is_card, "{} at Module", block.label);
+        }
+        // Its lines are as wide as the function's other rows.
+        assert_eq!(layout.rows[1].left(), layout.rows[0].left());
+        assert_eq!(layout.rows[3].left(), layout.rows[0].left());
+    }
+
+    #[test]
+    fn a_file_is_taller_by_what_its_cards_add_and_a_file_without_cards_is_not() {
+        let mut cache = SemanticCache::default();
+        let cards = rust_node("pub struct S {\n    n: u8,\n}\n");
+        cache.prepare(&cards, 700.0, 7.0);
+        assert!(cache.extra_rows(1) >= TITLE_ROWS * 2.0, "{}", cache.extra_rows(1));
+        let mut plain = crate::nodes::file_node::FileNode::new(2, "notes.txt".into(), "one\ntwo\n".into(), egui::Pos2::ZERO);
+        cache.prepare(&plain, 700.0, 7.0);
+        assert_eq!(cache.extra_rows(2), 0.0);
+        assert_eq!(cache.extra_rows(3), 0.0, "a file that was not read");
+        // The node is drawn taller only while a level is on; a layout keeps
+        // the same room for it either way.
+        plain.extra_rows = 4.0;
+        let classic = plain.size(700.0, 11.0);
+        assert_eq!(plain.slot_size(700.0, 11.0).y - classic.y, 4.0 * crate::nodes::file_node::line_height(11.0));
+        plain.titled = true;
+        assert_eq!(plain.size(700.0, 11.0), plain.slot_size(700.0, 11.0));
+    }
 
     #[test]
     fn code_layout_keeps_source_rows_unique_and_stacks_when_narrow() {

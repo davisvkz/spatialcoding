@@ -34,6 +34,15 @@ pub struct FileNode {
     /// The user put the file where it is (by dragging it): a layout leaves it
     /// there.
     pub pinned: bool,
+    /// Rows the titles and the padding of the file's cards add to its source
+    /// lines. It depends on the source only, not on the level, so the room a
+    /// layout keeps for the file is the same at every level. Set by the
+    /// canvas from the file's card layout.
+    pub extra_rows: f32,
+    /// A semantic level is on: the node is drawn with its extra rows. At
+    /// Classic it is drawn as tall as its source and the rows stay empty
+    /// below it.
+    pub titled: bool,
 }
 
 impl FileNode {
@@ -51,6 +60,8 @@ impl FileNode {
             collapsed: false,
             shown_lines: 0,
             pinned: false,
+            extra_rows: 0.0,
+            titled: false,
         }
     }
 
@@ -60,8 +71,28 @@ impl FileNode {
     pub fn size(&self, node_width: f32, font_size: f32) -> egui::Vec2 {
         let height = HEADER_HEIGHT
             + CODE_PADDING * 2.0
-            + self.visible_lines() as f32 * line_height(font_size);
+            + (self.visible_lines() as f32 + self.shown_extra_rows()) * line_height(font_size);
         egui::vec2(node_width, height)
+    }
+
+    /// The room a layout keeps for the node: its size at the semantic levels,
+    /// whatever the level is now. Changing the level then never asks for a
+    /// new layout, and no file runs into the one below it.
+    pub fn slot_size(&self, node_width: f32, font_size: f32) -> egui::Vec2 {
+        let height = HEADER_HEIGHT
+            + CODE_PADDING * 2.0
+            + (self.visible_lines() as f32 + self.extra_rows) * line_height(font_size);
+        egui::vec2(node_width, height)
+    }
+
+    /// World-space rect of the room a layout keeps for the node.
+    pub fn slot_rect(&self, node_width: f32, font_size: f32) -> egui::Rect {
+        egui::Rect::from_min_size(self.position, self.slot_size(node_width, font_size))
+    }
+
+    /// The extra rows the node is drawn with now.
+    pub fn shown_extra_rows(&self) -> f32 {
+        if self.titled { self.extra_rows } else { 0.0 }
     }
 
     /// World-space rect of the node. Independent of zoom/LOD.
@@ -103,11 +134,19 @@ impl FileNode {
     /// a long file attach to its marker row.
     pub fn line_anchor_y(&self, line: usize, font_size: f32) -> Option<f32> {
         self.anchor_row(line).map(|row| {
+            // The marker row is the last of the node, below any extra rows.
+            let extra = if self.marker_row() == Some(row) { self.shown_extra_rows() } else { 0.0 };
             self.position.y
                 + HEADER_HEIGHT
                 + CODE_PADDING
-                + (row as f32 + 0.5) * line_height(font_size)
+                + (row as f32 + extra + 0.5) * line_height(font_size)
         })
+    }
+
+    /// Rows from the first code row to the "Long file" marker row, which is
+    /// the last row of the node.
+    pub fn marker_offset(&self) -> f32 {
+        self.code_lines() as f32 + self.shown_extra_rows()
     }
 
     pub fn file_name(&self) -> &str {
@@ -215,6 +254,14 @@ mod tests {
         assert_eq!(n.anchor_row(50), None, "past the end of the file");
         assert_eq!(n.line_anchor_y(30, 10.0), n.line_anchor_y(10, 10.0));
         assert_eq!(n.line_anchor_y(30, 10.0).unwrap(), 6.0 + HEADER_HEIGHT + CODE_PADDING + 10.5 * line_height(10.0));
+        // At a semantic level the marker is the last row, under the extra rows.
+        n.extra_rows = 3.0;
+        assert_eq!(n.marker_offset(), 10.0, "not drawn at Classic");
+        n.titled = true;
+        assert_eq!(n.marker_offset(), 13.0);
+        assert_eq!(n.line_anchor_y(30, 10.0).unwrap(), 6.0 + HEADER_HEIGHT + CODE_PADDING + 13.5 * line_height(10.0));
+        assert_eq!(n.line_anchor_y(3, 10.0).unwrap(), 6.0 + HEADER_HEIGHT + CODE_PADDING + 3.5 * line_height(10.0));
+        (n.extra_rows, n.titled) = (0.0, false);
         n.collapsed = false;
         assert_eq!((n.code_lines(), n.visible_lines(), n.marker_row()), (50, 50, None));
         let mut short = node("b.rs", "a\nb");

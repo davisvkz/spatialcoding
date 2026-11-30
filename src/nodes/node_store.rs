@@ -203,7 +203,7 @@ impl NodeStore {
         for id in self.file_nodes.keys().copied().collect::<Vec<_>>() {
             let Some(folder) = self.file_folder(id) else { continue };
             *direct_files.entry(folder).or_default() += 1;
-            let rect = self.file_nodes[&id].world_rect(node_width, font_size);
+            let rect = self.file_nodes[&id].slot_rect(node_width, font_size);
             match self.layout_collapsed_ancestor(Some(folder), true) {
                 None => child_rects.entry(folder).or_default().push(rect),
                 Some(card) if self.view.revealed_files.contains(&id) => {

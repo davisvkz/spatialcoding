@@ -9,6 +9,8 @@ mod card;
 mod column;
 mod ribbon;
 
+pub use ribbon::{CURRENT_ALPHA, OTHER_ALPHA};
+
 use egui::{Color32, Frame, Layout, RichText, Vec2};
 
 use crate::highlight::syntect_hl::Highlighter;
@@ -62,10 +64,11 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, highlighter: &mut Highlig
     let available = ctx.available_rect().height();
 
     let panel = egui::TopBottomPanel::bottom("trace_tray")
-        // The tray is framed in the focus color, as the design's trace overlay.
+        // The tray is framed in its own color, the teal of the design's trace
+        // overlay; the focus color stays the selection's.
         .frame(Frame::NONE.fill(theme.panel_bg).stroke(egui::Stroke::new(
             1.5_f32,
-            crate::ui::tokens::with_alpha(crate::ui::tokens::tokens().focus, 140),
+            crate::ui::tokens::with_alpha(crate::ui::tokens::tokens().relative, 150),
         )));
     let panel = match tray {
         TrayMode::Minimized => panel.resizable(false).exact_height(HEADER_HEIGHT),
@@ -116,7 +119,13 @@ fn header(ui: &mut egui::Ui, view: &View, tray: TrayMode, acts: &mut Vec<Act>) {
             }
         });
         ui.add_space(8.0);
-        options_menu(ui, trace.options, acts);
+        // The options are in the header itself when there is room for them
+        // beside the buttons on the right, and in a menu when there is not.
+        if ui.available_width() >= INLINE_OPTIONS_WIDTH {
+            inline_options(ui, view.theme, trace.options, acts);
+        } else {
+            options_menu(ui, trace.options, acts);
+        }
 
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(6.0);
@@ -137,6 +146,43 @@ fn header(ui: &mut egui::Ui, view: &View, tray: TrayMode, acts: &mut Vec<Act>) {
             }
         });
     });
+}
+
+/// The room the options need in the header, with the buttons on its right.
+const INLINE_OPTIONS_WIDTH: f32 = 720.0;
+
+/// One option of the header: its name and its choices in mono, the chosen
+/// one in the tray's color. Returns whether the choice changed.
+fn inline_choice<T: PartialEq + Copy>(ui: &mut egui::Ui, theme: &Theme, name: &str, value: &mut T, choices: &[(T, &str)]) -> bool {
+    let mut changed = false;
+    ui.label(RichText::new(format!("{name}:")).monospace().size(10.5).color(theme.text_muted));
+    for (choice, text) in choices {
+        let chosen = *value == *choice;
+        let color = if chosen { crate::ui::tokens::tokens().relative } else { theme.text_secondary };
+        let response = ui.add(egui::Button::new(RichText::new(*text).monospace().size(10.5).color(color)).frame(false));
+        let label = format!("{name}: {text}");
+        response.widget_info(move || egui::WidgetInfo::selected(egui::WidgetType::Button, true, chosen, label.clone()));
+        if response.clicked() && !chosen {
+            *value = *choice;
+            changed = true;
+        }
+    }
+    ui.add_space(8.0);
+    changed
+}
+
+fn inline_options(ui: &mut egui::Ui, theme: &Theme, options: Options, acts: &mut Vec<Act>) {
+    let mut edited = options;
+    let mut changed = false;
+    ui.spacing_mut().item_spacing.x = 4.0;
+    changed |= inline_choice(ui, theme, "Members", &mut edited.members, &[(Members::Connected, "Connected"), (Members::All, "All")]);
+    changed |= inline_choice(ui, theme, "Order", &mut edited.order, &[(Order::Source, "Source"), (Order::Access, "Access")]);
+    changed |= inline_choice(ui, theme, "Traced", &mut edited.traced, &[(Fold::Open, "Open"), (Fold::Folded, "Folded")]);
+    changed |= inline_choice(ui, theme, "Connected", &mut edited.connected, &[(Fold::Open, "Open"), (Fold::Folded, "Folded")]);
+    changed |= inline_choice(ui, theme, "Signatures", &mut edited.signatures, &[(Signatures::Auto, "Auto"), (Signatures::On, "On"), (Signatures::Off, "Off")]);
+    if changed {
+        acts.push(Act::Options(edited));
+    }
 }
 
 fn options_menu(ui: &mut egui::Ui, options: Options, acts: &mut Vec<Act>) {

@@ -57,7 +57,11 @@ pub(super) fn columns(ui: &mut egui::Ui, view: &View, highlighter: &mut Highligh
         Direction::Callers => ribbon::PRIMARY_CARD,
         Direction::Dependencies => ribbon::FOCUSED_CARD,
     };
-    ribbon::paint(ui, ui.painter(), scrolled.inner_rect, reached);
+    // The other call sites of the perspective have a faint ribbon each, to
+    // the card of the construct they reach when it is listed.
+    let current = frame.call_site.min(view.sites.len().saturating_sub(1));
+    let card_of = |place: usize| view.sites.get(place).map(|site| site.to.as_str().to_owned());
+    ribbon::paint(ui, ui.painter(), scrolled.inner_rect, reached, current, &card_of);
 }
 
 /// A column of fixed size that scrolls on its own.
@@ -115,6 +119,13 @@ fn card_for<'a>(view: &'a View, key: &ConstructKey, fold: Fold, emphasized: bool
         .get(view.trace.frame().call_site)
         .filter(|site| site.node == node_id && lines.contains(&site.line))
         .map(|site| site.line);
+    let sites = view
+        .sites
+        .iter()
+        .enumerate()
+        .filter(|(_, site)| site.node == node_id && lines.contains(&site.line))
+        .map(|(place, site)| (place, site.line))
+        .collect();
     let body = if fold == Fold::Folded || construct.kind == ConstructKind::File {
         Body::Folded
     } else {
@@ -129,8 +140,11 @@ fn card_for<'a>(view: &'a View, key: &ConstructKey, fold: Fold, emphasized: bool
         signature: signature_of(view, construct),
         lines,
         marked,
+        sites,
         body,
         emphasized,
+        hue: construct.hue,
+        key: construct.key.as_str(),
     })
 }
 
@@ -193,6 +207,7 @@ fn primary_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter,
             match card_for(view, key, trace.options.traced, emphasized) {
                 Some(card) => {
                     let response = card::draw(ui, view.theme, highlighter, &card);
+                    ribbon::remember_card(ui, key.as_str(), response.rect);
                     if *key == landing {
                         ribbon::remember(ui, ribbon::PRIMARY_CARD, response.rect);
                     }
@@ -308,21 +323,56 @@ fn connected_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighte
                 });
         }
         ui.add_space(4.0);
+        // A tree: directory, file, construct. A directory or a file folds.
+        let directory = scope_palette(Hue::Directory);
         for dir in groups {
-            ui.label(RichText::new(format!("{} \u{b7} {}", dir.dir, plural(dir.calls, "call", "calls"))).size(11.0).color(muted(view)));
+            let text = RichText::new(format!("{} \u{b7} {}", dir.dir, plural(dir.calls, "call", "calls"))).monospace().size(11.0).color(directory.text);
+            if !tree_row(ui, view, ("trace-dir", &dir.dir), 0.0, icons::FOLDER, &dir.dir, text) {
+                continue;
+            }
             for file in &dir.files {
                 let name = file.file.rsplit('/').next().unwrap_or(&file.file);
-                ui.horizontal(|ui| {
-                    ui.add_space(6.0);
-                    ui.label(icons::icon(icons::FILE, 11.0).color(muted(view)));
-                    ui.label(RichText::new(format!("{name} \u{b7} {}", plural(file.calls, "call", "calls"))).size(11.5).color(view.theme.text_secondary));
-                });
+                let text = RichText::new(format!("{name} \u{b7} {}", plural(file.calls, "call", "calls"))).size(11.5).color(view.theme.text_secondary);
+                if !tree_row(ui, view, ("trace-file", &file.file), TREE_INDENT, icons::FILE, name, text) {
+                    continue;
+                }
+                let top = ui.cursor().top();
                 for item in &file.items {
                     item_row(ui, view, highlighter, item, acts);
                 }
+                // The line that ties the constructs to their file.
+                let x = ui.min_rect().left() + TREE_INDENT + 7.0;
+                ui.painter().line_segment(
+                    [egui::pos2(x, top), egui::pos2(x, ui.cursor().top() - 2.0)],
+                    egui::Stroke::new(1.0_f32, with_alpha(view.theme.text_muted, 70)),
+                );
             }
         }
     });
+}
+
+/// How far each level of the tree is from the one above it.
+const TREE_INDENT: f32 = 14.0;
+
+/// A row of the tree that folds: a chevron, an icon and `text`. Returns
+/// whether what is under it is shown. The fold lasts while the app runs.
+fn tree_row(ui: &mut egui::Ui, view: &View, id: impl std::hash::Hash, indent: f32, icon: &str, name: &str, text: RichText) -> bool {
+    let id = egui::Id::new(id);
+    let folded = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.add_space(indent);
+        let glyph = if folded { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
+        let chevron = ui.add(egui::Button::new(icons::icon(glyph, 10.0).color(muted(view))).frame(false).min_size(Vec2::new(14.0, 14.0)));
+        let label = format!("{} {name}", if folded { "Unfold" } else { "Fold" });
+        chevron.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.clone()));
+        if chevron.clicked() {
+            ui.data_mut(|data| data.insert_temp(id, !folded));
+        }
+        ui.label(icons::icon(icon, 11.0).color(muted(view)));
+        ui.label(text);
+    });
+    !folded
 }
 
 fn item_row(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter, item: &crate::trace::Item, acts: &mut Vec<Act>) {
@@ -332,8 +382,10 @@ fn item_row(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter, item:
     let text = if item.calls > 0 { format!("{name} \u{b7} {}", plural(item.calls, "call", "calls")) } else { format!("{name} \u{b7} linked") };
     let response = ui
         .horizontal(|ui| {
-            ui.add_space(14.0);
-            ui.label(icons::icon(icons::construct_icon(kind).unwrap_or(icons::FILE), 12.0).color(muted(view)));
+            ui.add_space(TREE_INDENT * 2.0 + 6.0);
+            // The icon is in the color of the construct's kind, as its card.
+            let color = view.scene.construct(&item.key).and_then(|c| c.hue).map_or(muted(view), |hue| scope_palette(hue).color);
+            ui.label(icons::icon(icons::construct_icon(kind).unwrap_or(icons::FILE), 12.0).color(color));
             ui.selectable_label(selected, text).on_hover_text(item.key.as_str())
         })
         .inner;
@@ -345,7 +397,12 @@ fn item_row(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter, item:
     }
     if selected && let Some(card) = card_for(view, &item.key, view.trace.options.connected, false) {
         ui.add_space(2.0);
-        let response = card::draw(ui, view.theme, highlighter, &card);
+        let response = ui
+            .horizontal(|ui| {
+                ui.add_space(TREE_INDENT * 2.0 + 6.0);
+                card::draw(ui, view.theme, highlighter, &card)
+            })
+            .inner;
         ribbon::remember(ui, ribbon::FOCUSED_CARD, response.rect);
         ui.add_space(4.0);
     }

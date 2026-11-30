@@ -87,6 +87,82 @@ pub fn sites(trace: &TraceState, scene: &Scene) -> Vec<CallSite> {
     trace.perspective().map(|(other, direction)| call_sites(scene, trace.primary(), &other, direction)).unwrap_or_default()
 }
 
+/// A construct of the trace as the canvas finds it: the file node it is in
+/// and its lines there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CanvasMark {
+    pub node: u64,
+    /// First and last line; `None` for a whole file.
+    pub lines: Option<(usize, usize)>,
+    /// The line its card starts on.
+    pub decl_line: usize,
+}
+
+/// What the canvas shows of the open tray: the construct being traced, its
+/// callers or dependencies, the one in focus and the current call site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanvasTrace {
+    pub primary: Option<CanvasMark>,
+    pub connected: Vec<CanvasMark>,
+    pub focus: Option<CanvasMark>,
+    pub direction: Direction,
+    /// File node and 0-based line of the current call site.
+    pub site: Option<(u64, usize)>,
+}
+
+impl CanvasTrace {
+    /// The ends of the wires on the traced path, as (user, used): a caller
+    /// uses the traced construct, which uses its dependencies.
+    pub fn wires(&self) -> Vec<(CanvasMark, CanvasMark)> {
+        let Some(primary) = self.primary else { return Vec::new() };
+        self.connected
+            .iter()
+            .map(|other| match self.direction {
+                Direction::Callers => (*other, primary),
+                Direction::Dependencies => (primary, *other),
+            })
+            .collect()
+    }
+
+    /// The lines of file `node` that are part of the trace: a card that
+    /// holds none of them is not.
+    pub fn lines_of(&self, node: u64) -> std::collections::HashSet<usize> {
+        self.primary
+            .iter()
+            .chain(&self.connected)
+            .chain(&self.focus)
+            .filter(|mark| mark.node == node)
+            .map(|mark| mark.decl_line)
+            .collect()
+    }
+}
+
+/// What the canvas shows of the tray, or `None` with the tray closed. Only
+/// constructs of open files have a mark.
+pub fn on_canvas(state: &AppState) -> Option<CanvasTrace> {
+    let trace = state.trace.as_ref()?;
+    let scene = scene_of(state);
+    let mark = |key: &ConstructKey| {
+        let construct = scene.construct(key)?;
+        let node = scene.node_of(key)?;
+        let whole = matches!(construct.kind, crate::model::ConstructKind::File | crate::model::ConstructKind::Directory);
+        Some(CanvasMark {
+            node,
+            lines: (!whole).then_some((construct.lines.start, construct.lines.end)),
+            decl_line: construct.decl_line,
+        })
+    };
+    let frame = trace.frame();
+    let places = sites(trace, &scene);
+    Some(CanvasTrace {
+        primary: mark(trace.primary()),
+        connected: rows_of(trace, &scene).iter().filter_map(mark).collect(),
+        focus: frame.focus.as_ref().and_then(mark),
+        direction: trace.direction(),
+        site: places.get(frame.call_site.min(places.len().saturating_sub(1))).map(|site| (site.node, site.line)),
+    })
+}
+
 fn rows_of(trace: &TraceState, scene: &Scene) -> Vec<ConstructKey> {
     rows(&connected(scene, trace.primary(), trace.direction()))
 }

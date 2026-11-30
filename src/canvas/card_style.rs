@@ -5,7 +5,10 @@
 
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind};
 
-use crate::model::{Construct, ConstructKind};
+use crate::model::{Access, Construct, ConstructKind};
+use crate::ui::icons;
+
+use super::scope_palette::ScopePalette;
 use crate::ui::tokens::{
     FILE_FOLD, FOCUS_RING_GAP, FOCUS_RING_WIDTH, HATCH_ALPHA, HATCH_PERIOD, HATCH_STROKE, LevelGeometry, tokens,
 };
@@ -38,16 +41,13 @@ pub fn paint_stripe(painter: &Painter, rect: Rect, width: f32, color: Color32) {
 
 /// Diagonal stripes at 45° across `rect`, clipped to it: the constructor's
 /// texture. Skipped when the period would be under 3 px (too small to read).
-pub fn paint_hatch(painter: &Painter, rect: Rect, zoom: f32) {
+pub fn paint_hatch(painter: &Painter, rect: Rect, zoom: f32, color: Color32) {
     let period = HATCH_PERIOD * zoom;
     if period < 3.0 || !rect.is_positive() || !painter.clip_rect().intersects(rect) {
         return;
     }
     let clip = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-    let stroke = Stroke::new(
-        (HATCH_STROKE * zoom).max(1.0),
-        Color32::from_white_alpha(HATCH_ALPHA),
-    );
+    let stroke = Stroke::new((HATCH_STROKE * zoom).max(1.0), color.gamma_multiply(HATCH_ALPHA as f32 / 255.0 * 2.5));
     let (width, height) = (rect.width(), rect.height());
     let lines = ((width + height) / period).ceil() as usize;
     // One line is far more than a frame needs at any zoom; bail out instead.
@@ -60,6 +60,103 @@ pub fn paint_hatch(painter: &Painter, rect: Rect, zoom: f32) {
     }
 }
 
+/// What a card's title says: the glyph of its kind, its name, the word for
+/// its kind and, when it has one, its visibility.
+#[derive(Debug, Clone, Copy)]
+pub struct HeaderLabel<'a> {
+    pub icon: Option<&'static str>,
+    pub name: &'a str,
+    pub kind: &'static str,
+    pub access: Option<&'static str>,
+}
+
+impl<'a> HeaderLabel<'a> {
+    pub fn of(construct: &'a Construct) -> Self {
+        let kind = if is_constructor(construct) { "constructor" } else { construct.kind.label() };
+        Self {
+            icon: icons::construct_icon(construct.kind),
+            name: if construct.name.is_empty() { kind } else { &construct.name },
+            kind,
+            access: match construct.access {
+                Access::Public => Some("PUBLIC"),
+                Access::CratePublic => Some("CRATE PUBLIC"),
+                Access::Private | Access::Unknown => None,
+            },
+        }
+    }
+}
+
+/// The smallest size the small print of a title is drawn at.
+const SMALL_PRINT_PX: f32 = 9.0;
+
+/// The title of a card in `header`: the icon, the name in the construct's
+/// text color, the kind in small monospace and the visibility in green. The
+/// name is on a line of its own when the header is tall enough for two.
+/// `name_size` is the size of the name on the screen; the caller does not
+/// call this for a header too small to read. The canvas and the trace tray
+/// both draw their cards' titles with it.
+pub fn paint_header(
+    painter: &Painter,
+    header: Rect,
+    name_size: f32,
+    zoom: f32,
+    capitals: bool,
+    label: HeaderLabel<'_>,
+    palette: ScopePalette,
+) {
+    let height = header.height();
+    let small_size = (name_size * 0.76).max(SMALL_PRINT_PX);
+    let two_lines = height >= name_size + small_size + 4.0;
+    let pad = (7.0 * zoom).clamp(4.0, 10.0);
+    let mut x = header.left() + pad;
+    if let Some(glyph) = label.icon {
+        let size = (name_size * 1.25).min(height * 0.9);
+        let family = egui::FontFamily::Name(icons::ICON_FAMILY.into());
+        let used = painter.text(
+            Pos2::new(x, header.center().y),
+            egui::Align2::LEFT_CENTER,
+            glyph,
+            egui::FontId::new(size, family),
+            palette.color,
+        );
+        x = used.right() + pad * 0.7;
+    }
+    let kind = if capitals { label.kind.to_uppercase() } else { label.kind.to_owned() };
+    let small = egui::FontId::monospace(small_size);
+    let name_font = egui::FontId::proportional(name_size);
+    let name = if label.name.is_empty() { label.kind } else { label.name };
+    let (name_at, kind_at) = if two_lines {
+        let gap = (height - name_size - small_size) / 3.0;
+        let name_y = header.top() + gap + name_size * 0.5;
+        (Pos2::new(x, name_y), Pos2::new(x, name_y + name_size * 0.5 + gap * 0.6 + small_size * 0.5))
+    } else {
+        let at = Pos2::new(x, header.center().y);
+        let used = painter.text(at, egui::Align2::LEFT_CENTER, name, name_font.clone(), Color32::TRANSPARENT);
+        (at, Pos2::new(used.right() + pad, at.y))
+    };
+    painter.text(name_at, egui::Align2::LEFT_CENTER, name, name_font, palette.text);
+    // On one line the small print needs the room the name leaves.
+    if !two_lines && kind_at.x > header.right() - pad {
+        return;
+    }
+    let mut after = kind_at.x;
+    if two_lines || name != label.kind {
+        let used = painter.text(kind_at, egui::Align2::LEFT_CENTER, &kind, small.clone(), palette.color);
+        after = used.right() + pad;
+    }
+    if let Some(access) = label.access {
+        painter.text(Pos2::new(after, kind_at.y), egui::Align2::LEFT_CENTER, access, small, tokens().success);
+    }
+}
+
+/// The veil over a card that is not part of what is being read.
+pub fn paint_veil(painter: &Painter, rect: Rect) {
+    painter.rect_filled(rect, 2.0, tokens().bg2.gamma_multiply(VEIL_ALPHA));
+}
+
+/// How much of a dimmed card the veil hides.
+pub const VEIL_ALPHA: f32 = 0.55;
+
 /// A dashed outline, for a scope that is inferred and not written in the code.
 pub fn paint_dashed_rect(painter: &Painter, rect: Rect, stroke: Stroke) {
     let dash = (6.0 * stroke.width).max(4.0);
@@ -71,38 +168,67 @@ pub fn paint_dashed_rect(painter: &Painter, rect: Rect, stroke: Stroke) {
 
 /// The ring around the focused scope: outside the card, with a gap.
 pub fn paint_focus_ring(painter: &Painter, rect: Rect, zoom: f32) {
+    paint_ring(painter, rect, zoom, tokens().focus);
+}
+
+/// A ring of `color` around a card, outside it and with a gap: the focus
+/// color for the selection, gold for the construct being traced.
+pub fn paint_ring(painter: &Painter, rect: Rect, zoom: f32, color: Color32) {
     let gap = (FOCUS_RING_GAP * zoom).max(1.0);
     painter.rect_stroke(
         rect.expand(gap),
         3.0,
-        Stroke::new((FOCUS_RING_WIDTH * zoom).max(1.5), tokens().focus),
+        Stroke::new((FOCUS_RING_WIDTH * zoom).max(1.5), color),
         StrokeKind::Outside,
     );
 }
 
-/// The folded top-right corner of a file card: the corner is cut with the
-/// canvas color and a lighter triangle shows the fold.
-pub fn paint_file_fold(painter: &Painter, rect: Rect, zoom: f32, canvas: Color32, fold: Color32) {
+/// The folded top-right corner of a file card: a triangle in the corner and
+/// the crease across it. Nothing is cut out of the card, so the fold looks
+/// the same over the canvas and over a folder.
+pub fn paint_file_fold(painter: &Painter, rect: Rect, zoom: f32, fold: Color32) {
     let size = (FILE_FOLD * zoom).min(rect.width() * 0.4).min(rect.height() * 0.4);
     if size < 3.0 {
         return;
     }
     let (right, top) = (rect.right(), rect.top());
+    let crease = [Pos2::new(right - size, top), Pos2::new(right, top + size)];
     painter.add(Shape::convex_polygon(
-        vec![Pos2::new(right - size, top), Pos2::new(right, top), Pos2::new(right, top + size)],
-        canvas,
+        vec![crease[0], Pos2::new(right - size, top + size), crease[1]],
+        fold.gamma_multiply(0.55),
         Stroke::NONE,
     ));
-    painter.add(Shape::convex_polygon(
-        vec![Pos2::new(right - size, top), Pos2::new(right - size, top + size), Pos2::new(right, top + size)],
-        fold,
-        Stroke::NONE,
-    ));
+    painter.line_segment(crease, Stroke::new(1.0_f32, fold));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn construct(kind: ConstructKind, name: &str, access: Access) -> Construct {
+        let mut found = crate::analysis::scopes::extract(std::path::Path::new("lib.rs"), "pub struct S;\n")
+            .into_iter()
+            .find(|c| c.kind == ConstructKind::Struct)
+            .expect("a struct");
+        (found.kind, found.name, found.access) = (kind, name.to_owned(), access);
+        found
+    }
+
+    #[test]
+    fn a_title_names_the_construct_its_kind_and_its_visibility() {
+        let method = construct(ConstructKind::Method, "read", Access::Public);
+        let label = HeaderLabel::of(&method);
+        assert_eq!((label.name, label.kind, label.access), ("read", "method", Some("PUBLIC")));
+        assert!(label.icon.is_some());
+        // A function called `new` is the constructor of the design.
+        let new = construct(ConstructKind::Function, "new", Access::CratePublic);
+        let label = HeaderLabel::of(&new);
+        assert_eq!((label.name, label.kind, label.access), ("new", "constructor", Some("CRATE PUBLIC")));
+        // Without a name the kind stands for it, and a private one has no badge.
+        let nameless = construct(ConstructKind::Impl, "", Access::Private);
+        let label = HeaderLabel::of(&nameless);
+        assert_eq!((label.name, label.access), (label.kind, None));
+    }
 
     #[test]
     fn fields_and_variants_have_the_wider_stripe() {

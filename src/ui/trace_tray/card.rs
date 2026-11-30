@@ -7,12 +7,17 @@ use std::path::Path;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
+use crate::canvas::card_style::{self, HeaderLabel};
+use crate::canvas::scope_palette::scope_palette;
 use crate::highlight::syntect_hl::Highlighter;
-use crate::model::{Access, ConstructKind};
+use crate::model::{Access, ConstructKind, Hue};
 use crate::ui::icons;
 use crate::ui::theme::Theme;
+use crate::ui::tokens::{tokens, with_alpha};
 
-const HEADER: f32 = 24.0;
+const HEADER: f32 = 34.0;
+/// Width of the stripe along the left edge, as on the canvas at Code.
+const STRIPE: f32 = 4.0;
 const ROW: f32 = 16.0;
 const FONT: f32 = 12.0;
 const GUTTER: f32 = 34.0;
@@ -32,6 +37,24 @@ pub enum Body {
 }
 
 impl Body {
+    /// The next of the three, for the chevron of a card: all the code, the
+    /// signature, only the title.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Full => Self::Signature,
+            Self::Signature => Self::Folded,
+            Self::Folded => Self::Full,
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Full => "its code",
+            Self::Signature => "its signature",
+            Self::Folded => "only its title",
+        }
+    }
+
     /// What Signatures says for a card of `lines` lines.
     pub fn for_signatures(signatures: crate::trace::Signatures, lines: usize) -> Self {
         use crate::trace::Signatures::{Auto, Off, On};
@@ -56,19 +79,30 @@ pub struct Card<'a> {
     pub signature: RangeInclusive<usize>,
     /// A line to mark (a call site), 0-based.
     pub marked: Option<usize>,
+    /// The other call sites in the card: which place each is, and its line.
+    pub sites: Vec<(usize, usize)>,
     pub body: Body,
     /// Drawn as the one the tray is about.
     pub emphasized: bool,
+    /// The color family of the construct, as on the canvas.
+    pub hue: Option<Hue>,
+    /// The construct's key: what the card's own fold is remembered by.
+    pub key: &'a str,
+}
+
+/// Where the user's fold of one card is kept: it lasts while the app runs.
+fn fold_id(key: &str) -> egui::Id {
+    egui::Id::new(("trace-card-fold", key))
 }
 
 impl Card<'_> {
     /// The source lines the card draws, in order, with whether each is the
     /// marked one; `None` stands for the "more lines" row.
-    fn rows(&self) -> Vec<Row> {
+    fn rows(&self, body: Body) -> Vec<Row> {
         let (first, last) = (*self.lines.start(), *self.lines.end());
         let mut out = Vec::new();
         let marked = self.marked.filter(|line| (first..=last).contains(line));
-        match self.body {
+        match body {
             Body::Full => {
                 let total = last + 1 - first;
                 let shown = total.min(MAX_ROWS);
@@ -82,7 +116,7 @@ impl Card<'_> {
                 }
             }
             Body::Signature | Body::Folded => {
-                if self.body == Body::Signature {
+                if body == Body::Signature {
                     let end = (*self.signature.end()).min(*self.signature.start() + MAX_ROWS - 1);
                     out.extend((*self.signature.start()..=end).map(Row::Line));
                 }
@@ -100,22 +134,22 @@ enum Row {
     More(usize),
 }
 
-fn glyph(kind: ConstructKind) -> &'static str {
-    icons::construct_icon(kind).unwrap_or(icons::FILE)
-}
-
-fn access_label(access: Access) -> &'static str {
+fn access_badge(access: Access) -> Option<&'static str> {
     match access {
-        Access::Public => "pub",
-        Access::CratePublic => "pub(crate)",
-        Access::Private | Access::Unknown => "",
+        Access::Public => Some("PUBLIC"),
+        Access::CratePublic => Some("CRATE PUBLIC"),
+        Access::Private | Access::Unknown => None,
     }
 }
 
-/// Draws the card at the width left in `ui`.
+/// Draws the card at the width left in `ui`: the same card as on the canvas,
+/// in the colors of its kind, with its title over a darker well of code.
 pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, card: &Card) -> egui::Response {
-    let rows = card.rows();
-    let height = HEADER + rows.len() as f32 * ROW + 6.0;
+    // The fold the user chose for this card, over what the options say.
+    let chosen = ui.data(|data| data.get_temp::<Body>(fold_id(card.key)));
+    let card_body = chosen.unwrap_or(card.body);
+    let rows = card.rows(card_body);
+    let height = HEADER + rows.len() as f32 * ROW + if rows.is_empty() { 0.0 } else { 8.0 };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
     let label = format!("Card {}", card.name);
     response.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.clone()));
@@ -123,33 +157,59 @@ pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, car
         return response;
     }
     let painter = ui.painter_at(rect);
-    let stroke = if card.emphasized { Stroke::new(1.5_f32, theme.accent) } else { Stroke::new(1.0_f32, theme.node_border) };
-    painter.rect(rect, 6.0, theme.node_bg, stroke, egui::StrokeKind::Inside);
-    painter.rect_filled(Rect::from_min_size(rect.min + Vec2::splat(1.0), Vec2::new(rect.width() - 2.0, HEADER - 1.0)), 5.0, theme.node_header);
+    let palette = scope_palette(card.hue.unwrap_or(Hue::File));
+    let relative = tokens().relative;
+    let stroke = if card.emphasized { Stroke::new(1.5_f32, relative) } else { Stroke::new(1.0_f32, palette.border) };
+    painter.rect(rect, 4.0, palette.bg, stroke, egui::StrokeKind::Inside);
+    let stripe = if matches!(card.kind, ConstructKind::Field | ConstructKind::Variant) { STRIPE + 2.0 } else { STRIPE };
+    card_style::paint_stripe(&painter, rect.shrink(1.0), stripe, palette.border);
 
-    // Header: icon, name, kind and access.
-    let mid = rect.top() + HEADER / 2.0;
-    painter.text(Pos2::new(rect.left() + 8.0, mid), egui::Align2::LEFT_CENTER, glyph(card.kind), FontId::new(13.0, egui::FontFamily::Name(icons::ICON_FAMILY.into())), theme.text_secondary);
-    let name_end = painter
-        .text(Pos2::new(rect.left() + 28.0, mid), egui::Align2::LEFT_CENTER, &card.name, FontId::proportional(12.5), theme.text_primary)
-        .right();
-    let kind = match access_label(card.access) {
-        "" => card.kind.label().to_owned(),
-        access => format!("{access} {}", card.kind.label()),
+    // The title, as on the canvas: icon, name, kind and visibility.
+    let header = Rect::from_min_max(Pos2::new(rect.left() + stripe, rect.top()), Pos2::new(rect.right() - 24.0, rect.top() + HEADER));
+    let constructor = matches!(card.kind, ConstructKind::Function | ConstructKind::Method) && card.name == "new";
+    if constructor {
+        card_style::paint_hatch(&painter, Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + HEADER)).shrink(1.0), 1.0, palette.border);
+    }
+    let title = HeaderLabel {
+        icon: Some(icons::construct_icon(card.kind).unwrap_or(icons::FILE)),
+        name: &card.name,
+        kind: if constructor { "constructor" } else { card.kind.label() },
+        access: access_badge(card.access),
     };
-    painter.text(Pos2::new(name_end + 8.0, mid), egui::Align2::LEFT_CENTER, kind, FontId::proportional(11.0), theme.text_muted);
+    card_style::paint_header(&painter.with_clip_rect(header), header, 12.5, 1.0, false, title, palette);
+
+    // The chevron folds this card alone: its code, its signature, its title.
+    let chevron = Rect::from_min_size(Pos2::new(rect.right() - 24.0, rect.top() + 2.0), Vec2::new(22.0, HEADER - 4.0));
+    let fold = ui.interact(chevron, ui.id().with(("fold", card.key)), Sense::click());
+    let next = card_body.next();
+    let hint = format!("Fold card {}", card.name);
+    fold.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint.clone()));
+    let glyph = if card_body == Body::Folded { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
+    painter.text(
+        chevron.center(),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        FontId::new(12.0, egui::FontFamily::Name(icons::ICON_FAMILY.into())),
+        if fold.hovered() { palette.text } else { palette.color },
+    );
+    if fold.on_hover_text(format!("Show {}", next.word())).clicked() {
+        ui.data_mut(|data| data.insert_temp(fold_id(card.key), next));
+    }
 
     if rows.is_empty() {
         return response;
     }
+    let well = Rect::from_min_max(Pos2::new(rect.left() + stripe + 3.0, rect.top() + HEADER), Pos2::new(rect.right() - 4.0, rect.bottom() - 4.0));
+    painter.rect_filled(well, 2.0, palette.well);
     let lines = highlighter.highlight_file(card.path, card.content);
     for (at, row) in rows.iter().enumerate() {
-        let top = rect.top() + HEADER + at as f32 * ROW;
-        let row_rect = Rect::from_min_size(Pos2::new(rect.left() + 1.0, top), Vec2::new(rect.width() - 2.0, ROW));
+        let top = rect.top() + HEADER + 2.0 + at as f32 * ROW;
+        let row_rect = Rect::from_min_size(Pos2::new(well.left(), top), Vec2::new(well.width(), ROW));
+        let text_left = well.left() + GUTTER;
         match row {
             Row::More(count) => {
                 painter.text(
-                    Pos2::new(rect.left() + GUTTER + 6.0, top + ROW / 2.0),
+                    Pos2::new(text_left + 6.0, top + ROW / 2.0),
                     egui::Align2::LEFT_CENTER,
                     format!("\u{2026} {count} more {}", if *count == 1 { "line" } else { "lines" }),
                     FontId::proportional(11.0),
@@ -158,12 +218,19 @@ pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, car
             }
             Row::Line(line) => {
                 if card.marked == Some(*line) {
-                    painter.rect_filled(row_rect, 0.0, theme.accent.gamma_multiply(0.28));
+                    // The current call site, in the tray's own color.
+                    painter.rect_filled(row_rect, 0.0, with_alpha(relative, 70));
+                    painter.rect_filled(Rect::from_min_size(row_rect.min, Vec2::new(2.0, ROW)), 0.0, relative);
                     // Where the ribbon of the call site leaves from.
                     super::ribbon::remember(ui, super::ribbon::MARKED_LINE, row_rect);
+                } else if card.sites.iter().any(|(_, site)| site == line) {
+                    painter.rect_filled(row_rect, 0.0, with_alpha(relative, 26));
+                }
+                for (place, _) in card.sites.iter().filter(|(_, site)| site == line) {
+                    super::ribbon::remember_site(ui, *place, row_rect);
                 }
                 painter.text(
-                    Pos2::new(rect.left() + GUTTER, top + ROW / 2.0),
+                    Pos2::new(text_left, top + ROW / 2.0),
                     egui::Align2::RIGHT_CENTER,
                     (line + 1).to_string(),
                     FontId::monospace(FONT * 0.9),
@@ -172,7 +239,7 @@ pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, car
                 if let Some(spans) = lines.get(*line) {
                     let clipped = painter.with_clip_rect(row_rect.shrink2(Vec2::new(2.0, 0.0)));
                     let galley = clipped.layout_job(line_job(spans, theme.text_primary));
-                    clipped.galley(Pos2::new(rect.left() + GUTTER + 8.0, top + (ROW - galley.size().y) / 2.0), galley, Color32::WHITE);
+                    clipped.galley(Pos2::new(text_left + 8.0, top + (ROW - galley.size().y) / 2.0), galley, Color32::WHITE);
                 }
             }
         }

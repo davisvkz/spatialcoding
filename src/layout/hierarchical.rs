@@ -315,7 +315,7 @@ fn lay_out(nodes: &mut NodeStore, edges: &EdgeStore, settings: &LayoutSettings) 
                     for &file in revealed.get(&id).map(Vec::as_slice).unwrap_or(&[]) {
                         if let Some(node) = nodes.get_file_mut(file) {
                             node.position = Pos2::new(pos.x, y);
-                            y += node.size(settings.node_width, settings.font_size).y + REVEALED_GAP;
+                            y += node.slot_size(settings.node_width, settings.font_size).y + REVEALED_GAP;
                         }
                     }
                 }
@@ -350,7 +350,7 @@ fn layout_group(
         match item {
             Item::File(id) => nodes
                 .get_file(id)
-                .map(|n| n.size(settings.node_width, settings.font_size))
+                .map(|n| n.slot_size(settings.node_width, settings.font_size))
                 .unwrap_or(Vec2::new(settings.node_width, 100.0)),
             Item::Folder(id) if nodes.layout_collapsed(id) => {
                 // The card, then its revealed files stacked under it.
@@ -358,7 +358,7 @@ fn layout_group(
                     files.iter().fold(COLLAPSED_FOLDER_SIZE, |acc, &f| {
                         let size = nodes
                             .get_file(f)
-                            .map(|n| n.size(settings.node_width, settings.font_size))
+                            .map(|n| n.slot_size(settings.node_width, settings.font_size))
                             .unwrap_or(Vec2::ZERO);
                         Vec2::new(acc.x.max(size.x), acc.y + REVEALED_GAP + size.y)
                     })

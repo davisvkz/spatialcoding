@@ -118,6 +118,31 @@ fn code() {
     at_level(CanvasMode::Code).snapshot("etchpad_code");
 }
 
+/// Where a card's title `name` is painted.
+fn title_at(app: &App, name: &str) -> Pos2 {
+    frame_shapes(app)
+        .iter()
+        .find_map(|shape| match shape {
+            egui::Shape::Text(text) if text.galley.job.text == name => Some(text.pos + Vec2::new(4.0, 4.0)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no card is titled {name}"))
+}
+
+/// A card selected at Module: its wire is lit, the cards that are not part
+/// of it are veiled, and the legend is open.
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn selection() {
+    let mut app = at_level(CanvasMode::Module);
+    app.settle_edges();
+    let at = title_at(&app, "is_empty");
+    click_at_stepping(&mut app, at, egui::Modifiers::NONE);
+    app.app_state_mut().legend_open = true;
+    app.run();
+    app.snapshot("etchpad_selection");
+}
+
 /// Steps frames until `done` holds, while a worker thread answers.
 fn wait_for(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -162,6 +187,35 @@ fn trace_tray() {
     crate::trace_tray::press(&mut world.app, Key::J);
     crate::trace_tray::press(&mut world.app, Key::J);
     world.app.snapshot("etchpad_trace_tray");
+}
+
+/// The trace on the canvas: `run()` is read at Module, so its card has the
+/// gold ring, the wires to what it uses are gold and the rest is veiled.
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn trace_on_canvas() {
+    use egui::Key;
+    let fx = fixture_named("etchpad-snap-canvas-trace");
+    crate::trace_tray::write_files(&fx);
+    let mut app = rendered(Vec2::new(1400.0, 900.0));
+    app.state_mut().open_folder(fx.root.clone());
+    app.run();
+    let mut world = crate::trace_tray::world_on(fx, app);
+    {
+        let state = world.app.app_state_mut();
+        state.left_panel = None;
+        state.layout_dirty = false;
+        for (id, at) in [(world.boot, (0.0, 40.0)), (world.entry, (0.0, 300.0)), (world.run, (820.0, 0.0)), (world.parse, (1640.0, 0.0)), (world.types, (2460.0, 60.0))] {
+            state.node_store.get_file_mut(id).unwrap().position = Pos2::new(at.0, at.1);
+        }
+        state.settings.canvas_mode = CanvasMode::Module;
+        state.viewport.zoom = 0.42;
+        state.viewport.target_zoom = 0.42;
+    }
+    world.app.show_at(Pos2::new(1500.0, 260.0), Pos2::new(700.0, 240.0));
+    crate::trace_tray::explore(&mut world.app, "src/run.rs::run()", "dependencies");
+    crate::trace_tray::press(&mut world.app, Key::J);
+    world.app.snapshot("etchpad_trace_canvas");
 }
 
 /// A repository whose commits have the same hashes on every run: fixed

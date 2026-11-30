@@ -26,6 +26,7 @@ pub mod toast;
 pub mod feedback;
 pub mod symbol_pins;
 pub mod hover_bar;
+pub mod legend;
 pub mod trace_tray;
 pub mod pin_overlay;
 pub mod markdown;
