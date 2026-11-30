@@ -111,6 +111,10 @@ fn breakdown(state: &mut spatialcoding::state::AppState) {
     time("collapse_proxies", &mut || {
         drop(state.node_store.collapse_proxies())
     });
+    time("ignore_set (follow_disk)", &mut || drop(state.ignore_set()));
+    time("Snapshot::mark", &mut || {
+        let _ = spatialcoding::undo::Snapshot::mark(state);
+    });
     time("Snapshot::capture", &mut || {
         drop(spatialcoding::undo::Snapshot::capture(state))
     });
@@ -691,4 +695,66 @@ fn trace_tray_while_indexing_fake_lsp() {
         state.reach.started,
     );
     report_frames("tray open while indexing", frames);
+}
+
+/// Where the time of a still frame goes, part by part (`spatialcoding::probe`),
+/// with the whole repository open, no language server and synthetic edges:
+/// the average of 30 frames at the overview, at the bars and at the text,
+/// and the whole frame beside the sum of its parts (the rest is egui's own).
+/// Nothing asserts on the numbers.
+///
+/// `cargo test --release --test e2e perf::frame_parts -- --ignored --nocapture`
+#[test]
+#[ignore = "timing measurement; run with --release --ignored --nocapture"]
+fn frame_parts_with_the_whole_repository() {
+    const SAMPLES: u32 = 30;
+    let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut harness = app();
+    let no_server: Launcher = std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
+    harness.app_state_mut().lsp.manager.set_launcher(no_server);
+    harness.state_mut().open_folder(root);
+    harness.run();
+    spatialcoding::workspace::open_all_files(harness.app_state_mut());
+    harness.step();
+    add_synthetic_edges(harness.app_state_mut());
+    spatialcoding::workspace::apply_layout_keeping_selection(harness.app_state_mut());
+    for _ in 0..80 {
+        harness.step();
+    }
+    let state = harness.app_state();
+    println!(
+        "{} files, {} folders, {} edges, level {}",
+        state.node_store.file_nodes.len(),
+        state.node_store.folder_nodes.len(),
+        state.edge_store.all_edges().count(),
+        state.canvas_mode().name(),
+    );
+    for (label, zoom) in [("overview (L5)", 0.005), ("bars (L3)", 0.06), ("text (L1)", 0.6)] {
+        {
+            let vp = &mut harness.app_state_mut().viewport;
+            vp.zoom = zoom;
+            vp.target_zoom = zoom;
+        }
+        for _ in 0..3 {
+            harness.step();
+        }
+        spatialcoding::probe::take();
+        spatialcoding::probe::enable(true);
+        let start = Instant::now();
+        for _ in 0..SAMPLES {
+            harness.step();
+        }
+        let whole = start.elapsed().as_secs_f64() * 1000.0 / f64::from(SAMPLES);
+        spatialcoding::probe::enable(false);
+        let parts = spatialcoding::probe::take();
+        let per_frame = |time: Duration| time.as_secs_f64() * 1000.0 / f64::from(SAMPLES);
+        // The parts of the canvas are inside "canvas".
+        let top: f64 = parts.iter().filter(|(name, _, _)| !name.starts_with("canvas: ")).map(|(_, time, _)| per_frame(*time)).sum();
+        println!("{label}: {whole:.2} ms a frame, {top:.2} in the parts below");
+        for (name, time, _) in &parts {
+            if per_frame(*time) >= 0.01 {
+                println!("  {name:<42} {:6.2} ms", per_frame(*time));
+            }
+        }
+    }
 }

@@ -14,6 +14,27 @@ pub struct NodeStore {
     /// scanning every folder. Kept by `add_folder`, `remove_node` and `clear`.
     folder_by_path: HashMap<PathBuf, u64>,
     next_id: u64,
+    /// Grows whenever a node is added or removed.
+    generation: u64,
+    /// Which folder holds each node, worked out when the nodes are others.
+    hierarchy: std::sync::RwLock<std::sync::Arc<Hierarchy>>,
+}
+
+/// The folder each file is drawn inside and the folder each folder is nested
+/// in. A frame asks this of every node several times, and the answer only
+/// changes when a node is added or removed: walking the ancestors of a path
+/// and hashing each of them is done once, here.
+#[derive(Debug, Default)]
+struct Hierarchy {
+    /// The nodes it was read of: the store's generation and its counts (a
+    /// test may take a node out of the maps directly).
+    key: Option<(u64, usize, usize)>,
+    file_folder: HashMap<u64, Option<u64>>,
+    folder_parent: HashMap<u64, Option<u64>>,
+    /// The folders, the deepest first, with how deep each is.
+    deepest_first: Vec<(usize, u64)>,
+    /// How many folders are nested directly in each folder that has some.
+    nested: HashMap<u64, usize>,
 }
 
 /// Per-frame options that change what a collapsed folder hides, set by the
@@ -50,6 +71,8 @@ impl Default for NodeStore {
             view: FolderView::default(),
             folder_by_path: HashMap::new(),
             next_id: 1,
+            generation: 0,
+            hierarchy: Default::default(),
         }
     }
 }
@@ -59,6 +82,7 @@ impl NodeStore {
         let id = self.next_id;
         self.next_id += 1;
         let node = FileNode::new(id, path, content, position);
+        self.generation += 1;
         self.file_nodes.insert(id, node);
         id
     }
@@ -69,6 +93,7 @@ impl NodeStore {
         let node = FolderNode::new(id, path, file_count);
         let slot = self.folder_by_path.entry(node.path.clone()).or_insert(id);
         *slot = (*slot).min(id);
+        self.generation += 1;
         self.folder_nodes.insert(id, node);
         id
     }
@@ -87,6 +112,7 @@ impl NodeStore {
     }
 
     pub fn remove_node(&mut self, id: u64) {
+        self.generation += 1;
         if self.file_nodes.remove(&id).is_none()
             && let Some(folder) = self.folder_nodes.remove(&id)
             && self.folder_by_path.get(&folder.path) == Some(&id)
@@ -175,14 +201,49 @@ impl NodeStore {
     /// Folder a file node is drawn inside: the deepest folder holding its
     /// parent directory.
     pub fn file_folder(&self, file_id: u64) -> Option<u64> {
-        let parent = self.file_nodes.get(&file_id)?.path.parent()?;
-        self.folder_containing(parent)
+        self.hierarchy().file_folder.get(&file_id).copied().flatten()
+    }
+
+    /// How many folders are nested directly in `folder_id`.
+    pub fn nested_folders(&self, folder_id: u64) -> usize {
+        self.hierarchy().nested.get(&folder_id).copied().unwrap_or(0)
+    }
+
+    /// A number that grows whenever a node is added or removed.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Which folder holds each node, read again only when the nodes changed.
+    fn hierarchy(&self) -> std::sync::Arc<Hierarchy> {
+        let key = Some((self.generation, self.file_nodes.len(), self.folder_nodes.len()));
+        if let Ok(kept) = self.hierarchy.read()
+            && kept.key == key
+        {
+            return kept.clone();
+        }
+        let file_folder = self.file_nodes.values().map(|file| (file.id, file.path.parent().and_then(|parent| self.folder_containing(parent)))).collect();
+        let folder_parent: HashMap<u64, Option<u64>> = self
+            .folder_nodes
+            .values()
+            .map(|folder| (folder.id, folder.path.ancestors().skip(1).find_map(|ancestor| self.folder_by_path.get(ancestor).copied())))
+            .collect();
+        let mut nested: HashMap<u64, usize> = HashMap::new();
+        for parent in folder_parent.values().flatten() {
+            *nested.entry(*parent).or_default() += 1;
+        }
+        let mut deepest_first: Vec<(usize, u64)> = self.folder_nodes.values().map(|folder| (folder.path.components().count(), folder.id)).collect();
+        deepest_first.sort_by(|a, b| b.cmp(a));
+        let read = std::sync::Arc::new(Hierarchy { key, file_folder, folder_parent, deepest_first, nested });
+        if let Ok(mut kept) = self.hierarchy.write() {
+            *kept = read.clone();
+        }
+        read
     }
 
     /// Folder each folder is nested in: the deepest strict ancestor folder.
     pub fn folder_parent(&self, folder_id: u64) -> Option<u64> {
-        let path = &self.folder_nodes.get(&folder_id)?.path;
-        path.ancestors().skip(1).find_map(|ancestor| self.folder_by_path.get(ancestor).copied())
+        self.hierarchy().folder_parent.get(&folder_id).copied().flatten()
     }
 
     /// Recomputes every folder's box so nested folders sit inside their
@@ -192,14 +253,8 @@ impl NodeStore {
     /// it; what it hides adds nothing. Must agree with the space the
     /// hierarchical layout reserves.
     pub fn update_folder_bounds(&mut self, node_width: f32, font_size: f32, padding: f32) {
-        let mut order: Vec<(usize, u64)> = self
-            .folder_nodes
-            .values()
-            .map(|f| (f.path.components().count(), f.id))
-            .collect();
-        order.sort_by(|a, b| b.cmp(a));
-        let parents: HashMap<u64, Option<u64>> =
-            order.iter().map(|&(_, id)| (id, self.folder_parent(id))).collect();
+        let hierarchy = self.hierarchy();
+        let (order, parents) = (&hierarchy.deepest_first, &hierarchy.folder_parent);
         let hidden_folders = self.layout_hidden_folders();
         let mut child_rects: HashMap<u64, Vec<egui::Rect>> = HashMap::new();
         let mut revealed_rects: HashMap<u64, Vec<egui::Rect>> = HashMap::new();
@@ -216,7 +271,7 @@ impl NodeStore {
                 Some(_) => {}
             }
         }
-        for (_, id) in order {
+        for &(_, id) in order {
             let rects = child_rects.remove(&id).unwrap_or_default();
             let hidden = hidden_folders.contains(&id);
             let collapsed = self.layout_collapsed(id);
@@ -425,6 +480,7 @@ impl NodeStore {
         self.folder_nodes.clear();
         self.folder_by_path.clear();
         self.next_id = 1;
+        self.generation += 1;
     }
 
     pub fn node_at_position(
@@ -465,6 +521,39 @@ mod tests {
         assert_eq!(store.folder_parent(srcx), None, "a shared name prefix is not nesting");
         assert_eq!(store.file_folder(f), Some(utils));
         assert_eq!(store.file_folder(g), Some(src));
+    }
+
+    /// Which folder holds a node is kept between frames: it must be the
+    /// answer of now after every way the nodes change, asked before and after.
+    #[test]
+    fn the_folder_of_a_node_is_the_one_of_now_after_nodes_are_added_removed_or_cleared() {
+        let mut store = NodeStore::default();
+        let src = store.add_folder(PathBuf::from("r/src"), 0);
+        let file = add_file(&mut store, "r/src/utils/kind.rs", egui::Pos2::ZERO);
+        assert_eq!((store.file_folder(file), store.nested_folders(src)), (Some(src), 0));
+
+        // A deeper folder appears: the file is in it now.
+        let utils = store.add_folder(PathBuf::from("r/src/utils"), 0);
+        assert_eq!((store.file_folder(file), store.folder_parent(utils), store.nested_folders(src)), (Some(utils), Some(src), 1));
+
+        // It goes: back to the one above.
+        store.remove_node(utils);
+        assert_eq!((store.file_folder(file), store.nested_folders(src)), (Some(src), 0));
+
+        // A file taken out of the map directly (as a test may) is not kept.
+        store.file_nodes.remove(&file);
+        assert_eq!(store.file_folder(file), None);
+
+        // Another project with as many nodes and the same ids.
+        let mut store = NodeStore::default();
+        let a = store.add_folder(PathBuf::from("p/a"), 0);
+        let in_a = add_file(&mut store, "p/a/x.rs", egui::Pos2::ZERO);
+        assert_eq!(store.file_folder(in_a), Some(a));
+        store.clear();
+        let b = store.add_folder(PathBuf::from("q/b"), 0);
+        let outside = add_file(&mut store, "q/c/y.rs", egui::Pos2::ZERO);
+        assert_eq!((a, in_a), (b, outside), "the ids are used again");
+        assert_eq!(store.file_folder(outside), None, "y.rs is not in q/b");
     }
 
     #[test]

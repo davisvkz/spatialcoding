@@ -78,27 +78,40 @@ pub fn polyline_length(points: &[Pos2]) -> f32 {
 
 /// The polyline cut into about `pieces` equal-length straight pieces:
 /// `(start, end, t at the middle of the piece)`.
+///
+/// The cuts are met in order along the polyline, so it is walked once: a
+/// wire of 64 points cut into 64 pieces is drawn for every edge on every
+/// frame, and finding each cut from the start again was most of the time of
+/// drawing the edges zoomed out.
 pub fn polyline_pieces(points: &[Pos2], pieces: usize) -> Vec<(Pos2, Pos2, f32)> {
-    let total = polyline_length(points);
+    let lengths: Vec<f32> = points.windows(2).map(|w| (w[1] - w[0]).length()).collect();
+    let total: f32 = lengths.iter().sum();
     if total <= 0.0 || pieces == 0 {
         return Vec::new();
     }
-    let at = |distance: f32| -> Pos2 {
-        let mut left = distance;
-        for w in points.windows(2) {
-            let len = (w[1] - w[0]).length();
+    // The segment the last cut was on and the length of the ones before it.
+    let (mut segment, mut before) = (0usize, 0.0f32);
+    let mut at = |distance: f32| -> Pos2 {
+        while segment < lengths.len() {
+            let len = lengths[segment];
+            let left = distance - before;
             if left <= len || len == 0.0 {
                 let f = if len == 0.0 { 0.0 } else { left / len };
-                return w[0] + (w[1] - w[0]) * f;
+                return points[segment] + (points[segment + 1] - points[segment]) * f;
             }
-            left -= len;
+            before += len;
+            segment += 1;
         }
         *points.last().unwrap()
     };
+    let mut start = at(0.0);
     (0..pieces)
         .map(|i| {
             let (a, b) = (i as f32 / pieces as f32, (i + 1) as f32 / pieces as f32);
-            (at(a * total), at(b * total), (a + b) * 0.5)
+            let end = at(b * total);
+            let piece = (start, end, (a + b) * 0.5);
+            start = end;
+            piece
         })
         .collect()
 }
@@ -317,6 +330,42 @@ mod tests {
             step_points(p(0.0, 0.0), p(100.0, 50.0)),
             vec![p(0.0, 0.0), p(50.0, 0.0), p(50.0, 50.0), p(100.0, 50.0)]
         );
+    }
+
+    /// The cuts found by walking the polyline once are the ones found by
+    /// measuring each from the start, on a bent line with a point repeated.
+    #[test]
+    fn the_pieces_of_a_polyline_are_where_measuring_each_from_the_start_puts_them() {
+        let points: Vec<Pos2> = (0..=64)
+            .map(|i| {
+                let t = i as f32 / 64.0;
+                p(900.0 * t + 40.0 * (t * 9.0).sin(), 300.0 * t * t - 120.0 * (t * 5.0).cos())
+            })
+            .chain([p(900.0, 300.0), p(900.0, 300.0), p(950.0, 280.0)])
+            .collect();
+        let total = polyline_length(&points);
+        let from_start = |distance: f32| -> Pos2 {
+            let mut left = distance;
+            for w in points.windows(2) {
+                let len = (w[1] - w[0]).length();
+                if left <= len || len == 0.0 {
+                    let f = if len == 0.0 { 0.0 } else { left / len };
+                    return w[0] + (w[1] - w[0]) * f;
+                }
+                left -= len;
+            }
+            *points.last().unwrap()
+        };
+        for pieces in [1usize, 7, 64, 200] {
+            let cut = polyline_pieces(&points, pieces);
+            assert_eq!(cut.len(), pieces);
+            for (i, (start, end, t)) in cut.iter().enumerate() {
+                let (a, b) = (i as f32 / pieces as f32, (i + 1) as f32 / pieces as f32);
+                assert!((*start - from_start(a * total)).length() < 0.01, "start of piece {i} of {pieces}");
+                assert!((*end - from_start(b * total)).length() < 0.01, "end of piece {i} of {pieces}");
+                assert_eq!(*t, (a + b) * 0.5);
+            }
+        }
     }
 
     #[test]

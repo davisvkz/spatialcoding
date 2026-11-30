@@ -21,6 +21,7 @@ pub mod model;
 pub mod namespaces;
 pub mod nodes;
 pub mod overlays;
+pub mod probe;
 pub mod search;
 pub mod server;
 pub mod settings_store;

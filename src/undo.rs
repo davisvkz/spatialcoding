@@ -30,6 +30,27 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// A number that is the same while [`capture`](Self::capture) would give
+    /// the same snapshot: read every frame, where the snapshot itself (a
+    /// copy of every path, sorted) is only taken when this changes. Each
+    /// node adds a hash of what the snapshot keeps of it, so the order the
+    /// nodes are met in does not matter. A file is told apart by the hash of
+    /// its path and text, kept on the node.
+    pub fn mark(state: &AppState) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let of = |parts: (u8, u64, i32, i32, bool, bool)| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            parts.hash(&mut hasher);
+            hasher.finish()
+        };
+        let store = &state.node_store;
+        let files = store.file_nodes.values().fold(0u64, |acc, n| {
+            acc.wrapping_add(of((0, n.content_hash ^ n.id.rotate_left(32), (n.position.x * 2.0).round() as i32, (n.position.y * 2.0).round() as i32, n.collapsed, n.pinned)))
+        });
+        let folders = store.folder_nodes.values().fold(0u64, |acc, f| acc.wrapping_add(of((1, f.id, 0, 0, f.collapsed, false))));
+        files.wrapping_add(folders).wrapping_add(store.generation().wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    }
+
     pub fn capture(state: &AppState) -> Self {
         let mut files: Vec<FileSnap> = state
             .node_store
@@ -98,6 +119,8 @@ pub struct History {
     committed: Option<Snapshot>,
     /// A changed snapshot and since when it has not changed again.
     pending: Option<(Snapshot, f64)>,
+    /// The [`Snapshot::mark`] of the canvas the last time it was watched.
+    seen: Option<u64>,
 }
 
 impl History {
@@ -114,6 +137,36 @@ impl History {
         self.pending.is_some()
     }
 
+    /// Watches the canvas without copying it while it is the same: `mark` is
+    /// its [`Snapshot::mark`], and `capture` is only called when the mark is
+    /// not the one of the last frame. Call once a frame, as
+    /// [`observe`](Self::observe).
+    pub fn watch(&mut self, mark: u64, capture: impl FnOnce() -> Snapshot, dragging: bool, now: f64) {
+        if self.seen != Some(mark) {
+            self.seen = Some(mark);
+            self.observe(capture(), dragging, now);
+            return;
+        }
+        // The canvas is as it was a frame ago: either at rest, or a change
+        // waiting to settle, whose snapshot is the one already taken.
+        if let Some((pending, _)) = self.pending.take_if(|(_, since)| !dragging && now - *since >= SETTLE_SECONDS) {
+            self.commit(pending);
+        }
+    }
+
+    /// `current` has settled: what was there before is a step back.
+    fn commit(&mut self, current: Snapshot) {
+        if let Some(committed) = self.committed.take() {
+            self.undo.push(committed);
+            if self.undo.len() > MAX_STEPS {
+                self.undo.remove(0);
+            }
+        }
+        self.redo.clear();
+        self.committed = Some(current);
+        self.pending = None;
+    }
+
     /// Watches the canvas. Call once a frame with the app time `now`;
     /// `dragging` while a pointer button is down so a drag is one step.
     pub fn observe(&mut self, current: Snapshot, dragging: bool, now: f64) {
@@ -128,14 +181,7 @@ impl History {
         match &mut self.pending {
             Some((pending, since)) if *pending == current => {
                 if !dragging && now - *since >= SETTLE_SECONDS {
-                    let committed = self.committed.take().expect("checked above");
-                    self.undo.push(committed);
-                    if self.undo.len() > MAX_STEPS {
-                        self.undo.remove(0);
-                    }
-                    self.redo.clear();
-                    self.committed = Some(current);
-                    self.pending = None;
+                    self.commit(current);
                 }
             }
             _ => self.pending = Some((current, now)),
@@ -155,6 +201,7 @@ pub fn undo(state: &mut AppState) -> bool {
     }
     previous.apply(state);
     history.pending = None;
+    history.seen = None;
     history.committed = Some(Snapshot::capture(state));
     state.history = history;
     true
@@ -172,6 +219,7 @@ pub fn redo(state: &mut AppState) -> bool {
     }
     next.apply(state);
     history.pending = None;
+    history.seen = None;
     history.committed = Some(Snapshot::capture(state));
     state.history = history;
     true
@@ -186,6 +234,50 @@ mod tests {
             files: files.iter().map(|(p, x)| FileSnap { path: (*p).into(), x: *x, y: 0, collapsed: false, pinned: false }).collect(),
             folders: Vec::new(),
         }
+    }
+
+    /// Watching by the mark gives the steps that watching every snapshot
+    /// gives, and takes a snapshot only on the frames where the mark changed.
+    #[test]
+    fn a_canvas_watched_by_its_mark_is_copied_only_when_the_mark_changes() {
+        // (x of the file, dragging, time): a start, a drag of three frames,
+        // its release, the rest that makes it a step, and still frames.
+        let frames: Vec<(i32, bool, f64)> = vec![
+            (0, false, 0.0),
+            (0, false, 0.1),
+            (10, true, 1.0),
+            (20, true, 1.016),
+            (30, true, 1.032),
+            (30, false, 1.1),
+            (30, false, 1.2),
+            (30, false, 1.5),
+            (30, false, 1.6),
+            (30, false, 9.0),
+            (40, false, 9.1),
+            (40, false, 9.2),
+            (40, false, 9.5),
+            (30, false, 9.6),
+            (30, false, 9.61),
+            (40, false, 9.62),
+            (40, false, 10.0),
+        ];
+        let (mut by_mark, mut by_snapshot) = (History::default(), History::default());
+        let mut copies = 0;
+        for &(x, dragging, now) in &frames {
+            by_mark.watch(
+                x as u64,
+                || {
+                    copies += 1;
+                    snap(&[("a", x)])
+                },
+                dragging,
+                now,
+            );
+            by_snapshot.observe(snap(&[("a", x)]), dragging, now);
+            assert_eq!((&by_mark.undo, &by_mark.committed, &by_mark.pending), (&by_snapshot.undo, &by_snapshot.committed, &by_snapshot.pending), "at {now}");
+        }
+        assert_eq!(by_mark.undo.len(), 2, "the drag and the move to 40; going to 30 and back at once is no step");
+        assert_eq!(copies, 7, "one for each frame the canvas was another than the frame before");
     }
 
     #[test]

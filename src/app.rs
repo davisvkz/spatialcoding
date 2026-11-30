@@ -507,6 +507,7 @@ impl SpatialCodingApp {
 
         let painter = ui.painter_at(canvas_rect);
 
+        let part = crate::probe::scope("canvas: background");
         CanvasRenderer::draw_background(
             &painter,
             &self.state.viewport,
@@ -515,27 +516,53 @@ impl SpatialCodingApp {
             self.state.settings.show_grid || self.state.canvas_mode() != CanvasMode::Classic,
         );
 
+        drop(part);
         // What the Changes panel compares marks the cards that changed.
+        let part = crate::probe::scope("canvas: structure marks");
         self.changed_cards = ui::structure_panel::marks(&mut self.state);
+        drop(part);
+        let part = crate::probe::scope("canvas: folder_view");
         self.state.node_store.view = crate::folder_actions::folder_view(&self.state);
+        drop(part);
         profiling::scope!("folder bounds and hidden sets");
+        let part = crate::probe::scope("canvas: update_folder_bounds");
         self.update_folder_bounds();
+        drop(part);
+        let part = crate::probe::scope("canvas: folder visibility");
         let zoom_collapsed = self.semantic_folder_visibility();
         self.state.node_store.view.zoom_collapsed = zoom_collapsed;
+        drop(part);
+        let part = crate::probe::scope("canvas: refresh_hidden");
         self.state.node_store.refresh_hidden();
+        drop(part);
+        let part = crate::probe::scope("canvas: prepare_semantic_blocks");
         self.prepare_semantic_blocks(canvas_rect);
+        drop(part);
+        let part = crate::probe::scope("canvas: hover");
         self.update_canvas_symbol_hover(ui, &response);
         self.update_hover_bar(ui);
+        drop(part);
+        let part = crate::probe::scope("canvas: draw_folder_nodes");
         self.draw_folder_nodes(&painter);
+        drop(part);
+        let part = crate::probe::scope("canvas: ports");
         let visibility = crate::edges::edge_store::EdgeVisibility::new(
             &self.state.node_store, &self.state.edge_style,
         );
         let ports = self.collect_ports(&visibility);
+        drop(part);
         // The web of dependencies lies below the nodes; the selection's edges
         // and highlighted backwards edges are drawn over them.
+        let part = crate::probe::scope("canvas: draw_edges below");
         let below = self.draw_edges(&painter, &visibility, edge_renderer::EdgeLayer::Below);
+        drop(part);
+        let part = crate::probe::scope("canvas: draw_file_nodes");
         self.draw_file_nodes(&painter, canvas_rect, &ports);
+        drop(part);
+        let part = crate::probe::scope("canvas: draw_edges above");
         let above = self.draw_edges(&painter, &visibility, edge_renderer::EdgeLayer::Above);
+        drop(part);
+        let part = crate::probe::scope("canvas: hull, ports, pins, tags, legend");
         self.hovered_wire = above.or(below);
         self.draw_overlay_hull(&painter);
         self.draw_ports(&painter, canvas_rect, &ports);
@@ -547,6 +574,8 @@ impl SpatialCodingApp {
             ui::legend::draw(ui, canvas_rect, &self.state.theme, &mut self.state.legend_open);
         }
 
+        drop(part);
+        let _part = crate::probe::scope("canvas: minimap and overlays");
         if self.state.settings.show_minimap {
             let node_rects = self.collect_node_rects();
             if let Some(world) = self.minimap.draw(ui, &self.state.viewport, &node_rects, canvas_rect) {
@@ -1985,29 +2014,42 @@ impl eframe::App for SpatialCodingApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         profiling::function_scope!();
+        let part = crate::probe::scope("shortcuts, actions, agents");
         input::handle_shortcuts(ctx, &mut self.state);
         self.run_app_actions();
         self.serve_agents();
+        drop(part);
+        let part = crate::probe::scope("undo snapshot");
         // Undo history: one snapshot per quiet moment of the canvas.
         let dragging = ctx.input(|i| i.pointer.any_down());
-        let snapshot = crate::undo::Snapshot::capture(&self.state);
+        let mark = crate::undo::Snapshot::mark(&self.state);
         let now = ctx.input(|i| i.time);
-        self.state.history.observe(snapshot, dragging, now);
+        let mut history = std::mem::take(&mut self.state.history);
+        history.watch(mark, || crate::undo::Snapshot::capture(&self.state), dragging, now);
+        self.state.history = history;
+        drop(part);
         if self.state.history.is_settling() {
             ctx.request_repaint_after(std::time::Duration::from_millis(350));
         }
+        let part = crate::probe::scope("poll_lsp");
         crate::workspace::poll_lsp(&mut self.state);
+        drop(part);
+        let part = crate::probe::scope("relations, reach, trace view");
         if self.state.canvas_mode() != CanvasMode::Classic || self.state.trace.is_some() {
             crate::workspace::refresh_relations(&mut self.state);
         }
         crate::trace::reach::refresh(&mut self.state);
         crate::trace::view::refresh(&mut self.state);
+        drop(part);
         if self.state.reach.is_loading() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         // Syntax trees parsed in the background: take in the finished ones.
         self.state.cst.poll(ctx, &self.state.node_store);
+        let part = crate::probe::scope("follow_disk");
         self.follow_disk();
+        drop(part);
+        let part = crate::probe::scope("github, git state, changes");
         self.follow_github();
         if self.state.git_comparison.is_loading() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -2030,9 +2072,12 @@ impl eframe::App for SpatialCodingApp {
         if changes_due && !self.state.changes.is_loading() {
             workspace::refresh_working_tree_changes(&mut self.state, now);
         }
+        drop(part);
         // The indexer's requests carry no context to wake the UI: check back
         // while answers are on their way.
+        let part = crate::probe::scope("sync_card_rows");
         self.sync_card_rows();
+        drop(part);
         if self.state.deps.is_waiting() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         } else if std::mem::take(&mut self.layout_when_indexed) {
@@ -2052,6 +2097,7 @@ impl eframe::App for SpatialCodingApp {
             }
         }
 
+        let part = crate::probe::scope("toolbar");
         egui::TopBottomPanel::top("toolbar")
             .exact_height(ui::toolbar::TOOLBAR_HEIGHT)
             .show_separator_line(false)
@@ -2059,13 +2105,20 @@ impl eframe::App for SpatialCodingApp {
             .show(ctx, |ui| {
                 ui::toolbar::draw_toolbar(ui, &mut self.state);
             });
+        drop(part);
 
         if !self.state.sidebars_hidden {
+            let part = crate::probe::scope("sidebar left");
             ui::sidebar_left::draw_sidebar_left(ctx, &mut self.state, &mut self.file_tree);
+            drop(part);
+            let _part = crate::probe::scope("sidebar right");
             ui::sidebar_right::draw_sidebar_right(ctx, &mut self.state);
         }
 
+        let part = crate::probe::scope("trace tray");
         ui::trace_tray::draw(ctx, &mut self.state, &mut self.highlighter);
+        drop(part);
+        let part = crate::probe::scope("canvas");
 
         egui::CentralPanel::default()
             .frame(
@@ -2077,6 +2130,8 @@ impl eframe::App for SpatialCodingApp {
                 self.draw_canvas(ui);
             });
 
+        drop(part);
+        let part = crate::probe::scope("dialogs, toasts, palette");
         ui::settings_dialog::draw_settings(ctx, &mut self.state);
         ui::settings_dialog::draw_ignore_settings(ctx, &mut self.state);
         ui::settings_dialog::draw_command_proposals(ctx, &mut self.state);
@@ -2097,6 +2152,8 @@ impl eframe::App for SpatialCodingApp {
             self.draw_welcome_screen(ctx);
         }
 
+        drop(part);
+        let _part = crate::probe::scope("save settings and pins");
         let now = ctx.input(|i| i.time);
         self.save_settings_if_changed(now);
         self.save_pins_if_changed(now);
@@ -2242,8 +2299,7 @@ fn is_pass_through(store: &crate::nodes::node_store::NodeStore, id: u64) -> bool
     if folder.file_count > 0 {
         return false;
     }
-    let children = store.folder_nodes.values().filter(|f| store.folder_parent(f.id) == Some(id)).count();
-    children == 1
+    store.nested_folders(id) == 1
 }
 
 /// A folder's label with the pass-through folders above it: `a/b/c`.
