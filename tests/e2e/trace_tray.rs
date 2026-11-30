@@ -417,6 +417,23 @@ fn the_options_are_in_the_header_when_it_is_wide_and_the_tree_of_callers_folds()
 }
 
 #[test]
+fn a_narrow_tray_keeps_its_options_in_a_menu() {
+    let fx = fixture();
+    write_files(&fx);
+    let mut app = app_sized(egui::Vec2::new(900.0, 700.0), DEFAULT_STEP_DT);
+    app.state_mut().open_folder(fx.root.clone());
+    app.run();
+    let mut w = world_on(fx, app);
+    explore(&mut w.app, "src/parse.rs", "callers");
+    assert!(w.app.query_by_label("Members: All").is_none(), "no room for the options in the header");
+    w.app.get_by_label("Options").click();
+    w.app.run();
+    w.app.get_by_label("All").click();
+    w.app.run();
+    assert_eq!(trace(&w.app).options.members, spatialcoding::trace::Members::All);
+}
+
+#[test]
 fn the_open_tray_marks_the_trace_on_the_canvas() {
     use spatialcoding::canvas::semantic::CanvasMode;
     use spatialcoding::trace::actions::on_canvas;

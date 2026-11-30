@@ -63,7 +63,8 @@ fn files_of_the_folder_can_be_opened_from_the_palette() {
     type_text(&mut app, "util.rs");
     app.get_by_label("src/util.rs");
     app.press_key(Key::Enter);
-    app.run();
+    // The file opens and the indexer answers: wait for it, `run()` gives up.
+    app.settle_edges();
     let state = app.app_state();
     assert!(state.node_store.file_nodes.values().any(|n| n.path == fx.path("src/util.rs")));
     assert_eq!(state.selection.count(), 1);

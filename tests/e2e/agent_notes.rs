@@ -54,7 +54,7 @@ fn clicking_a_cc_link_opens_the_file_and_hovering_only_previews() {
     assert!(open_paths(&app).is_empty(), "hover previews only");
 
     app.get_by_label("the helper").click();
-    app.run();
+    app.settle_edges();
     assert_eq!(open_paths(&app), ["src/util.rs"]);
     assert_eq!(app.selected().len(), 1, "and it is selected");
 }
@@ -82,7 +82,7 @@ fn open_files_opens_every_linked_file_and_folder_once() {
         "[a](cc://file/src/main.rs) [b](cc://file/src/util.rs) [again](cc://file/src/main.rs) [lib](cc://folder/web)",
     );
     app.get_by_label("Open files").click();
-    app.run();
+    app.settle_edges();
     let paths = open_paths(&app);
     assert!(paths.contains(&"src/main.rs".to_string()) && paths.contains(&"src/util.rs".to_string()), "{paths:?}");
     assert!(paths.iter().any(|p| p.starts_with("web/")), "the folder link opened its files: {paths:?}");
