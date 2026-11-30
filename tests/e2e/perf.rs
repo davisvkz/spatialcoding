@@ -313,8 +313,12 @@ fn open_and_zoom_sweep_with_the_whole_repository() {
 /// The same Cargo project for both servers. Most symbols have no cross-file
 /// references; one in four files calls a function in the next file.
 fn indexing_fixture(root: &Path) {
-    const GROUPS: usize = 16;
-    const FILES_PER_GROUP: usize = 20;
+    indexing_fixture_of(root, 16, 20);
+}
+
+/// `groups` modules of `files_per_group` files each.
+#[allow(non_snake_case)]
+pub fn indexing_fixture_of(root: &Path, GROUPS: usize, FILES_PER_GROUP: usize) {
     std::fs::write(
         root.join("Cargo.toml"),
         "[package]\nname = \"canvas-perf\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
@@ -584,4 +588,107 @@ fn trace_tray_with_the_whole_repository() {
         spatialcoding::commands::run(harness.app_state_mut(), "trace:nextRow", &serde_json::Value::Null).unwrap();
         frames(&mut harness, &format!("tray on {label}, a row picked"));
     }
+}
+
+/// What the tray reads past the open files, on this repository with one file
+/// open: the first reading (every other file read from disk and its syntax
+/// read), then the reading again after a key in the open file, after a change
+/// on disk, and with nothing changed. The reading runs on the frame here, so
+/// a frame's time is the reading's; in the app it runs on its own thread.
+/// Nothing asserts on the numbers.
+///
+/// `cargo test --release --test e2e perf::trace_reach -- --ignored --nocapture`
+#[test]
+#[ignore = "timing measurement; run with --release --ignored --nocapture"]
+fn trace_reach_with_one_file_open() {
+    use spatialcoding::trace::{Direction, actions};
+
+    let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut harness = app();
+    let no_server: Launcher = std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
+    harness.app_state_mut().lsp.manager.set_launcher(no_server);
+    harness.state_mut().open_folder(root.clone());
+    harness.run();
+    let node = spatialcoding::workspace::open_file(harness.app_state_mut(), &root.join("src/trace/mod.rs"));
+    harness.step();
+    harness.step();
+    let frame = |harness: &mut crate::common::App, label: &str| {
+        let before = harness.app_state().reach.started;
+        let start = Instant::now();
+        harness.step();
+        let state = harness.app_state();
+        println!(
+            "{label}: {:.1} ms, {} reading(s), {} closed files read, {} relations past the open files",
+            start.elapsed().as_secs_f64() * 1000.0,
+            state.reach.started - before,
+            state.reach.reading().map_or(0, |reading| reading.files_read),
+            state.reach.reading().map_or(0, |reading| reading.relations.len()),
+        );
+    };
+    actions::open(harness.app_state_mut(), spatialcoding::model::ConstructKey::new("src/trace/mod.rs"), Direction::Callers);
+    frame(&mut harness, "first reading");
+    frame(&mut harness, "nothing changed");
+    let text = format!("{}\n// a key\n", harness.app_state().node_store.get_file(node).unwrap().content);
+    harness.app_state_mut().node_store.replace_content(node, text);
+    frame(&mut harness, "after a key in the open file");
+    let one = spatialcoding::fs::watcher::WatchBatch { modified: vec![root.join("src/app.rs")], ..Default::default() };
+    harness.app_state_mut().reach.disk_changed_at(&one);
+    frame(&mut harness, "after a change of one closed file on disk");
+    harness.app_state_mut().reach.disk_changed();
+    frame(&mut harness, "after a change on disk that names no file");
+    let samples: Vec<Duration> = (0..40)
+        .map(|_| {
+            let start = Instant::now();
+            harness.step();
+            start.elapsed()
+        })
+        .collect();
+    report_frames("tray on a file with the rest closed", samples);
+}
+
+/// The tray open while a language server (the fake one) indexes the open
+/// files: how many readings past the open files are started for the answers
+/// that come, and the frames meanwhile. The reading runs on its own thread,
+/// as in the app.
+///
+/// `cargo test --release --test e2e perf::trace_tray_while_indexing -- --ignored --nocapture`
+#[test]
+#[ignore = "timing measurement; run with --release --ignored --nocapture"]
+fn trace_tray_while_indexing_fake_lsp() {
+    use spatialcoding::trace::{Direction, actions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    indexing_fixture(&root);
+    let mut harness = app();
+    harness.app_state_mut().reach.inline = false;
+    harness.state_mut().open_folder(root);
+    harness.run();
+    let start = Instant::now();
+    // A quarter of the files open: the rest is what the tray reads.
+    let paths: Vec<std::path::PathBuf> =
+        spatialcoding::workspace::folder_text_files(harness.app_state()).iter().step_by(4).cloned().collect();
+    let opened = spatialcoding::workspace::open_files(harness.app_state_mut(), &paths).len();
+    actions::open(harness.app_state_mut(), spatialcoding::model::ConstructKey::new("src/group_0/file_1.rs"), Direction::Callers);
+    let frame_interval = Duration::from_secs_f64(1.0 / 60.0);
+    let mut frames = Vec::new();
+    let mut settled = 0;
+    while settled < 30 {
+        assert!(start.elapsed() < Duration::from_secs(90), "the tray did not settle");
+        let frame = Instant::now();
+        harness.step();
+        let elapsed = frame.elapsed();
+        frames.push(elapsed);
+        let state = harness.app_state();
+        settled = if state.deps.is_waiting() || actions::is_loading(state) { 0 } else { settled + 1 };
+        std::thread::sleep(frame_interval.saturating_sub(elapsed));
+    }
+    let state = harness.app_state();
+    println!(
+        "{opened} files open, settled in {:.2} s: {} answers taken in, {} readings started",
+        start.elapsed().as_secs_f64(),
+        state.deps.answers(),
+        state.reach.started,
+    );
+    report_frames("tray open while indexing", frames);
 }

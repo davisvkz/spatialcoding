@@ -122,6 +122,20 @@ pub struct RelationIndex {
     parents: HashMap<ConstructKey, ConstructKey>,
     kinds: HashMap<ConstructKey, ConstructKind>,
     cycle_edges: HashSet<u64>,
+    /// The relations by their ends, filed the first time someone asks who
+    /// uses a construct: the canvas alone never does.
+    ends: std::sync::OnceLock<Ends>,
+    /// Where the relation of two constructs and a kind is.
+    pairs: HashMap<(ConstructKey, ConstructKey, RelationKind), u32>,
+}
+
+/// The relations that end in a construct or inside it, by the construct and
+/// by everything that holds it, and the same for where they start; each list
+/// in the order of the relations.
+#[derive(Debug, Default, Clone)]
+struct Ends {
+    by_target: HashMap<ConstructKey, Vec<u32>>,
+    by_source: HashMap<ConstructKey, Vec<u32>>,
 }
 
 impl RelationIndex {
@@ -133,6 +147,7 @@ impl RelationIndex {
         edges: impl IntoIterator<Item = &'a Edge>,
         files: &dyn Fn(u64) -> Option<Arc<FileConstructs>>,
     ) -> Self {
+        profiling::function_scope!();
         let mut index = Self::default();
         let mut known: HashMap<u64, Arc<FileConstructs>> = HashMap::new();
         let mut at: HashMap<(ConstructKey, ConstructKey, RelationKind), usize> = HashMap::new();
@@ -200,7 +215,39 @@ impl RelationIndex {
             }
         }
         index.cycle_edges = index.find_cycles();
+        index.pairs = at.into_iter().map(|(pair, slot)| (pair, slot as u32)).collect();
         index
+    }
+
+    /// Files every relation under each construct that holds one of its ends,
+    /// so that who uses a construct is read, not searched for.
+    fn ends(&self) -> &Ends {
+        self.ends.get_or_init(|| self.index_ends())
+    }
+
+    fn index_ends(&self) -> Ends {
+        profiling::function_scope!();
+        let (mut by_target, mut by_source): (HashMap<ConstructKey, Vec<u32>>, HashMap<ConstructKey, Vec<u32>>) = Default::default();
+        // The chain of what holds a key is the same for every relation that
+        // ends in it: worked out once.
+        let mut chains: HashMap<&ConstructKey, Vec<ConstructKey>> = HashMap::new();
+        for (at, relation) in self.relations.iter().enumerate() {
+            for (end, map) in [(&relation.target, &mut by_target), (&relation.source, &mut by_source)] {
+                let chain = chains.entry(end).or_insert_with(|| {
+                    let mut chain = vec![end.clone()];
+                    let mut current = end.as_str();
+                    while let Some(parent) = self.parent_str(current) {
+                        chain.push(self.parents.get(current).cloned().unwrap_or_else(|| ConstructKey::new(parent)));
+                        current = parent;
+                    }
+                    chain
+                });
+                for holder in chain.iter() {
+                    map.entry(holder.clone()).or_default().push(at as u32);
+                }
+            }
+        }
+        Ends { by_target, by_source }
     }
 
     fn add_file(&mut self, file: &FileConstructs) {
@@ -226,7 +273,21 @@ impl RelationIndex {
 
     /// The relation from `source` to `target` of a kind, if there is one.
     pub fn between(&self, source: &ConstructKey, target: &ConstructKey, kind: RelationKind) -> Option<&Relation> {
-        self.relations.iter().find(|r| &r.source == source && &r.target == target && r.kind == kind)
+        self.pairs.get(&(source.clone(), target.clone(), kind)).map(|&at| &self.relations[at as usize])
+    }
+
+    /// The text of the key of what holds `key`, without making a key of it.
+    fn parent_str<'a>(&'a self, key: &'a str) -> Option<&'a str> {
+        if let Some(parent) = self.parents.get(key) {
+            return Some(parent.as_str());
+        }
+        if key.contains("::") {
+            return None;
+        }
+        match key {
+            ConstructKey::ROOT => None,
+            path => Some(path.rsplit_once('/').map_or(ConstructKey::ROOT, |(directory, _)| directory)),
+        }
     }
 
     /// The construct that holds `key`: the one it is in, or for a file the
@@ -254,30 +315,41 @@ impl RelationIndex {
 
     /// Whether `key` is `container` or inside it.
     pub fn is_within(&self, key: &ConstructKey, container: &ConstructKey) -> bool {
-        let mut at = Some(key.clone());
+        self.holds(container.as_str(), key.as_str())
+    }
+
+    fn holds(&self, container: &str, key: &str) -> bool {
+        let mut at = Some(key);
         while let Some(current) = at {
-            if &current == container {
+            if current == container {
                 return true;
             }
-            at = self.parent_of(&current);
+            at = self.parent_str(current);
         }
         false
     }
 
+    /// The step up from `key`, as [`parent_of`](Self::parent_of), for a
+    /// caller that climbs without keeping the keys.
+    pub fn parent_text<'a>(&'a self, key: &'a str) -> Option<&'a str> {
+        self.parent_str(key)
+    }
+
+    /// Whether `key` (its text) is a construct of a file this index has read.
+    pub fn knows_text(&self, key: &str) -> bool {
+        self.kinds.contains_key(key)
+    }
+
     /// Who uses `key`, or anything inside it, from outside it.
     pub fn inbound(&self, key: &ConstructKey) -> Vec<&Relation> {
-        self.relations
-            .iter()
-            .filter(|r| self.is_within(&r.target, key) && !self.is_within(&r.source, key))
-            .collect()
+        let ending = self.ends().by_target.get(key).map_or(&[][..], Vec::as_slice);
+        ending.iter().map(|&at| &self.relations[at as usize]).filter(|r| !self.is_within(&r.source, key)).collect()
     }
 
     /// What `key`, or anything inside it, uses outside of it.
     pub fn outbound(&self, key: &ConstructKey) -> Vec<&Relation> {
-        self.relations
-            .iter()
-            .filter(|r| self.is_within(&r.source, key) && !self.is_within(&r.target, key))
-            .collect()
+        let starting = self.ends().by_source.get(key).map_or(&[][..], Vec::as_slice);
+        starting.iter().map(|&at| &self.relations[at as usize]).filter(|r| !self.is_within(&r.target, key)).collect()
     }
 
     /// The ends of every relation taken to what `visible` says stands for
@@ -469,6 +541,58 @@ mod tests {
 
     fn key(text: &str) -> ConstructKey {
         ConstructKey::new(text)
+    }
+
+    /// What `inbound` and `outbound` answered when they looked at every
+    /// relation: the index must answer the same, in the same order.
+    #[test]
+    fn who_uses_a_construct_is_read_from_the_index_as_a_scan_would_find_it() {
+        let files: Vec<Arc<FileConstructs>> = [("src/a.rs", CALLER), ("src/deep/b.rs", CALLEE), ("c.rs", CALLER), ("src/deep/d.rs", CALLEE)]
+            .into_iter()
+            .map(|(path, text)| file(path, text))
+            .collect();
+        let mut store = EdgeStore::default();
+        for (source, target) in [(1u64, 2u64), (3, 2), (1, 4), (3, 4), (2, 1), (4, 3)] {
+            for line in [0usize, 3, 4, 8] {
+                let target_line = [0usize, 1, 5][line % 3];
+                store.add_full(
+                    source,
+                    target,
+                    None,
+                    None,
+                    Some(LineSpan { start: line, end: line }),
+                    Some(LineSpan { start: target_line, end: target_line }),
+                    Some(NameSpan { line: target_line, start_byte: 0, end_byte: 2 }),
+                    Some(NameSpan { line, start_byte: 0, end_byte: 2 }),
+                    EdgeKind::Direct,
+                );
+            }
+        }
+        let index = RelationIndex::build(store.all_edges(), &|node| files.get(node as usize - 1).cloned());
+        assert!(index.len() > 10, "{}", index.len());
+        let mut asked: Vec<ConstructKey> = [".", "src", "src/deep", "src/a.rs", "c.rs", "nowhere", "src/a.rs::nothing()"].into_iter().map(key).collect();
+        asked.extend(files.iter().flat_map(|file| file.all().iter().map(|construct| construct.key.clone())));
+        let mut some = 0;
+        for key in &asked {
+            let scan = |inside_is_target: bool| -> Vec<&Relation> {
+                index
+                    .relations()
+                    .iter()
+                    .filter(|r| {
+                        let (inside, outside) = if inside_is_target { (&r.target, &r.source) } else { (&r.source, &r.target) };
+                        index.is_within(inside, key) && !index.is_within(outside, key)
+                    })
+                    .collect()
+            };
+            assert_eq!(index.inbound(key), scan(true), "who uses {key}");
+            assert_eq!(index.outbound(key), scan(false), "what {key} uses");
+            some += index.inbound(key).len() + index.outbound(key).len();
+        }
+        assert!(some > 20, "the questions had answers: {some}");
+        for relation in index.relations() {
+            assert_eq!(index.between(&relation.source, &relation.target, relation.kind), Some(relation));
+        }
+        assert_eq!(index.between(&key("src/a.rs"), &key("c.rs::run()"), RelationKind::Renders), None);
     }
 
     #[test]

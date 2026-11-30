@@ -17,7 +17,7 @@ use crate::highlight::syntect_hl::Highlighter;
 use crate::model::ConstructKey;
 use crate::state::AppState;
 use crate::trace::actions::{self, scene_of};
-use crate::trace::{CallSite, Direction, Fold, Members, Options, Order, Signatures, TraceState, TrayMode, connected};
+use crate::trace::{CallSite, Direction, Fold, Members, Options, Order, Signatures, TraceState, TrayMode};
 use crate::ui::icons;
 use crate::ui::panel::segmented;
 use crate::ui::theme::Theme;
@@ -70,11 +70,14 @@ pub(super) struct View<'a> {
     pub trace: &'a TraceState,
     pub theme: &'a Theme,
     pub sites: &'a [CallSite],
+    /// The lists, worked out before the frame.
+    pub worked: &'a crate::trace::view::Worked,
     pub loading: bool,
 }
 
 /// Draws the tray when it is open.
 pub fn draw(ctx: &egui::Context, state: &mut AppState, highlighter: &mut Highlighter) {
+    profiling::function_scope!();
     let Some(trace) = &mut state.trace else { return };
     let (tray, height) = (trace.tray, trace.height);
     let asked = trace.resize_to.take();
@@ -113,8 +116,8 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, highlighter: &mut Highlig
 fn body(ui: &mut egui::Ui, state: &AppState, theme: &Theme, highlighter: &mut Highlighter, tray: TrayMode, acts: &mut Vec<Act>) {
     let Some(trace) = &state.trace else { return };
     let scene = scene_of(state);
-    let sites = actions::sites(trace, &scene);
-    let view = View { state, scene: &scene, trace, theme, sites: &sites, loading: actions::is_loading(state) };
+    let Some(worked) = crate::trace::view::worked(state) else { return };
+    let view = View { state, scene: &scene, trace, theme, sites: &worked.sites, worked: &worked, loading: actions::is_loading(state) };
     header(ui, &view, tray, acts);
     if tray == TrayMode::Minimized {
         return;
@@ -313,8 +316,8 @@ fn apply(state: &mut AppState, acts: Vec<Act>) {
 }
 
 /// The groups of the column for `direction`, for the buttons that show both counts.
-pub(super) fn groups(view: &View, direction: Direction) -> Vec<crate::trace::DirGroup> {
-    connected(view.scene, view.trace.primary(), direction)
+pub(super) fn groups<'a>(view: &View<'a>, direction: Direction) -> &'a [crate::trace::DirGroup] {
+    view.worked.groups(direction)
 }
 
 pub(super) fn muted(view: &View) -> Color32 {

@@ -78,8 +78,8 @@ pub struct ClosedFile {
 pub struct Stamp {
     /// The open files and their text.
     open: u64,
-    /// Which list of the folder's files, and how long it is.
-    folder: (usize, usize),
+    /// A hash of the list of the folder's files, and how long it is.
+    folder: (u64, usize),
     /// Grows when a file of the folder changes on disk.
     disk: u64,
     /// The answers the dependency indexer had taken in.
@@ -109,10 +109,24 @@ pub struct Input {
     /// The files that define what the constructs of the trail use, as the
     /// language server said, the traced one's first.
     pub discovered: Vec<PathBuf>,
+    /// What changed on disk since the reading before this one.
+    pub disk: DiskChange,
+}
+
+/// What the watcher saw change on disk between two readings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiskChange {
+    /// The files whose text may be another: only these are read again.
+    pub paths: Vec<PathBuf>,
+    /// A file appeared or vanished, or the rules of what is listed changed:
+    /// what an import resolves to may be another file.
+    pub listing: bool,
+    /// Nothing says which files changed: every one is read again.
+    pub everything: bool,
 }
 
 /// Which closed files were read: the list of the folder and the disk's count.
-type ClosedKey = ((usize, usize), u64);
+type ClosedKey = ((u64, usize), u64);
 
 /// What one reading leaves for the next: the text of the closed files, the
 /// links their syntax gave and the constructs already read.
@@ -120,9 +134,10 @@ type ClosedKey = ((usize, usize), u64);
 pub struct Kept {
     closed_key: Option<ClosedKey>,
     texts: HashMap<PathBuf, Arc<str>>,
-    unreadable: HashSet<PathBuf>,
-    /// How many of the unreadable ones are text too long to read.
-    too_long: usize,
+    /// The files with no text to read, and whether for being too long.
+    unreadable: HashMap<PathBuf, bool>,
+    /// The list of the folder the texts were read of.
+    folder_key: Option<(u64, usize)>,
     /// The closed files and the hash of the open ones the links were read of.
     syntax_key: Option<(ClosedKey, u64)>,
     /// The syntax links with an end in a closed file.
@@ -172,25 +187,34 @@ pub fn read(input: Input, mut kept: Kept) -> (Reading, Kept) {
     let is_open = |path: &Path| open_ids.contains_key(path);
     let closed_key = (input.stamp.folder, input.stamp.disk);
     if kept.closed_key != Some(closed_key) {
-        kept.texts.clear();
-        kept.unreadable.clear();
-        kept.too_long = 0;
-        kept.constructs.clear();
-        kept.parse.forget_analyses();
+        // What the watcher named is read again, and nothing else: the text
+        // and the constructs of the other closed files are the ones kept.
+        let relisted = kept.folder_key.is_some_and(|folder| folder != input.stamp.folder);
+        if input.disk.everything {
+            kept.texts.clear();
+            kept.unreadable.clear();
+            kept.constructs.clear();
+        }
+        for path in &input.disk.paths {
+            kept.texts.remove(path);
+            kept.unreadable.remove(path);
+            kept.constructs.remove(path);
+        }
+        if input.disk.everything || input.disk.listing || relisted {
+            kept.parse.forget_analyses();
+        }
         kept.syntax_key = None;
         kept.closed_key = Some(closed_key);
+        kept.folder_key = Some(input.stamp.folder);
     }
     let folder: Vec<&PathBuf> = input.folder.iter().take(MAX_FOLDER_FILES).collect();
     let missing: Vec<&PathBuf> =
-        folder.iter().copied().filter(|path| !is_open(path) && !kept.texts.contains_key(*path) && !kept.unreadable.contains(*path)).collect();
+        folder.iter().copied().filter(|path| !is_open(path) && !kept.texts.contains_key(*path) && !kept.unreadable.contains_key(*path)).collect();
     let texts: Vec<(&PathBuf, Result<Arc<str>, Unread>)> = missing.par_iter().map(|path| (*path, read_text(path))).collect();
     for (path, text) in texts {
         match text {
             Ok(text) => drop(kept.texts.insert(path.clone(), text)),
-            Err(why) => {
-                kept.too_long += usize::from(matches!(why, Unread::TooLong));
-                kept.unreadable.insert(path.clone());
-            }
+            Err(why) => drop(kept.unreadable.insert(path.clone(), matches!(why, Unread::TooLong))),
         }
     }
     let mut files: Vec<(&Path, &str)> = input.open.iter().map(|file| (file.path.as_path(), &*file.text)).collect();
@@ -285,7 +309,7 @@ pub fn read(input: Input, mut kept: Kept) -> (Reading, Kept) {
     candidates.retain(|path| server_for(path).is_some() && kept.texts.contains_key(*path) && seen.insert(*path));
     let unasked = candidates.len().saturating_sub(MAX_READ);
     let wanted = candidates.into_iter().take(MAX_READ).map(|path| (path.to_path_buf(), kept.texts[path].clone())).collect();
-    let unread = input.folder.len().saturating_sub(MAX_FOLDER_FILES) + kept.too_long;
+    let unread = input.folder.len().saturating_sub(MAX_FOLDER_FILES) + folder.iter().filter(|path| kept.unreadable.get(**path).copied().unwrap_or(false)).count();
 
     drop(all);
     (Reading { stamp: input.stamp, relations, closed, files_read, wanted, unasked, unread }, kept)
@@ -300,7 +324,16 @@ pub struct Reach {
     /// The list of the folder's files the stamp names, held so that its
     /// address is not given to another list.
     folder: Option<std::rc::Rc<Vec<PathBuf>>>,
+    /// The hash of that list: two lists of the same files are the same.
+    folder_hash: u64,
     disk: u64,
+    /// What changed on disk since the last reading was started.
+    changed: DiskChange,
+    /// The text of the open files as the last reading was given it, by node
+    /// and the hash of the text: copied again only when it is another.
+    texts: HashMap<u64, (u64, Arc<str>)>,
+    /// When the last reading was started.
+    last_start: Option<std::time::Instant>,
     /// Whether the reading is behind what the app shows now.
     behind: bool,
     /// The files that define what a construct uses, by the construct's key.
@@ -317,11 +350,21 @@ pub struct Reach {
     /// Reads on the frame's thread, for the tests to see the same thing on
     /// every run.
     pub inline: bool,
+    /// Grows whenever the reading the tray has is another one.
+    installed: u64,
+    /// How many readings were started since the app began: what a test
+    /// counts to see that nothing is read twice.
+    pub started: u64,
 }
 
 impl Reach {
     pub fn reading(&self) -> Option<&Reading> {
         self.reading.as_ref()
+    }
+
+    /// A number that is the same while [`reading`](Self::reading) is.
+    pub fn installed(&self) -> u64 {
+        self.installed
     }
 
     /// True while a reading is on its way or the one there is behind.
@@ -354,9 +397,22 @@ impl Reach {
         None
     }
 
-    /// A file of the folder changed on disk: the closed files are read again.
+    /// Files of the folder changed on disk and nothing says which: every
+    /// closed file is read again.
     pub fn disk_changed(&mut self) {
         self.disk += 1;
+        self.changed.everything = true;
+    }
+
+    /// The watcher saw `batch` change on disk: those files are read again.
+    pub fn disk_changed_at(&mut self, batch: &crate::fs::watcher::WatchBatch) {
+        self.disk += 1;
+        // With nothing read there is nothing to read again.
+        if self.kept.is_none() && self.job.is_none() {
+            return;
+        }
+        self.changed.paths.extend(batch.modified.iter().chain(&batch.created).chain(&batch.removed).cloned());
+        self.changed.listing |= !batch.created.is_empty() || !batch.removed.is_empty() || batch.rules_changed;
     }
 
     fn is_idle(&self) -> bool {
@@ -369,6 +425,7 @@ impl Reach {
         match job.try_recv() {
             Ok((reading, kept)) => {
                 self.reading = Some(reading);
+                self.installed += 1;
                 self.kept = Some(kept);
                 self.job = None;
                 true
@@ -380,6 +437,23 @@ impl Reach {
             }
         }
     }
+}
+
+/// How long the answers of a language server that is still answering are
+/// waited for before the closed files are read with them.
+const ANSWERS_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The list of the folder's files and its hash, worked out when the list is
+/// another one.
+fn folder_of(state: &mut AppState) -> u64 {
+    let folder = crate::workspace::folder_text_files(state);
+    if state.reach.folder.as_ref().is_none_or(|held| !std::rc::Rc::ptr_eq(held, &folder)) {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        folder.hash(&mut hasher);
+        state.reach.folder_hash = hasher.finish();
+        state.reach.folder = Some(folder);
+    }
+    state.reach.folder_hash
 }
 
 fn stamp_of(state: &AppState) -> Stamp {
@@ -399,7 +473,7 @@ fn stamp_of(state: &AppState) -> Stamp {
     }
     Stamp {
         open,
-        folder: (std::rc::Rc::as_ptr(&folder) as usize, folder.len()),
+        folder: (state.reach.folder_hash, folder.len()),
         disk: state.reach.disk,
         answers: state.deps.answers(),
         trail: hasher.finish(),
@@ -407,14 +481,30 @@ fn stamp_of(state: &AppState) -> Stamp {
     }
 }
 
-fn input_of(state: &AppState, root: &Path, stamp: Stamp) -> Input {
+fn input_of(state: &mut AppState, root: &Path, stamp: Stamp) -> Input {
+    profiling::function_scope!();
     let folder = crate::workspace::folder_text_files(state);
+    // The text of a file that did not change is the copy made before.
+    let mut texts = std::mem::take(&mut state.reach.texts);
+    texts.retain(|id, _| state.node_store.file_nodes.contains_key(id));
     let open = state
         .node_store
         .file_nodes
         .values()
-        .map(|node| OpenFile { id: node.id, path: node.path.clone(), text: Arc::from(node.content.as_str()), constructs: state.constructs.read(node.id) })
+        .map(|node| {
+            let text = match texts.get(&node.id) {
+                Some((hash, text)) if *hash == node.content_hash => text.clone(),
+                _ => {
+                    let text: Arc<str> = Arc::from(node.content.as_str());
+                    texts.insert(node.id, (node.content_hash, text.clone()));
+                    text
+                }
+            };
+            OpenFile { id: node.id, path: node.path.clone(), text, constructs: state.constructs.read(node.id) }
+        })
         .collect();
+    state.reach.texts = texts;
+    let disk = std::mem::take(&mut state.reach.changed);
     let mut trail: Vec<PathBuf> = Vec::new();
     if let Some(trace) = &state.trace {
         let frame = trace.frame();
@@ -436,7 +526,7 @@ fn input_of(state: &AppState, root: &Path, stamp: Stamp) -> Input {
             }
         }
     }
-    Input { stamp, root: root.to_path_buf(), folder: folder.to_vec(), open, uses: state.deps.uses_beyond_open(), trail, discovered }
+    Input { stamp, root: root.to_path_buf(), folder: folder.to_vec(), open, uses: state.deps.uses_beyond_open(), trail, discovered, disk }
 }
 
 /// Words that are never the name of something defined in a file.
@@ -539,18 +629,22 @@ fn discover(state: &mut AppState, root: &Path) {
 fn install(state: &mut AppState, reading: Reading, kept: Kept) {
     state.deps.set_reach(&mut state.lsp.manager, &reading.wanted);
     state.reach.reading = Some(reading);
+    state.reach.installed += 1;
     state.reach.kept = Some(kept);
 }
 
 /// Keeps the reading with what the app shows: called every frame. With the
 /// tray closed nothing is read and what was read is let go of.
 pub fn refresh(state: &mut AppState) {
+    profiling::function_scope!();
     let root = state.loaded_dir.clone().filter(|_| state.trace.is_some());
     let Some(root) = root else {
         if !state.reach.is_idle() || state.reach.behind {
             let inline = state.reach.inline;
             let disk = state.reach.disk;
-            state.reach = Reach { inline, disk, ..Reach::default() };
+            let started = state.reach.started;
+            let installed = state.reach.installed + 1;
+            state.reach = Reach { inline, disk, started, installed, ..Reach::default() };
             state.deps.set_reach(&mut state.lsp.manager, &[]);
         }
         return;
@@ -583,13 +677,25 @@ pub fn refresh(state: &mut AppState) {
     }
     // Handing files to the indexer counts as an answer: read once more.
     for _ in 0..4 {
-        state.reach.folder = Some(crate::workspace::folder_text_files(state));
+        folder_of(state);
         let stamp = stamp_of(state);
         state.reach.behind = state.reach.reading.as_ref().is_none_or(|reading| reading.stamp != stamp);
         if !state.reach.behind || state.reach.job.is_some() {
             return;
         }
+        // Answers come in bursts while a server indexes: the files are not
+        // read again for each of them, but when they stop or after a while.
+        let only_answers = state.reach.reading.as_ref().is_some_and(|reading| Stamp { answers: stamp.answers, ..reading.stamp } == stamp);
+        if only_answers
+            && !state.reach.inline
+            && state.deps.is_waiting()
+            && state.reach.last_start.is_some_and(|start| start.elapsed() < ANSWERS_SETTLE)
+        {
+            return;
+        }
+        state.reach.last_start = Some(std::time::Instant::now());
         let input = input_of(state, &root, stamp);
+        state.reach.started += 1;
         let kept = state.reach.kept.take().unwrap_or_default();
         if !state.reach.inline {
             let (sender, receiver) = mpsc::channel();
@@ -634,7 +740,69 @@ mod tests {
             .collect();
         // The stamp says which files are open, as the app's does.
         let stamp = Stamp { open: open.iter().fold(0, |acc, file: &OpenFile| acc ^ closed_id(&file.path)), ..Stamp::default() };
-        Input { stamp, root: root.to_path_buf(), folder, open, uses: Vec::new(), trail: trail.iter().map(|file| root.join(file)).collect(), discovered: Vec::new() }
+        Input { stamp, root: root.to_path_buf(), folder, open, uses: Vec::new(), disk: DiskChange::default(), trail: trail.iter().map(|file| root.join(file)).collect(), discovered: Vec::new() }
+    }
+
+    #[test]
+    fn the_text_of_an_open_file_is_copied_for_a_reading_only_when_it_is_another() {
+        let (_dir, root) = project();
+        let mut state = AppState { loaded_dir: Some(root.clone()), ..Default::default() };
+        state.lsp.manager.set_launcher(Arc::new(|_, _| Err("no server in unit tests".into())));
+        let (a, app) = (crate::workspace::open_file(&mut state, &root.join("web/a.ts")), crate::workspace::open_file(&mut state, &root.join("web/app.ts")));
+        let text_of = |input: &Input, id: u64| input.open.iter().find(|file| file.id == id).unwrap().text.clone();
+        let first = input_of(&mut state, &root, Stamp::default());
+        let second = input_of(&mut state, &root, Stamp::default());
+        assert!(Arc::ptr_eq(&text_of(&first, a), &text_of(&second, a)) && Arc::ptr_eq(&text_of(&first, app), &text_of(&second, app)), "nothing changed: no copy");
+
+        state.node_store.replace_content(app, "console.log(2);\n".into());
+        let third = input_of(&mut state, &root, Stamp::default());
+        assert_eq!(&*text_of(&third, app), "console.log(2);\n", "the file edited is copied");
+        assert!(Arc::ptr_eq(&text_of(&first, a), &text_of(&third, a)), "the other one is not");
+
+        // A file that is closed is forgotten.
+        state.node_store.file_nodes.remove(&a);
+        input_of(&mut state, &root, Stamp::default());
+        assert!(!state.reach.texts.contains_key(&a) && state.reach.texts.contains_key(&app));
+    }
+
+    #[test]
+    fn a_change_on_disk_reads_again_the_files_it_names_and_keeps_the_rest() {
+        let (_dir, root) = project();
+        let (app, other) = (root.join("web/app.ts"), root.join("web/other.ts"));
+        let importers = |reading: &Reading| -> Vec<String> {
+            let mut files: Vec<String> = reading.relations.inbound(&ConstructKey::new("web/a.ts")).iter().map(|relation| relation.source.file_part().to_owned()).collect();
+            files.sort();
+            files
+        };
+        let (reading, kept) = read(input(&root, &["web/a.ts"], &["web/a.ts"]), Kept::default());
+        assert_eq!(importers(&reading), ["web/app.ts", "web/other.ts"]);
+        let (text_before, constructs_before) = (kept.texts[&other].clone(), kept.constructs[&other].clone());
+
+        // app.ts no longer imports a.ts, and the watcher says app.ts changed.
+        std::fs::write(&app, "console.log(1);\n").unwrap();
+        let mut next = input(&root, &["web/a.ts"], &["web/a.ts"]);
+        next.stamp.disk = 1;
+        next.disk.paths = vec![app.clone()];
+        let (reading, kept) = read(next, kept);
+        assert_eq!(importers(&reading), ["web/other.ts"], "the file named was read again");
+        assert_eq!(&*kept.texts[&app], "console.log(1);\n");
+        assert!(Arc::ptr_eq(&kept.texts[&other], &text_before), "the text of the other closed file is the one kept");
+        assert!(Arc::ptr_eq(&kept.constructs[&other], &constructs_before), "and so are its constructs");
+
+        // A file that changed without being named is not read: only the
+        // named ones are.
+        std::fs::write(&other, "export {};\n").unwrap();
+        let mut next = input(&root, &["web/a.ts"], &["web/a.ts"]);
+        next.stamp.disk = 2;
+        let (reading, kept) = read(next, kept);
+        assert_eq!(importers(&reading), ["web/other.ts"]);
+
+        // With nothing said of which files changed, every one is read again.
+        let mut next = input(&root, &["web/a.ts"], &["web/a.ts"]);
+        next.stamp.disk = 3;
+        next.disk.everything = true;
+        let (reading, _) = read(next, kept);
+        assert!(importers(&reading).is_empty(), "{:?}", importers(&reading));
     }
 
     #[test]

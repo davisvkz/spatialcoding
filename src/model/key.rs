@@ -72,6 +72,14 @@ impl ConstructKey {
     }
 }
 
+/// A key is hashed and compared as its text, so a map of keys can be looked
+/// up with the text alone.
+impl std::borrow::Borrow<str> for ConstructKey {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
 impl fmt::Display for ConstructKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

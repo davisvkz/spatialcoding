@@ -111,7 +111,8 @@ pub struct DependencyIndexer {
     /// Files read for the trace tray that are not on the canvas, with the
     /// hash of their text (see [`Self::set_reach`]).
     reach: HashMap<PathBuf, u64>,
-    /// How many answers were taken in, for whoever reads past the open files.
+    /// Grows when what is known of the uses of a symbol changes, in an open
+    /// file or not, for whoever reads past the open files.
     answers: u64,
 }
 
@@ -147,9 +148,11 @@ impl DependencyIndexer {
         }
         self.refresh_local_snapshot(root, files);
         let reach = &self.reach;
+        let known = self.files.len();
         self.files.retain(|path, entry| {
             reach.get(path) == Some(&entry.hash) || files.iter().any(|(p, text)| *p == path && hash_text(text) == entry.hash)
         });
+        self.answers += u64::from(self.files.len() != known);
         for (path, text) in files {
             if self.files.contains_key(*path) {
                 continue;
@@ -190,7 +193,10 @@ impl DependencyIndexer {
         }
         self.reach = reach;
         let (reach, open) = (&self.reach, &self.open_paths);
+        let known = self.files.len();
         self.files.retain(|path, entry| is_open_target(open, path) || reach.get(path) == Some(&entry.hash));
+        // What a forgotten file defined has no uses any more.
+        self.answers += u64::from(self.files.len() != known);
         for (path, text) in files {
             if self.files.contains_key(path) {
                 continue;
@@ -200,11 +206,12 @@ impl DependencyIndexer {
             self.files.insert(path.clone(), FileEntry { hash, server, language_id, text: text.to_string(), symbols: None, stale: false, retried: false });
             self.queue.push_back(Job::Symbols { path: path.clone(), hash });
         }
-        self.answers += 1;
         self.pump(manager);
     }
 
-    /// Grows with every answer taken in, whether or not it changes an edge.
+    /// Grows when an answer changes what is known of the uses of a symbol,
+    /// whether or not it changes an edge; an answer that says what was known
+    /// does not count.
     pub fn answers(&self) -> u64 {
         self.answers
     }
@@ -281,7 +288,6 @@ impl DependencyIndexer {
         let Some(job) = self.in_flight.remove(&id) else {
             return Some(response);
         };
-        self.answers += 1;
         let (path, hash) = job.file();
         let root = self.root.clone().unwrap_or_default();
         let mut source_labels_changed = false;
@@ -315,11 +321,13 @@ impl DependencyIndexer {
                     source_labels_changed = !entry.symbols().iter().map(label_span)
                         .eq(picked.iter().map(label_span));
                     self.changed |= has_open_references(&self.open_paths, path, entry.symbols());
+                    self.answers += u64::from(entry.symbols().iter().any(|symbol| symbol.references.is_some()));
                     entry.symbols = Some(Ok(picked));
                 }
                 (Job::Symbols { .. }, LspResponse::Symbols(Err(err))) => {
                     source_labels_changed = !entry.symbols().is_empty();
                     self.changed |= has_open_references(&self.open_paths, path, entry.symbols());
+                    self.answers += u64::from(entry.symbols().iter().any(|symbol| symbol.references.is_some()));
                     entry.symbols = Some(Err(err));
                 }
                 (Job::References { index, .. }, LspResponse::References(result)) => {
@@ -340,6 +348,10 @@ impl DependencyIndexer {
                                 .filter(is_cross_file)
                                 .eq(symbol.references.iter().flatten().filter(is_cross_file));
                         }
+                        // A symbol nothing uses is the same as one not answered
+                        // about yet, for who reads the uses.
+                        let known = symbol.references.as_deref().unwrap_or_default();
+                        self.answers += u64::from(known != references.as_slice());
                         symbol.references = Some(references);
                     }
                 }
@@ -507,6 +519,7 @@ impl DependencyIndexer {
 
     /// Every link between the open files known so far.
     pub fn links(&self, open: &OpenFiles) -> Vec<DependencyLink> {
+        profiling::function_scope!();
         let mut finder = StatementFinder::default();
         let mut targets: Vec<(&PathBuf, &FileEntry)> = self.files.iter().collect();
         targets.sort_by_key(|(path, _)| *path);
@@ -903,7 +916,12 @@ mod tests {
         let at = |line, character| Position { line, character };
         let call = Location { path: caller.clone(), range: crate::analysis::lsp::Range { start: at(1, 4), end: at(1, 5) } };
         answer(&mut indexer, &mut manager, Job::References { path: target.clone(), hash, index: 0 }, LspResponse::References(Ok(vec![call])));
-        assert!(indexer.answers() > before, "every answer counts, whether or not it changes an edge");
+        assert!(indexer.answers() > before, "an answer that tells of a use counts, though it changes no edge");
+        let told = indexer.answers();
+        indexer.queue.clear();
+        let again = Location { path: caller.clone(), range: crate::analysis::lsp::Range { start: at(1, 4), end: at(1, 5) } };
+        answer(&mut indexer, &mut manager, Job::References { path: target.clone(), hash, index: 0 }, LspResponse::References(Ok(vec![again])));
+        assert_eq!(indexer.answers(), told, "the same answer again tells nothing new");
         let open = OpenFiles::new([(target.as_path(), target_text)]);
         assert!(indexer.links(&open).is_empty(), "closed.rs is not on the canvas");
 

@@ -13,9 +13,7 @@ type Outcome = Result<Value, String>;
 
 /// The tray's view of the open files and of the closed ones read so far.
 pub fn scene_of(state: &AppState) -> Scene<'_> {
-    Scene::new(&state.relations, state.node_store.file_nodes.keys().filter_map(|&id| state.constructs.read(id).map(|constructs| (id, constructs))))
-        .with_reading(state.reach.reading())
-        .with_texts(state.node_store.file_nodes.values().map(|node| (node.id, node.content.as_str())))
+    super::view::scene(state)
 }
 
 /// Runs `f` with the tray and what it can see. `None` with the tray closed.
@@ -148,8 +146,16 @@ impl CanvasTrace {
 /// What the canvas shows of the tray, or `None` with the tray closed. Only
 /// constructs of open files have a mark.
 pub fn on_canvas(state: &AppState) -> Option<CanvasTrace> {
-    let trace = state.trace.as_ref()?;
-    let scene = scene_of(state);
+    super::view::worked(state).map(|worked| worked.canvas.clone())
+}
+
+fn rows_of(trace: &TraceState, scene: &Scene) -> Vec<ConstructKey> {
+    rows(&connected(scene, trace.primary(), trace.direction()))
+}
+
+/// The marks of the tray on the canvas, from the places and the rows already
+/// worked out.
+pub(super) fn canvas_of(trace: &TraceState, scene: &Scene, places: &[CallSite], rows: &[ConstructKey]) -> CanvasTrace {
     let mark = |key: &ConstructKey| {
         let construct = scene.construct(key)?;
         let node = scene.open_node_of(key)?;
@@ -161,29 +167,25 @@ pub fn on_canvas(state: &AppState) -> Option<CanvasTrace> {
         })
     };
     let frame = trace.frame();
-    let places = sites(trace, &scene);
     let place = places.get(frame.call_site.min(places.len().saturating_sub(1))).filter(|site| !super::reach::is_closed_id(site.node));
     let site_name = place.and_then(|site| {
         let line = scene.file(&site.from)?.line_bytes(site.line);
         (site.bytes != line && site.bytes.start >= line.start).then(|| (site.bytes.start - line.start, site.bytes.end - line.start))
     });
-    Some(CanvasTrace {
+    CanvasTrace {
         primary: mark(trace.primary()),
-        connected: rows_of(trace, &scene).iter().filter_map(mark).collect(),
+        connected: rows.iter().filter_map(mark).collect(),
         focus: frame.focus.as_ref().and_then(mark),
         direction: trace.direction(),
         site: place.map(|site| (site.node, site.line)),
         site_name,
         relative: frame.focus.is_some(),
-    })
-}
-
-fn rows_of(trace: &TraceState, scene: &Scene) -> Vec<ConstructKey> {
-    rows(&connected(scene, trace.primary(), trace.direction()))
+    }
 }
 
 /// The tray as the commands answer it.
 pub fn describe(state: &AppState) -> Value {
+    profiling::function_scope!();
     let Some(trace) = &state.trace else { return json!({ "open": false }) };
     let scene = scene_of(state);
     let frame = trace.frame();

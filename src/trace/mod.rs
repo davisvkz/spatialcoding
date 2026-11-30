@@ -398,24 +398,48 @@ pub struct Scene<'a> {
     /// The relations with an end in a closed file.
     beyond: Option<&'a reach::Reading>,
     /// By the key of the file.
-    files: HashMap<String, (u64, Arc<FileConstructs>)>,
+    files: Arc<SceneFiles>,
     open: usize,
     /// The text of the open files, by node, when the scene was given it.
     texts: HashMap<u64, &'a str>,
+    /// The open files themselves, to read their text from.
+    nodes: Option<&'a crate::nodes::node_store::NodeStore>,
 }
+
+/// The files a scene reads, by the key of the file: the node of an open one
+/// (or the id a closed one goes by) and its constructs.
+pub type SceneFiles = HashMap<ConstructKey, (u64, Arc<FileConstructs>)>;
 
 impl<'a> Scene<'a> {
     pub fn new(relations: &'a RelationIndex, files: impl IntoIterator<Item = (u64, Arc<FileConstructs>)>) -> Self {
-        let files: HashMap<_, _> = files.into_iter().map(|(node, constructs)| (constructs.file().key.as_str().to_owned(), (node, constructs))).collect();
-        Self { relations, beyond: None, open: files.len(), files, texts: HashMap::new() }
+        let files: SceneFiles = files.into_iter().map(|(node, constructs)| (constructs.file().key.clone(), (node, constructs))).collect();
+        Self { relations, beyond: None, open: files.len(), files: Arc::new(files), texts: HashMap::new(), nodes: None }
+    }
+
+    /// A scene of files already gathered ([`files`](Self::files_read) of
+    /// another scene of the same relations and reading), `open` of them open.
+    pub fn of(relations: &'a RelationIndex, beyond: Option<&'a reach::Reading>, files: Arc<SceneFiles>, open: usize) -> Self {
+        Self { relations, beyond, open, files, texts: HashMap::new(), nodes: None }
+    }
+
+    /// The files this scene reads, to make another scene of.
+    pub fn files_read(&self) -> Arc<SceneFiles> {
+        self.files.clone()
+    }
+
+    /// Reads the text of the open files from their nodes.
+    pub fn with_nodes(mut self, nodes: &'a crate::nodes::node_store::NodeStore) -> Self {
+        self.nodes = Some(nodes);
+        self
     }
 
     /// Also reads the closed files of `reading`. A file that has been opened
     /// since it was read is the open one.
     pub fn with_reading(mut self, reading: Option<&'a reach::Reading>) -> Self {
         let Some(reading) = reading else { return self };
+        let files = Arc::make_mut(&mut self.files);
         for (id, file) in &reading.closed {
-            self.files.entry(file.constructs.file().key.as_str().to_owned()).or_insert_with(|| (*id, file.constructs.clone()));
+            files.entry(file.constructs.file().key.clone()).or_insert_with(|| (*id, file.constructs.clone()));
         }
         self.beyond = Some(reading);
         self
@@ -430,7 +454,11 @@ impl<'a> Scene<'a> {
 
     /// The text of the file that goes by `node`, open or closed.
     fn text_of(&self, node: u64) -> Option<&'a str> {
-        self.texts.get(&node).copied().or_else(|| self.closed_file(node).map(|file| &*file.text))
+        self.texts
+            .get(&node)
+            .copied()
+            .or_else(|| self.nodes.and_then(|nodes| nodes.get_file(node)).map(|file| file.content.as_str()))
+            .or_else(|| self.closed_file(node).map(|file| &*file.text))
     }
 
     /// How many open files the tray reads from.
@@ -492,7 +520,7 @@ impl<'a> Scene<'a> {
 
     fn is_directory(&self, key: &ConstructKey) -> bool {
         let prefix = key.as_str();
-        prefix == ConstructKey::ROOT || self.files.keys().any(|file| file.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/')))
+        prefix == ConstructKey::ROOT || self.files.keys().any(|file| file.as_str().strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/')))
     }
 
     /// The name a construct is known by.
@@ -517,14 +545,24 @@ impl<'a> Scene<'a> {
         self.index_of(key).parent_of(key)
     }
 
+    /// The step up from the key `key` is the text of, read from the index
+    /// that has read its file.
+    fn parent_text(&self, key: &'a str) -> Option<&'a str> {
+        let index: &'a RelationIndex = match self.beyond {
+            Some(reading) if !self.relations.knows_text(key) && reading.relations.knows_text(key) => &reading.relations,
+            _ => self.relations,
+        };
+        index.parent_text(key)
+    }
+
     /// Whether `key` is `container` or inside it.
     pub fn is_within(&self, key: &ConstructKey, container: &ConstructKey) -> bool {
-        let mut at = Some(key.clone());
+        let mut at = Some(key.as_str());
         while let Some(current) = at {
-            if &current == container {
+            if current == container.as_str() {
                 return true;
             }
-            at = self.parent_of(&current);
+            at = self.parent_text(current);
         }
         false
     }
@@ -541,6 +579,7 @@ impl<'a> Scene<'a> {
     /// The relations of `primary` in `direction`, with the end that is inside
     /// `primary` and the one outside.
     fn links(&self, primary: &ConstructKey, direction: Direction) -> Vec<(&Relation, &ConstructKey, &ConstructKey)> {
+        profiling::function_scope!();
         let of = |index: &'a RelationIndex| -> Vec<(&'a Relation, &'a ConstructKey, &'a ConstructKey)> {
             match direction {
                 Direction::Callers => index.inbound(primary).into_iter().map(|r| (r, &r.target, &r.source)).collect(),
@@ -583,6 +622,7 @@ pub struct DirGroup {
 /// The callers or dependencies of `primary`, directory by directory, file by
 /// file.
 pub fn connected(scene: &Scene, primary: &ConstructKey, direction: Direction) -> Vec<DirGroup> {
+    profiling::function_scope!();
     let mut items: BTreeMap<ConstructKey, (usize, usize)> = BTreeMap::new();
     for (relation, _, outer) in scene.links(primary, direction) {
         let key = scene.card_of(outer);
@@ -632,12 +672,13 @@ pub fn totals(groups: &[DirGroup]) -> (usize, usize) {
 /// nothing in it. This is the count of the reference: its "4 of 46 members"
 /// of ripgrep's `parse.rs` are these 46.
 pub fn members(scene: &Scene, primary: &ConstructKey) -> Vec<ConstructKey> {
+    profiling::function_scope!();
     if primary.is_path() && !scene.files.contains_key(primary.as_str()) {
         let mut files: Vec<ConstructKey> = scene
             .files
             .keys()
-            .filter(|file| primary.as_str() == ConstructKey::ROOT || file.strip_prefix(primary.as_str()).is_some_and(|rest| rest.starts_with('/')))
-            .map(|file| ConstructKey::new(file.as_str()))
+            .filter(|file| primary.as_str() == ConstructKey::ROOT || file.as_str().strip_prefix(primary.as_str()).is_some_and(|rest| rest.starts_with('/')))
+            .cloned()
             .collect();
         files.sort();
         return files;
@@ -667,17 +708,29 @@ fn collect_members(scene: &Scene, parent: &Construct, out: &mut Vec<ConstructKey
 /// The members of `primary` that take part in a relation of `direction`,
 /// narrowed to the ones that touch `other` when it is given.
 pub fn touched(scene: &Scene, primary: &ConstructKey, direction: Direction, other: Option<&ConstructKey>) -> HashSet<ConstructKey> {
-    let members = members(scene, primary);
-    let mut out = HashSet::new();
+    profiling::function_scope!();
+    touched_of(scene, &members(scene, primary), primary, direction, other)
+}
+
+fn touched_of(scene: &Scene, members: &[ConstructKey], primary: &ConstructKey, direction: Direction, other: Option<&ConstructKey>) -> HashSet<ConstructKey> {
+    let known: HashSet<&str> = members.iter().map(ConstructKey::as_str).collect();
+    let mut out: HashSet<ConstructKey> = HashSet::new();
     for (_, inner, outer) in scene.links(primary, direction) {
         if other.is_some_and(|other| !scene.is_within(outer, other)) {
             continue;
         }
         // The innermost one: a use of a variant touches the variant, not
-        // its enum. Members are in source order, so the last that holds the
-        // end is the deepest.
-        if let Some(member) = members.iter().rev().find(|member| scene.is_within(inner, member)) {
-            out.insert(member.clone());
+        // its enum. Climbing from the end, the first member met is the
+        // deepest that holds it.
+        let mut at = Some(inner.as_str());
+        while let Some(current) = at {
+            if let Some(member) = known.get(current) {
+                if !out.contains(*member) {
+                    out.insert(ConstructKey::new(*member));
+                }
+                break;
+            }
+            at = scene.parent_text(current);
         }
     }
     out
@@ -694,18 +747,20 @@ pub struct MemberView {
 }
 
 pub fn visible_members(scene: &Scene, frame: &Frame, options: &Options) -> MemberView {
+    profiling::function_scope!();
     let primary = frame.primary_key();
     let all = members(scene, primary);
     let total = all.len();
     let narrowed = frame.focus.as_ref();
-    let touched = touched(scene, primary, frame.direction, narrowed);
+    let order: HashMap<ConstructKey, usize> = all.iter().cloned().enumerate().map(|(at, key)| (key, at)).collect();
+    let within_scope = frame.scope.as_ref().and_then(|scope| all.iter().find(|member| scene.is_within(scope, member)).cloned());
+    let touched = touched_of(scene, &all, primary, frame.direction, narrowed);
     let mut shown: Vec<ConstructKey> = match (narrowed, options.members) {
         (Some(_), _) | (None, Members::Connected) => all.into_iter().filter(|member| touched.contains(member)).collect(),
         (None, Members::All) => all,
     };
     // A widened frame keeps the construct it was widened from in view.
-    if let Some(scope) = &frame.scope
-        && let Some(member) = members(scene, primary).into_iter().find(|member| scene.is_within(scope, member))
+    if let Some(member) = within_scope
         && !shown.contains(&member)
     {
         shown.push(member);
@@ -714,7 +769,6 @@ pub fn visible_members(scene: &Scene, frame: &Frame, options: &Options) -> Membe
         // Stable: the source order stays inside each access.
         shown.sort_by_key(|key| std::cmp::Reverse(access_rank(scene.construct(key).map(|c| c.access))));
     } else {
-        let order: HashMap<ConstructKey, usize> = members(scene, primary).into_iter().enumerate().map(|(at, key)| (key, at)).collect();
         shown.sort_by_key(|key| order.get(key).copied().unwrap_or(usize::MAX));
     }
     MemberView { shown, total, narrowed_to: narrowed.cloned() }
@@ -747,13 +801,15 @@ pub struct CallSite {
 /// dependency of it. By file, then line, so the counter always goes the same
 /// way.
 pub fn call_sites(scene: &Scene, primary: &ConstructKey, other: &ConstructKey, direction: Direction) -> Vec<CallSite> {
+    profiling::function_scope!();
     let mut out: Vec<CallSite> = Vec::new();
+    let mut seen: HashSet<(u64, usize, usize)> = HashSet::new();
     for (relation, _, outer) in scene.links(primary, direction) {
         if !scene.is_within(outer, other) {
             continue;
         }
         for occurrence in &relation.occurrences {
-            if out.iter().any(|known| known.node == occurrence.node && known.bytes == occurrence.bytes) {
+            if !seen.insert((occurrence.node, occurrence.bytes.start, occurrence.bytes.end)) {
                 continue;
             }
             out.push(CallSite {
@@ -811,6 +867,7 @@ pub fn widen_target(scene: &Scene, key: &ConstructKey) -> Result<ConstructKey, &
 
 pub mod actions;
 pub mod reach;
+pub mod view;
 
 #[cfg(test)]
 mod tests;

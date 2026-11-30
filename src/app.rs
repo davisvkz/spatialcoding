@@ -296,7 +296,7 @@ impl SpatialCodingApp {
         if batch.is_empty() {
             return;
         }
-        self.state.reach.disk_changed();
+        self.state.reach.disk_changed_at(&batch);
         let applied = workspace::apply_fs_changes(&mut self.state, &batch);
         for path in &applied.reloaded {
             self.highlighter.invalidate(path);
@@ -2001,6 +2001,7 @@ impl eframe::App for SpatialCodingApp {
             crate::workspace::refresh_relations(&mut self.state);
         }
         crate::trace::reach::refresh(&mut self.state);
+        crate::trace::view::refresh(&mut self.state);
         if self.state.reach.is_loading() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }

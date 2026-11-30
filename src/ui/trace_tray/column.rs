@@ -12,7 +12,7 @@ use super::{Act, View, groups, muted, ribbon};
 use crate::canvas::scope_palette::scope_palette;
 use crate::highlight::syntect_hl::Highlighter;
 use crate::model::{Construct, ConstructKey, ConstructKind, Hue};
-use crate::trace::{DirGroup, Direction, Fold, Members, totals, visible_members};
+use crate::trace::{DirGroup, Direction, Fold, Members, totals};
 use crate::ui::icons;
 use crate::ui::tokens::{Callout, tokens, with_alpha};
 use crate::ui::widgets;
@@ -35,17 +35,17 @@ pub(super) fn columns(ui: &mut egui::Ui, view: &View, highlighter: &mut Highligh
             }
             match frame.direction {
                 Direction::Callers => {
-                    connected_column(ui, view, highlighter, &callers, height, acts);
+                    connected_column(ui, view, highlighter, callers, height, acts);
                     divider(ui, view, height, acts);
                     gutter(ui, view, height, acts);
-                    primary_column(ui, view, highlighter, (&callers, &dependencies), height, acts);
+                    primary_column(ui, view, highlighter, (callers, dependencies), height, acts);
                     divider(ui, view, height, acts);
                 }
                 Direction::Dependencies => {
-                    primary_column(ui, view, highlighter, (&callers, &dependencies), height, acts);
+                    primary_column(ui, view, highlighter, (callers, dependencies), height, acts);
                     divider(ui, view, height, acts);
                     gutter(ui, view, height, acts);
-                    connected_column(ui, view, highlighter, &dependencies, height, acts);
+                    connected_column(ui, view, highlighter, dependencies, height, acts);
                     divider(ui, view, height, acts);
                 }
             }
@@ -254,7 +254,7 @@ fn primary_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter,
             }
         });
 
-        let members = visible_members(view.scene, frame, &trace.options);
+        let members = &view.worked.members;
         if members.total > 0 {
             let mut notice = format!("Showing {} of {} members", members.shown.len(), members.total);
             match &members.narrowed_to {
@@ -277,7 +277,7 @@ fn primary_column(ui: &mut egui::Ui, view: &View, highlighter: &mut Highlighter,
             });
         }
         ui.add_space(4.0);
-        let shown: Vec<ConstructKey> = if members.total == 0 { vec![primary.clone()] } else { members.shown };
+        let shown: Vec<ConstructKey> = if members.total == 0 { vec![primary.clone()] } else { members.shown.clone() };
         // The card the call site reaches: the construct it calls when its card
         // is listed, the traced one otherwise.
         let landing = view

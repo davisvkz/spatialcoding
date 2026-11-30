@@ -851,3 +851,86 @@ fn the_replays_on_ripgrep_with_only_the_starting_file_open() {
     assert_eq!(state.node_store.file_nodes.len(), 1, "nothing else was opened");
     println!("callers of parse.rs: {}; dependencies: {}; closed files read: {}", rows.len(), released["dependencies"], released["closed_files"]);
 }
+
+/// The lists of the tray are worked out when something they are read of
+/// changes, not on every frame: a count of the times, not a time.
+#[test]
+fn a_still_frame_works_nothing_out_and_each_change_is_seen_on_the_next_one() {
+    let World { mut app, _fx, run, .. } = world();
+    explore(&mut app, "src/parse.rs", "callers");
+    app.run();
+    let count = |app: &App| app.app_state().trace_view.count;
+    let still = count(&app);
+    for _ in 0..8 {
+        app.step();
+    }
+    assert_eq!(count(&app), still, "eight frames with nothing changed");
+    assert_eq!(describe(&mut app)["rows"], json!(["src/entry.rs::main()", "src/run.rs::run()"]));
+    assert_eq!(count(&app), still, "a command that only reads");
+
+    // The tray's own state.
+    press(&mut app, Key::J);
+    app.step();
+    assert_eq!(count(&app), still + 1, "a row picked");
+    assert!(spatialcoding::trace::actions::on_canvas(app.app_state()).unwrap().focus.is_some(), "the canvas marks the picked row");
+    app.step();
+    assert_eq!(count(&app), still + 1);
+
+    // The relations: one more use of `eps`, from run.rs.
+    let parse = app.app_state().node_store.file_nodes.values().find(|node| node.path.ends_with("src/parse.rs")).unwrap().id;
+    uses(&mut app, run, 6, 11, parse, 4);
+    app.step();
+    assert_eq!(count(&app), still + 2, "an edge added");
+    assert_eq!(describe(&mut app)["calls"], 6, "one more place than the five before: {}", describe(&mut app));
+
+    // The text of an open file.
+    let text = format!("{RUN}\npub fn more() {{\n    parse::zeta();\n}}\n");
+    app.app_state_mut().node_store.replace_content(run, text);
+    app.step();
+    assert!(count(&app) > still + 2, "a file edited");
+    let after = count(&app);
+    app.step();
+    app.step();
+    assert_eq!(count(&app), after);
+}
+
+/// While a language server answers about the open files, the closed files
+/// are not read again for each answer: the answers are waited for, a quarter
+/// of a second at most. The reading runs on its own thread here, as in the
+/// app, and the count is of readings started, not of time.
+#[test]
+fn the_answers_of_a_server_that_is_indexing_start_few_readings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    crate::perf::indexing_fixture_of(&root, 6, 12);
+    let mut app = app();
+    app.app_state_mut().reach.inline = false;
+    app.state_mut().open_folder(root);
+    app.run();
+    let paths: Vec<std::path::PathBuf> = spatialcoding::workspace::folder_text_files(app.app_state()).iter().step_by(2).cloned().collect();
+    spatialcoding::workspace::open_files(app.app_state_mut(), &paths);
+    let before = app.app_state().deps.answers();
+    let start = std::time::Instant::now();
+    explore(&mut app, "src/group_0/file_1.rs", "callers");
+    let mut settled = 0;
+    while settled < 20 {
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "the tray did not settle");
+        app.step();
+        std::thread::sleep(std::time::Duration::from_millis(4));
+        let state = app.app_state();
+        settled = if state.deps.is_waiting() || spatialcoding::trace::actions::is_loading(state) { 0 } else { settled + 1 };
+    }
+    let state = app.app_state();
+    let (told, started) = (state.deps.answers() - before, state.reach.started);
+    // One to begin with, one for each quarter of a second, and the ones that
+    // follow the files handed to the server and its last answer.
+    let most = 4 + start.elapsed().as_millis() as u64 / 250;
+    println!("readings {started} for {told} telling answers, at most {most}");
+    assert!(told >= 10, "the server told of uses: {told}");
+    assert!(started <= most, "{started} readings for {told} answers that told of a use, in {:?}", start.elapsed());
+    assert!(started < told, "{started} readings for {told} answers");
+    let rows = describe(&mut app);
+    assert_eq!(rows["loading"], false);
+    // What was read in the end is what the answers said.
+    assert!(app.app_state().reach.reading().is_some());
+}

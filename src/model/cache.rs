@@ -19,6 +19,8 @@ use crate::analysis::scopes;
 #[derive(Debug, Clone)]
 pub struct FileConstructs {
     constructs: Vec<Construct>,
+    /// Where each construct is in `constructs`, by its key.
+    by_key: HashMap<ConstructKey, u32>,
     line_starts: Vec<usize>,
     len: usize,
 }
@@ -29,7 +31,13 @@ impl FileConstructs {
     pub fn new(relative: &Path, text: &str) -> Self {
         let mut line_starts = vec![0];
         line_starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
-        Self { constructs: scopes::extract(relative, text), line_starts, len: text.len() }
+        let constructs = scopes::extract(relative, text);
+        let mut by_key = HashMap::with_capacity(constructs.len());
+        for (at, construct) in constructs.iter().enumerate() {
+            // The first with a key is the one a scan would find.
+            by_key.entry(construct.key.clone()).or_insert(at as u32);
+        }
+        Self { constructs, by_key, line_starts, len: text.len() }
     }
 
     /// The construct of the file itself.
@@ -43,7 +51,7 @@ impl FileConstructs {
     }
 
     pub fn get(&self, key: &ConstructKey) -> Option<&Construct> {
-        self.constructs.iter().find(|construct| &construct.key == key)
+        self.by_key.get(key).map(|&at| &self.constructs[at as usize])
     }
 
     /// The innermost construct whose lines include `line` (0-based). The
@@ -100,6 +108,8 @@ pub struct Job<'a> {
 #[derive(Debug, Default)]
 pub struct ConstructCache {
     files: HashMap<u64, (u64, Arc<FileConstructs>)>,
+    /// Grows whenever a file is read, read again or forgotten.
+    revision: u64,
 }
 
 impl ConstructCache {
@@ -115,7 +125,13 @@ impl ConstructCache {
         let relative = root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path);
         let constructs = Arc::new(FileConstructs::new(relative, text));
         self.files.insert(id, (hash, constructs.clone()));
+        self.revision += 1;
         constructs
+    }
+
+    /// A number that is the same while the cache holds the same constructs.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Reads the files of `jobs` that are not known yet (or whose text has
@@ -133,6 +149,7 @@ impl ConstructCache {
                 (job.id, job.hash, Arc::new(FileConstructs::new(relative, job.text)))
             })
             .collect();
+        self.revision += u64::from(!read.is_empty());
         for (id, hash, constructs) in read {
             self.files.insert(id, (hash, constructs));
         }
@@ -145,7 +162,9 @@ impl ConstructCache {
 
     /// Forgets the files `keep` says are gone.
     pub fn retain(&mut self, mut keep: impl FnMut(u64) -> bool) {
+        let before = self.files.len();
         self.files.retain(|&id, _| keep(id));
+        self.revision += u64::from(self.files.len() != before);
     }
 
     pub fn len(&self) -> usize {
@@ -169,6 +188,16 @@ mod tests {
 
     fn key_at(file: &FileConstructs, line: usize) -> String {
         file.innermost_at_line(line).key.to_string()
+    }
+
+    #[test]
+    fn a_construct_is_found_by_its_key_and_an_unknown_key_by_none() {
+        let file = constructs();
+        for construct in file.all() {
+            assert_eq!(file.get(&construct.key).map(|found| &found.key), Some(&construct.key));
+        }
+        assert_eq!(file.get(&file.file().key).map(|found| found.kind), Some(ConstructKind::File));
+        assert!(file.get(&ConstructKey::new("src/lib.rs::Missing")).is_none());
     }
 
     #[test]
