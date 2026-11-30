@@ -88,6 +88,7 @@ pub fn go_to_ui(state: &mut AppState, id: &str, now: f64) {
         "lsp" => state.right_panel = Some(RightPanel::LspSymbols),
         "cst" => state.right_panel = Some(RightPanel::Cst),
         "agent-notes" => state.right_panel = Some(RightPanel::AgentNotes),
+        "ai-overlays" => state.right_panel = Some(RightPanel::Overlays),
         "performance" => state.right_panel = Some(RightPanel::Performance),
         "workspace" => state.left_panel = Some(LeftPanel::Workspace),
         "changes" => state.left_panel = Some(LeftPanel::Changes),

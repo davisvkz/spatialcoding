@@ -674,6 +674,19 @@ impl SemanticCache {
         Some((symbol, rect))
     }
 
+    /// The card that starts on `line` of a file, on the screen: at Code or
+    /// Module, whichever `area` is at.
+    pub fn card_starting_at(&self, id: u64, line: usize, area: &CardArea) -> Option<Rect> {
+        let file = self.0.get(&id)?;
+        let positions = if area.mode == CanvasMode::Module { &file.tiles.0 } else { &file.code.cards };
+        file.blocks
+            .0
+            .iter()
+            .zip(positions)
+            .find(|(block, _)| block.kind != BlockKind::Statement && block.start == line)
+            .and_then(|(_, tile)| area.project_card(*tile))
+    }
+
     pub fn tile_for_line(&self, id: u64, line: usize, area: &CardArea) -> Option<Rect> {
         let file = self.0.get(&id)?;
         if line >= file.lines {

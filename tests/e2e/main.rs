@@ -27,6 +27,7 @@ mod layout_report;
 mod lsp_panel;
 mod manual_fixtures;
 mod mcp;
+mod overlays;
 mod panel_chrome;
 mod perf;
 mod trace_tray;

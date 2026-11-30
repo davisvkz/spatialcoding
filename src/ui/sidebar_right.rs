@@ -25,6 +25,7 @@ const PANELS: &[(&str, &str, RightPanel)] = &[
     (icons::FILE_NODES, "File nodes", RightPanel::FileNodes),
     (icons::CST_TREE, "CST", RightPanel::Cst),
     (icons::AGENT_NOTES, "Agent notes", RightPanel::AgentNotes),
+    (icons::FILE, "AI overlays", RightPanel::Overlays),
     (icons::PERF_GAUGE, "Performance", RightPanel::Performance),
 ];
 
@@ -112,6 +113,7 @@ pub fn draw_sidebar_right(ctx: &egui::Context, state: &mut AppState) {
                         RightPanel::FileNodes => files_panel::draw_files_panel(ui, state),
                         RightPanel::Cst => cst_panel::draw_cst_panel(ui, state),
                         RightPanel::AgentNotes => agent_panel::draw_agent_panel(ui, state),
+                        RightPanel::Overlays => crate::ui::overlays_panel::draw_overlays_panel(ui, state),
                         RightPanel::Performance => {
                             performance_panel::draw_performance_panel(ui, state)
                         }

@@ -309,7 +309,8 @@ fn pinned_positions_come_back_when_the_app_is_opened_again() {
     let mut second = app();
     second.state_mut().enable_settings_persistence(settings.clone());
     second.state_mut().open_folder(fx.root.clone());
-    second.run();
+    // The session brings the two files back: wait for their edges.
+    second.settle_edges();
     let a2 = second.open(&fx.path("src/main.rs"));
     let b2 = second.open(&fx.path("src/util.rs"));
     second.settle_edges();

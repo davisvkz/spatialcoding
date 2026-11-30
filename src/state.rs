@@ -35,6 +35,8 @@ pub enum RightPanel {
     FileNodes,
     Cst,
     AgentNotes,
+    /// The documents agents wrote about the code (`.spatialcoding/docs`).
+    Overlays,
     Performance,
 }
 
@@ -140,6 +142,8 @@ pub struct AppState {
     pub pending_app_actions: Vec<crate::commands::AppAction>,
     /// Docs window (Ctrl+Shift+/) and Zoom Levels panel (Shift+V).
     pub show_docs: bool,
+    /// The AI overlays: the documents of the project and the one being read.
+    pub overlays: crate::ui::overlays_panel::OverlayState,
     /// The GitHub dialog, a tree being read and the repository open from there.
     pub github: crate::ui::github_dialog::GitHubState,
     pub show_zoom_levels: bool,
@@ -595,6 +599,7 @@ impl Default for AppState {
             pending_app_actions: Vec::new(),
             show_docs: false,
             github: Default::default(),
+            overlays: Default::default(),
             show_zoom_levels: false,
             sidebars_hidden: false,
             panel_memory: None,

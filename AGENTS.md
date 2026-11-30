@@ -57,3 +57,27 @@ A task is done only when:
 Claude Code agents: run the `/document-task` skill
 (`.claude/skills/document-task/`) to go through this checklist. Other agents:
 follow doc-4 section 3.
+
+## Review guide
+
+When you finish a round of changes on a branch (after the commit that
+completes the request, and again after every later request on the same
+branch), write a review guide to `.spatialcoding/docs/diffs/<slug>.md` and
+commit it with the code. SpatialCoding reads it in the **AI overlays** panel,
+over the map of the code.
+
+The guide is plain Markdown:
+
+- A `# Title` that says what the round did, then a short paragraph on why.
+- One `## Section` per theme of the change, in the order a reviewer should
+  read them, each with a sentence or two and a list of the constructs it
+  touches, one per item, in backticks: `` - `src/walk.rs::impl WorkerState::scan()` ``.
+  A construct is named by its file's path from the repository root, then
+  `::` and its name inside the file; a function ends in `()`.
+- In prose, link a construct with
+  `[scan](spatialcoding://construct?path=src%2Fwalk.rs%3A%3AWorkerState%3A%3Ascan)`:
+  the path is URL-encoded and may leave out `impl` and `()`. Add
+  `&excerpt=<text>` to land on a line of it.
+
+Name only constructs that exist after your change. A link that names nothing
+is shown as broken, not hidden.

@@ -530,6 +530,7 @@ impl SpatialCodingApp {
         self.draw_file_nodes(&painter, canvas_rect, &ports);
         let above = self.draw_edges(&painter, &visibility, edge_renderer::EdgeLayer::Above);
         self.hovered_wire = above.or(below);
+        self.draw_overlay_hull(&painter);
         self.draw_ports(&painter, canvas_rect, &ports);
         // Token edges and, zoomed out, a name pill on every pinned token.
         let pills = self.state.viewport.zoom < crate::nodes::lod::THRESHOLDS[0];
@@ -1697,6 +1698,43 @@ impl SpatialCodingApp {
                 })
                 .unwrap_or_default(),
         })
+    }
+
+    /// Where a construct is drawn: its card at Module and Code, else its file.
+    fn construct_rect(&self, key: &crate::model::ConstructKey) -> Option<egui::Rect> {
+        let node_id = crate::trace::actions::node_of(&self.state, key)?;
+        let node = self.state.node_store.get_file(node_id)?;
+        let area = semantic_area(&self.state, node);
+        let construct = self.state.constructs.read(node_id)?;
+        let card = matches!(self.state.canvas_mode(), CanvasMode::Code | CanvasMode::Module)
+            .then(|| construct.get(key))
+            .flatten()
+            .filter(|construct| construct.kind != crate::model::ConstructKind::File)
+            .and_then(|construct| self.semantic_blocks.card_starting_at(node_id, construct.decl_line, &area));
+        Some(card.unwrap_or(area.file))
+    }
+
+    /// The hull of the chosen group of the open walkthrough: an outline in
+    /// the group's color around its constructs, with the group's title. It is
+    /// drawn over the map and is not part of it.
+    fn draw_overlay_hull(&self, painter: &egui::Painter) {
+        let Some((index, title, keys)) = self.state.overlays.hull() else { return };
+        let rects: Vec<egui::Rect> = keys.iter().filter_map(|key| self.construct_rect(key)).map(|rect| rect.expand(10.0)).collect();
+        let outline = crate::overlays::hull(&rects);
+        if outline.len() < 3 {
+            return;
+        }
+        let hulls = crate::ui::tokens::tokens().hulls;
+        let color = hulls[index % hulls.len()];
+        // A glow of wider, fainter strokes under the solid line.
+        for (width, alpha) in [(12.0_f32, 0.06), (7.0, 0.12)] {
+            painter.add(egui::Shape::closed_line(outline.clone(), egui::Stroke::new(width, color.gamma_multiply(alpha))));
+        }
+        painter.add(egui::Shape::convex_polygon(outline.clone(), color.gamma_multiply(0.07), egui::Stroke::new(2.0_f32, color)));
+        let top = outline.iter().copied().min_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x))).unwrap_or(outline[0]);
+        if !title.is_empty() {
+            painter.text(top - egui::vec2(0.0, 6.0), egui::Align2::LEFT_BOTTOM, title, egui::FontId::proportional(12.5), color);
+        }
     }
 
     /// The card under the pointer, or the file when the level draws no cards

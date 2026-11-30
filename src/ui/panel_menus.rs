@@ -32,7 +32,7 @@ pub fn menu_label(panel: RightPanel) -> Option<&'static str> {
         RightPanel::FileNodes => Some("File nodes menu"),
         RightPanel::Cst => Some("CST menu"),
         RightPanel::AgentNotes => Some("Agent notes menu"),
-        RightPanel::Performance => None,
+        RightPanel::Overlays | RightPanel::Performance => None,
     }
 }
 
@@ -65,7 +65,7 @@ pub fn menu(panel: RightPanel, state: &AppState) -> Vec<(MenuItem, MenuAction)> 
             (MenuItem::new(icons::PLAY, "Smooth Transition"), MenuAction::ToggleSmoothTransition),
             (MenuItem::new(icons::ROTATE_CCW, "Clear Agent notes"), MenuAction::ClearNotes),
         ],
-        RightPanel::Performance => Vec::new(),
+        RightPanel::Overlays | RightPanel::Performance => Vec::new(),
     }
 }
 

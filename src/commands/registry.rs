@@ -739,6 +739,7 @@ fn build() -> Vec<Command> {
         ("ui:toggleFileNodesPanel", "Toggle File Nodes panel", RightPanel::FileNodes, "file-nodes"),
         ("ui:toggleCstPanel", "Toggle CST panel", RightPanel::Cst, "cst"),
         ("ui:toggleAgentNotesPanel", "Toggle Agent Notes panel", RightPanel::AgentNotes, "agent-notes"),
+        ("ui:toggleOverlaysPanel", "Toggle AI overlays panel", RightPanel::Overlays, "ai-overlays"),
         ("ui:togglePerformancePanel", "Toggle Performance panel", RightPanel::Performance, "performance"),
     );
     v
