@@ -102,6 +102,13 @@ pub struct ChangesView {
     files: Option<(Compared, Fetch<Vec<ChangedFile>>)>,
     /// The gear's settings are open.
     pub show_settings: bool,
+    /// The history being read again after the repository moved; the list
+    /// shown stays until it arrives.
+    reloading: Option<Fetch<Vec<Commit>>>,
+    /// Which answer of `git status` the history was last read for.
+    read_for: Option<f64>,
+    /// Why a commit that was chosen is not any more.
+    pub notice: Option<String>,
 }
 
 impl ChangesView {
@@ -137,7 +144,9 @@ impl ChangesView {
     }
 
     pub fn is_loading(&self) -> bool {
-        self.commits.as_ref().is_some_and(Fetch::is_loading) || self.files.as_ref().is_some_and(|(_, f)| f.is_loading())
+        self.commits.as_ref().is_some_and(Fetch::is_loading)
+            || self.reloading.is_some()
+            || self.files.as_ref().is_some_and(|(_, f)| f.is_loading())
     }
 
     pub fn poll(&mut self) {
@@ -146,6 +155,52 @@ impl ChangesView {
         }
         if let Some((_, f)) = &mut self.files {
             f.poll();
+        }
+        if self.reloading.as_mut().is_some_and(Fetch::poll)
+            && let Some(read) = self.reloading.take()
+        {
+            if let Some(Ok(commits)) = &read.value {
+                self.drop_missing(commits);
+            }
+            self.commits = Some(read);
+        }
+    }
+
+    /// Reads the history again; what is listed stays until the answer comes.
+    /// `status` is the `git status` answer this reading is for.
+    fn reload(&mut self, root: &std::path::Path, status: Option<f64>) {
+        self.read_for = status;
+        // Nothing was read yet (the first reading is `ensure_loaded`'s), or a
+        // reading is already on its way.
+        if self.commits.as_ref().is_none_or(Fetch::is_loading) || self.reloading.is_some() {
+            return;
+        }
+        let root = root.to_path_buf();
+        self.reloading = Some(Fetch::spawn(move || {
+            history::commits(&GitRepo::open(&root).ok_or("Not a Git repository")?, history::MAX_COMMITS)
+        }));
+    }
+
+    /// Lets go of a chosen commit that is not in `commits` any more (a
+    /// rebase, a reset, another branch) and says so.
+    fn drop_missing(&mut self, commits: &[Commit]) {
+        let known = |hash: &Option<String>| hash.as_ref().is_none_or(|hash| commits.iter().any(|c| &c.hash == hash));
+        let short = |hash: &str| hash.chars().take(7).collect::<String>();
+        let mut gone = Vec::new();
+        for chosen in [&mut self.commit, &mut self.range_from, &mut self.range_to] {
+            if !known(chosen)
+                && let Some(hash) = chosen.take()
+            {
+                gone.push(short(&hash));
+            }
+        }
+        if !gone.is_empty() {
+            gone.dedup();
+            self.notice = Some(format!(
+                "{} {} no longer in the history of this branch, so it is not selected any more",
+                gone.join(", "),
+                if gone.len() == 1 { "is" } else { "are" }
+            ));
         }
     }
 }
@@ -249,6 +304,16 @@ fn draw_commit_source(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme) {
         empty(ui, theme, "No commits yet");
         return;
     }
+    if let Some(notice) = view.notice.clone() {
+        let warning = tokens().warning;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(notice).size(11.0).color(warning));
+            if ui.small_button("Dismiss").clicked() {
+                view.notice = None;
+            }
+        });
+        ui.add_space(4.0);
+    }
     match view.source {
         ChangesSource::Commits => {
             // The ref the history starts from: the branch and its tip.
@@ -266,6 +331,7 @@ fn draw_commit_source(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme) {
                 let selected = view.commit.as_deref() == Some(commit.hash.as_str());
                 if commit_row(ui, theme, commit, selected, index == 0).clicked() {
                     view.commit = Some(commit.hash.clone());
+                    view.notice = None;
                 }
             }
         }
@@ -369,6 +435,12 @@ pub fn draw_changes_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     };
     state.changes_view.poll();
+    // A new answer of `git status` means the repository may have moved (a
+    // commit, a checkout, a pull): read the history again.
+    if !state.changes.is_loading() && state.changes.requested_at != state.changes_view.read_for {
+        let status = state.changes.requested_at;
+        state.changes_view.reload(&root, status);
+    }
     ensure_loaded(&mut state.changes_view, &root);
     if state.changes_view.is_loading() {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));

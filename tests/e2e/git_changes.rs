@@ -197,6 +197,48 @@ fn the_commits_source_lists_history_and_a_commit_shows_its_files_and_diff() {
 }
 
 #[test]
+fn a_commit_made_while_the_panel_is_open_joins_the_list_and_a_vanished_one_is_deselected() {
+    let fx = history_fixture();
+    let git = |args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(&fx.root).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let mut app = app_with_git_status(&fx);
+    app.get_by_label("Changes").click();
+    app.run();
+    app.get_by_label("Commits").click();
+    wait_for(&mut app, |a| a.query_by_label_contains("edit util and a").is_some());
+    assert!(app.query_by_label_contains("made outside").is_none());
+
+    // A commit made outside the app, with the panel open.
+    std::fs::write(fx.path("README.md"), "# demo\nmore\n").unwrap();
+    git(&["-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qam", "made outside"]);
+    wait_for(&mut app, |a| a.query_by_label_contains("made outside").is_some());
+    let tip = spatialcoding::git::history::commits(&spatialcoding::git::repo::GitRepo::open(&fx.root).unwrap(), 10).unwrap();
+    app.get_by_label(&format!("HEAD {}", tip[0].short));
+    // The range pickers list it too.
+    app.get_by_label("Commit range").click();
+    app.run();
+    app.get_by_label("Commits").click();
+    app.run();
+
+    // Select it, then take it out of the history.
+    app.get_by_label_contains("made outside").click();
+    wait_for(&mut app, |a| a.query_by_label("README.md").is_some());
+    assert_eq!(app.app_state().changes_view.commit.as_deref(), Some(tip[0].hash.as_str()));
+    git(&["reset", "-q", "--hard", "HEAD~1"]);
+    wait_for(&mut app, |a| a.query_by_label_contains("made outside").is_none());
+    assert_eq!(app.app_state().changes_view.commit, None, "the commit is gone: nothing is selected");
+    let notice = app.app_state().changes_view.notice.clone().expect("the panel says why");
+    assert!(notice.contains(&tip[0].short[..7]) && notice.contains("no longer in the history"), "{notice}");
+    app.get_by_label_contains("no longer in the history");
+    app.get_by_label("Choose a commit");
+    app.get_by_label("Dismiss").click();
+    app.run();
+    assert!(app.query_by_label_contains("no longer in the history").is_none());
+}
+
+#[test]
 fn a_commit_row_copies_its_full_hash_and_marks_the_tip() {
     let fx = history_fixture();
     let mut app = app_with_git_status(&fx);

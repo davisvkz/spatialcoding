@@ -9,6 +9,8 @@ checklist "15 · Git, diff e file watcher" \
   "Clicar em Product.ts no Changes|abre a janela 'Diff — web/src/models/Product.ts' com '+1' em verde, o hunk '@@' e a linha nova com fundo verde" \
   "Painel Changes → Commits, escolher um commit|lista os arquivos que o commit mudou contra o pai; clicar abre 'Diff — arquivo (a → b)'; 'Back to working tree' volta a Local changes; 'Pull requests' aparece desabilitado" \
   "Changes → Commit range, escolher From e To|lista as mudanças líquidas entre os dois commits" \
+  "Com Changes → Commits aberto, num terminal: git commit --allow-empty -m novo|o commit novo aparece no topo da lista e o HEAD muda, sem reabrir o painel; ele também aparece nos seletores de Commit range" \
+  "Selecionar o commit do topo e, no terminal, git reset --hard HEAD~1|o commit some da lista, nada fica selecionado e um aviso diz que ele não está mais no histórico; Dismiss tira o aviso" \
   "Changes | Unified | Split no painel, e D / Shift+D com o diff aberto|os três layouts mudam; Changes mostra o arquivo novo com 'N removed lines' onde houve remoção" \
   "Engrenagem do painel Changes|Context, Character diff (Word/Char/Off), Show deleted chars, Similarity e Collapse; palavras alteradas numa linha modificada ficam marcadas; C colapsa as linhas iguais ('N unchanged lines')" \
   "Settings → Performance → Diff Scan Limit = 100, abrir um diff maior|janela mostra o cartão 'Large Diffs' e só desenha após 'Show anyway'" \
