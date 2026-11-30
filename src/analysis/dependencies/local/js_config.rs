@@ -141,6 +141,24 @@ impl TsPaths {
         Some(Self { base: merged.base_url.unwrap_or(origin), paths })
     }
 
+    /// The folders the `paths` targets start in: `["./source/*"]` gives
+    /// `<base>/source`. They are where this project keeps its code, so a bare
+    /// import that no alias matches may still be under one of them.
+    pub(super) fn target_roots(&self) -> Vec<PathBuf> {
+        let mut roots: Vec<PathBuf> = Vec::new();
+        for target in self.paths.values().flatten() {
+            let first = target.trim_start_matches("./").split('/').next().unwrap_or("");
+            if first.is_empty() || first.contains('*') || first == ".." {
+                continue;
+            }
+            let root = self.base.join(first);
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        roots
+    }
+
     /// Where `value` is mapped to, in the order the config lists them.
     pub(super) fn target(&self, value: &str) -> TsTarget {
         let (targets, capture) = if let Some(targets) = self.paths.get(value) {
@@ -223,6 +241,47 @@ fn merge(root: &Path, path: &Path, configs: &ConfigSources, chain: &mut Vec<Path
         }
     }
     Some(merged)
+}
+
+// ---- dependencies of a package ----
+
+/// The folder of every readable `package.json` in `configs` and the names it
+/// depends on (`dependencies`, `devDependencies`, `peerDependencies`,
+/// `optionalDependencies`).
+pub(super) fn dependency_lists(configs: &ConfigSources) -> Vec<(PathBuf, Vec<String>)> {
+    configs
+        .iter()
+        .filter(|(path, _)| path.file_name().is_some_and(|name| name == "package.json"))
+        .filter_map(|(path, text)| {
+            let json: Value = serde_json::from_str(text).ok()?;
+            let names = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
+                .iter()
+                .filter_map(|key| json.get(*key)?.as_object())
+                .flat_map(|deps| deps.keys().cloned())
+                .collect();
+            Some((path.parent()?.to_path_buf(), names))
+        })
+        .collect()
+}
+
+/// The package a bare import names: `@scope/name` or the first segment.
+pub(super) fn package_name(value: &str) -> &str {
+    let segments = if value.starts_with('@') { 2 } else { 1 };
+    match value.match_indices('/').nth(segments - 1) {
+        Some((at, _)) => &value[..at],
+        None => value,
+    }
+}
+
+/// Node's own modules, which need no `node:` prefix and are never files.
+pub(super) fn is_node_builtin(name: &str) -> bool {
+    const BUILTINS: [&str; 40] = [
+        "assert", "async_hooks", "buffer", "child_process", "cluster", "console", "constants", "crypto", "dgram", "diagnostics_channel",
+        "dns", "domain", "events", "fs", "http", "http2", "https", "inspector", "module", "net", "os", "path", "perf_hooks", "process",
+        "punycode", "querystring", "readline", "repl", "stream", "string_decoder", "sys", "timers", "tls", "trace_events", "tty", "url",
+        "util", "v8", "vm", "zlib",
+    ];
+    BUILTINS.contains(&name) || name == "worker_threads" || name == "wasi"
 }
 
 // ---- workspace packages ----

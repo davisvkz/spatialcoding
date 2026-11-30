@@ -114,7 +114,9 @@ impl GraphDiff {
     }
 
     pub fn state_for(&self, link: &DependencyLink) -> EdgeChange {
-        if link.evidence != LinkEvidence::LocalSyntax {
+        // A link the local analysis made, guessed or not, is compared; one
+        // only a language server found has no baseline.
+        if link.evidence == LinkEvidence::LanguageServer {
             return EdgeChange::Uncompared;
         }
         self.states

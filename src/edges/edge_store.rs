@@ -95,6 +95,7 @@ impl Edge {
         config.show_edges
             && (config.show_all || config.relationships[self.relationship.index()].visible)
             && (self.change != EdgeChange::Deleted || config.show_deleted)
+            && (self.evidence != LinkEvidence::SourceRoot || config.show_guessed_edges)
             && match self.kind {
                 EdgeKind::Direct => true,
                 EdgeKind::ReExport => config.show_reexport_edges,
@@ -528,6 +529,24 @@ mod tests {
         let edge = store.all_edges().find(|e| e.id == e1).unwrap();
         assert_eq!((edge.source_node, edge.target_node), (1, 2));
         assert_eq!(edge.label.as_deref(), Some("Import"));
+    }
+
+    #[test]
+    fn a_guessed_edge_is_told_by_its_evidence_and_can_be_hidden() {
+        let mut store = EdgeStore::default();
+        let guessed = store.add(1, 2, None);
+        let configured = store.add(1, 3, None);
+        store.set_evidence(guessed, LinkEvidence::SourceRoot);
+        let mut config = EdgeStyleConfig::default();
+        let visible = |config: &EdgeStyleConfig| -> Vec<u64> {
+            let mut ids: Vec<u64> = store.all_edges().filter(|edge| edge.is_visible(config)).map(|edge| edge.id).collect();
+            ids.sort();
+            ids
+        };
+        assert!(config.show_guessed_edges, "shown by default");
+        assert_eq!(visible(&config), [guessed, configured]);
+        config.show_guessed_edges = false;
+        assert_eq!(visible(&config), [configured], "only the guess is hidden");
     }
 
     #[test]

@@ -55,6 +55,7 @@ checklist "04 · Arestas de dependência via LSP ($lang)" \
   "Dar zoom out com Scale Arrow Heads ligado; mudar Min Size para 10% e para 100%|as setas encolhem com o zoom até o mínimo; com Scale Arrow Heads desligado o Min Size fica cinza e as setas não mudam" \
   "Gradient (switch na legenda) ligado por padrão; arrastar Min Dist até 40000 e até 0|arestas curtas (menos de ~200 px na tela com 40000) ficam sólidas; com 0 todas têm gradiente; desligar o switch deixa Gap % e Min Dist cinzas" \
   "Barrel and Re-export: passar o mouse no ⓘ; ligar Show re-export edges e Highlight do barrel|tooltip explica barrel/re-export; re-export começa desligado; cada Highlight pinta só o seu tipo" \
+  "Num projeto JS/TS com package.json, um import nu de pasta própria (ex.: import 'utils/date' com src/utils/date.ts e sem 'utils' nas dependências)|a aresta aparece; desligar Show guessed source-root edges esconde só essas arestas; se o package.json depender de um pacote 'utils', não há aresta" \
   "⋮ → Reset Dependency Edges settings|todos os controles voltam ao padrão (gradiente ligado, markers ligados, re-export desligado)" \
   "Abrir helpers/strings.rs e navegar até o final|o bloco inclui after_fifty_lines depois da linha 50, sem truncar o arquivo" \
   "Settings → UI → Dot Grid|a grade de pontos volta a aparecer no fundo" \

@@ -188,6 +188,9 @@ pub struct EdgeStyleConfig {
     pub show_reexport_edges: bool,
     #[serde(default = "default_true")]
     pub show_barrel_edges: bool,
+    /// Edges of bare JS/TS imports found under a guessed source root.
+    #[serde(default = "default_true")]
+    pub show_guessed_edges: bool,
     #[serde(default)]
     pub highlight_reexport: bool,
     #[serde(default)]
@@ -347,6 +350,7 @@ impl Default for EdgeStyleConfig {
             symbol_colors: default_symbol_colors(),
             show_reexport_edges: false,
             show_barrel_edges: true,
+            show_guessed_edges: true,
             highlight_reexport: false,
             highlight_barrel: false,
             reexport_color: default_reexport_color(),

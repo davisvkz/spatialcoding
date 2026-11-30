@@ -53,7 +53,7 @@ pub enum Evidence {
 impl Evidence {
     fn of(evidence: LinkEvidence) -> Self {
         match evidence {
-            LinkEvidence::LocalSyntax => Self::Syntax,
+            LinkEvidence::LocalSyntax | LinkEvidence::SourceRoot => Self::Syntax,
             LinkEvidence::LanguageServer => Self::Lsp,
         }
     }

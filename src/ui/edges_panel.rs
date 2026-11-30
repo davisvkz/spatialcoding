@@ -236,6 +236,10 @@ pub fn draw_edges_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 (&mut style.highlight_barrel, "Highlight barrel edges"),
                 &mut style.barrel_color,
             );
+            ui.checkbox(&mut style.show_guessed_edges, "Show guessed source-root edges").on_hover_text(
+                "A bare JS or TS import ('utils/date') found under src, lib or app of its package, with no tsconfig or bundler alias that says so. \
+                 It is only guessed when the package.json does not depend on a package of that name.",
+            );
         });
 
     section(ui, "Analysis (language servers)", |ui| {

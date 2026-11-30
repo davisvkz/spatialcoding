@@ -212,6 +212,7 @@ fn analyze_with_configs(
         .map(|(path, text)| (path, js_config::vite_aliases(path, text)))
         .collect();
     let packages = js_config::packages(configs);
+    let dependencies = js_config::dependency_lists(configs);
     let files: Vec<(&Path, &str)> = open.iter().filter(|(p, _)| p.starts_with(root)).collect();
     let trees = cache.trees(&files);
     // What a file's links depend on besides its text: the configuration and
@@ -259,6 +260,10 @@ fn analyze_with_configs(
                     go_mod: None,
                     vite: nearest_vite.map_or(&[], Vec::as_slice),
                     packages: &packages,
+                    // The nearest package.json above the file, with what it depends on.
+                    dependencies: ancestors(root, path)
+                        .find_map(|dir| dependencies.iter().find(|(package, _)| package == dir))
+                        .map(|(dir, names)| (dir.as_path(), names.as_slice())),
                 },
             };
             if let Some((language, tree)) = parsed {
@@ -359,6 +364,8 @@ struct FileConfig<'a> {
     vite: &'a [(String, PathBuf)],
     /// The packages of the folder, by their `package.json`.
     packages: &'a [Package],
+    /// The folder of the nearest `package.json` and the names it depends on.
+    dependencies: Option<(&'a Path, &'a [String])>,
 }
 
 impl Ctx<'_, '_> {
@@ -665,10 +672,66 @@ fn add_js_import(cx: &Ctx<'_, '_>, value: &str, offset: usize, out: &mut LocalAn
         }
         None => {}
     }
+    if let Some(found) = guess_source_root(cx, value, offset, out) {
+        return found;
+    }
     // A package, unless an alias the config could not give us.
     let reason = if cx.config.tsconfig_unreadable { ImportIssueReason::MissingContext } else { ImportIssueReason::External };
     cx.report(out, offset, value, reason);
     None
+}
+
+/// The folders of a package where its code usually is, besides the package's
+/// own folder (which is what a `baseUrl` of `.` means).
+const SOURCE_ROOTS: [&str; 3] = ["src", "lib", "app"];
+
+/// The last thing tried for a bare import: a file of this name under a
+/// source root of the package the importing file is in (its folder, `src`,
+/// `lib`, `app`, and the folders the tsconfig's `paths` point into).
+///
+/// It is a guess, since nothing configured says the import means that file,
+/// and `utils` or `types` are names of packages as well as of folders. So it
+/// is only made when the nearest `package.json` can be read and does not
+/// depend on a package of that name, never for one of Node's own modules,
+/// and the link it makes is marked [`LinkEvidence::SourceRoot`]. `None`: no
+/// guess applies and the import is reported as before.
+fn guess_source_root(cx: &Ctx<'_, '_>, value: &str, offset: usize, out: &mut LocalAnalysis) -> Option<Option<Hit>> {
+    let (package_dir, dependencies) = cx.config.dependencies?;
+    let name = js_config::package_name(value);
+    if js_config::is_node_builtin(name) || dependencies.iter().any(|dependency| dependency == name) {
+        return None;
+    }
+    let mut roots: Vec<PathBuf> = vec![package_dir.to_path_buf()];
+    roots.extend(SOURCE_ROOTS.iter().map(|root| package_dir.join(root)));
+    roots.extend(cx.config.paths.map(TsPaths::target_roots).unwrap_or_default());
+    let mut targets: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        match candidates_in(cx.root, cx.open, module_candidates(&root.join(value))) {
+            RelationCandidates::One(target) if !targets.contains(&target) => targets.push(target),
+            RelationCandidates::Many => {
+                cx.report(out, offset, value, ImportIssueReason::Ambiguous);
+                return Some(None);
+            }
+            _ => {}
+        }
+    }
+    match targets.as_slice() {
+        [] => None,
+        [target] => {
+            let span = push(cx.path, cx.text, target, offset, offset + value.len(), RelationshipType::Imports, &mut out.links);
+            if span.is_some()
+                && let Some(link) = out.links.last_mut()
+            {
+                link.evidence = super::LinkEvidence::SourceRoot;
+            }
+            Some(Some((target.clone(), span)))
+        }
+        // Under two roots: nothing says which one is meant.
+        _ => {
+            cx.report(out, offset, value, ImportIssueReason::Ambiguous);
+            Some(None)
+        }
+    }
 }
 
 /// Resolves an import to the first of `bases` that exists. With a single
@@ -1334,6 +1397,61 @@ mod ambiguous;
 
     fn link(source: &str, target: &str) -> (String, String) {
         (source.to_owned(), target.to_owned())
+    }
+
+    #[test]
+    fn a_bare_import_is_guessed_under_a_source_root_only_when_no_dependency_has_its_name() {
+        use crate::analysis::dependencies::LinkEvidence;
+        // The links of app.ts with their evidence, and what was reported.
+        let run = |package_json: Option<&str>, closed: &[&str], tsconfig: Option<&str>, import: &str| {
+            let mut configs: Vec<(&str, &str)> = Vec::new();
+            configs.extend(package_json.map(|text| ("/p/package.json", text)));
+            configs.extend(tsconfig.map(|text| ("/p/tsconfig.json", text)));
+            let configs: ConfigSources = configs.iter().map(|(p, t)| (PathBuf::from(p), (*t).to_owned())).collect();
+            let text = format!("import '{import}';\n");
+            let open = OpenFiles::new([(Path::new("/p/src/app.ts"), text.as_str())]);
+            let paths: Vec<PathBuf> = closed.iter().map(PathBuf::from).collect();
+            let index = crate::analysis::dependencies::WorkspaceIndex::new(&paths);
+            let open = open.with_index(&index);
+            let analysis = analyze_with_configs(Path::new("/p"), &open, &configs, &mut ParseCache::default());
+            let links: Vec<(String, LinkEvidence)> = analysis.links.iter().map(|l| (l.target.to_str().unwrap().to_owned(), l.evidence)).collect();
+            let (listed, external) = (analysis.issues.items().len(), analysis.issues.count(ImportIssueReason::External));
+            (links, listed, external)
+        };
+        let date = ["/p/src/utils/date.ts"];
+        let guessed = |target: &str| vec![(target.to_owned(), LinkEvidence::SourceRoot)];
+
+        // A folder `utils` and no package of that name: the folder is meant.
+        assert_eq!(run(Some(r#"{"dependencies": {"react": "18"}}"#), &date, None, "utils/date"), (guessed("/p/src/utils/date.ts"), 0, 0));
+        // A package `utils` in any of the dependency lists: the package is
+        // meant, whatever folder there is.
+        for list in ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] {
+            let package = format!(r#"{{"{list}": {{"utils": "1"}}}}"#);
+            assert_eq!(run(Some(&package), &date, None, "utils/date"), (vec![], 0, 1), "{list}");
+        }
+        // A scoped package is told by its two segments.
+        assert_eq!(run(Some(r#"{"dependencies": {"@acme/ui": "1"}}"#), &["/p/src/@acme/ui/x.ts"], None, "@acme/ui/x"), (vec![], 0, 1));
+        // No package.json: what the project depends on is not known, no guess.
+        assert_eq!(run(None, &date, None, "utils/date"), (vec![], 0, 1));
+        // One of Node's own modules is never a file of the project.
+        assert_eq!(run(Some("{}"), &["/p/src/fs.ts", "/p/src/path/index.ts"], None, "fs"), (vec![], 0, 1));
+        assert_eq!(run(Some("{}"), &["/p/src/fs.ts", "/p/src/path/index.ts"], None, "path"), (vec![], 0, 1));
+        // No such file under any root: a package, as before.
+        assert_eq!(run(Some("{}"), &date, None, "lodash/debounce"), (vec![], 0, 1));
+        // The package's own folder, `lib` and `app` are roots too.
+        assert_eq!(run(Some("{}"), &["/p/utils/date.ts"], None, "utils/date").0, guessed("/p/utils/date.ts"));
+        assert_eq!(run(Some("{}"), &["/p/lib/utils/date.ts"], None, "utils/date").0, guessed("/p/lib/utils/date.ts"));
+        assert_eq!(run(Some("{}"), &["/p/app/routes.tsx"], None, "routes").0, guessed("/p/app/routes.tsx"));
+        // Under two roots nothing says which: reported, not linked.
+        assert_eq!(run(Some("{}"), &["/p/src/utils/date.ts", "/p/lib/utils/date.ts"], None, "utils/date"), (vec![], 1, 0));
+        // The folder the tsconfig's paths point into is a root of this project.
+        let tsconfig = r#"{"compilerOptions": {"paths": {"@/*": ["./source/*"]}}}"#;
+        assert_eq!(run(Some("{}"), &["/p/source/utils/date.ts"], Some(tsconfig), "utils/date").0, guessed("/p/source/utils/date.ts"));
+        // A configured alias is still a configured link, not a guess.
+        assert_eq!(
+            run(Some("{}"), &["/p/source/utils/date.ts"], Some(tsconfig), "@/utils/date").0,
+            vec![("/p/source/utils/date.ts".to_owned(), LinkEvidence::LocalSyntax)]
+        );
     }
 
     #[test]

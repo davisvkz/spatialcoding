@@ -75,6 +75,10 @@ pub struct DependencyLink {
 pub enum LinkEvidence {
     LocalSyntax,
     LanguageServer,
+    /// A bare JS or TS import found under a source root of its package
+    /// (`src`, `lib`, …) with no configuration that says so: a guess, kept
+    /// apart so it can be told from a configured link and turned off.
+    SourceRoot,
 }
 
 /// The symbols whose references become edges: every top-level symbol except
