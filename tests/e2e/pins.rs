@@ -94,6 +94,26 @@ fn shift_clicking_a_pinned_symbol_unpins_it() {
 }
 
 #[test]
+fn the_panel_shows_what_the_server_says_of_a_pinned_symbol() {
+    let (mut app, _fx, ..) = symbol_canvas();
+    pinned(&mut app, "greet", Modifiers::NONE, 1);
+    let hover = app.app_state().lsp.pins.pins()[0].graph().unwrap().hover.clone().expect("the fake server answers hover");
+    assert!(hover.text.contains("fn greet()") && hover.text.contains("**greet**"), "{}", hover.text);
+    app.app_state_mut().right_panel = Some(RightPanel::LspSymbols);
+    wait_for(&mut app, |a| a.query_by_label_contains("Pinned Symbols (1)").is_some());
+    // The Markdown is rendered: the code of the fence, and the sentence
+    // without its asterisks.
+    app.get_by_label_contains("fn greet()");
+    assert!(app.query_by_label_contains("```").is_none(), "no fence is shown as text");
+    assert!(app.query_by_label_contains("**").is_none(), "no asterisks are shown");
+    assert!(app.query_all_by_label_contains("is for").next().is_some(), "the sentence is shown");
+    // Without the pin there is nothing to say.
+    app.get_by_label("Clear 1 Symbol").click();
+    app.run();
+    assert!(app.query_by_label_contains("fn greet()").is_none());
+}
+
+#[test]
 fn the_panel_lists_pins_files_counts_and_grouped_results() {
     let (mut app, _fx, ..) = symbol_canvas();
     pinned(&mut app, "greet", Modifiers::NONE, 1);

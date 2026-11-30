@@ -15,6 +15,7 @@ checklist "12 · Aba LSP: símbolos e referências" \
   "Clicar no nó src/util.rs|\"Starting the Rust language server…\" e/ou \"Loading symbols…\" por alguns segundos; depois a lista: mod strings, fn parse_port  L6, fn join  L10" \
   "Passar o mouse sobre fn join|as linhas 10–12 ficam destacadas no nó util.rs do canvas" \
   "Clicar em fn parse_port|o símbolo é fixado como no canvas: \"Pinned Symbols (1)\", Files (src/config.rs, src/util.rs) e o grupo References com linhas como \"ref  config.rs:10\" (se vier vazio, o rust-analyzer ainda indexa: clicar de novo em alguns segundos)" \
+  "Com o símbolo fixado, olhar abaixo da linha dele em Pinned Symbols|aparece o que o servidor diz do símbolo: a assinatura num bloco de código e a documentação, com o Markdown renderizado; um texto longo rola dentro da caixa" \
   "Clicar em \"ref  config.rs:10\"|config.rs, que não estava no canvas, é aberto, fica selecionado, o canvas centraliza na linha 10 e ela fica destacada" \
   "Dar zoom out até barras (ou mais longe) e clicar de novo na mesma referência|o zoom volta para 1x e a linha fica no centro" \
   "Clicar em \"def sel  util.rs:6\"|volta para o nó util.rs que já existia (não abre outro) e destaca a linha 6; os pins continuam listados" \

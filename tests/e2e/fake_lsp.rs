@@ -81,7 +81,7 @@ fn serve(root: PathBuf, mut reader: BufReader<std::io::PipeReader>, mut writer: 
                 }
                 json!({"capabilities": {
                     "documentSymbolProvider": true, "referencesProvider": true, "definitionProvider": true,
-                    "callHierarchyProvider": true,
+                    "callHierarchyProvider": true, "hoverProvider": true,
                 }})
             }
             Some("textDocument/didOpen") => {
@@ -115,6 +115,16 @@ fn serve(root: PathBuf, mut reader: BufReader<std::io::PipeReader>, mut writer: 
                 match word_at(&text_of(&open, &path), line, col) {
                     Some(word) => definition(&root, &word),
                     None => json!([]),
+                }
+            }
+            Some("textDocument/hover") => {
+                let path = doc_path.unwrap();
+                let line = params["position"]["line"].as_u64().unwrap() as usize;
+                let col = params["position"]["character"].as_u64().unwrap() as usize;
+                // Markdown, as the real servers answer: a signature and a sentence.
+                match word_at(&text_of(&open, &path), line, col) {
+                    Some(word) => json!({"contents": {"kind": "markdown", "value": format!("```rust\nfn {word}()\n```\nWhat **{word}** is for.")}}),
+                    None => Value::Null,
                 }
             }
             Some("textDocument/prepareCallHierarchy") => {

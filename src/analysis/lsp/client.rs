@@ -128,9 +128,17 @@ pub struct LspClient {
     child: Option<Child>,
     stderr: Option<StderrTail>,
     timeout: Duration,
+    /// The server said it answers `textDocument/hover` (`hoverProvider`).
+    /// Without it the hover is never asked for.
+    hover_provider: bool,
 }
 
 impl LspClient {
+    /// Whether the server declared that it answers `textDocument/hover`.
+    pub fn provides_hover(&self) -> bool {
+        self.hover_provider
+    }
+
     /// Connects and runs the `initialize` handshake for workspace `root`.
     pub fn start(conn: Connection, root: &Path, timeout: Duration) -> Result<Self, LspError> {
         Self::start_with(conn, root, timeout, &ServerSettings::default())
@@ -168,6 +176,7 @@ impl LspClient {
             child: conn.child,
             stderr: conn.stderr,
             timeout,
+            hover_provider: false,
         };
         let root_uri = path_to_uri(root);
         let name = root
@@ -203,7 +212,10 @@ impl LspClient {
         if let Some(options) = &settings.initialization_options {
             params["initializationOptions"] = options.clone();
         }
-        client.request("initialize", params)?;
+        let answer = client.request("initialize", params)?;
+        // `hoverProvider` is `true` or an options object when the server has it.
+        let hover = &answer["capabilities"]["hoverProvider"];
+        client.hover_provider = hover.as_bool().unwrap_or(hover.is_object());
         client.notify("initialized", json!({}))?;
         if !settings.configuration.is_null() {
             client.notify("workspace/didChangeConfiguration", json!({"settings": settings.configuration}))?;
@@ -300,28 +312,31 @@ impl LspClient {
         });
         let mut for_references = at.clone();
         for_references["context"] = json!({"includeDeclaration": true});
-        let first = self.batch(
-            &[
-                ("textDocument/hover", at.clone()),
-                ("textDocument/definition", at.clone()),
-                ("textDocument/typeDefinition", at.clone()),
-                ("textDocument/references", for_references),
-                ("textDocument/implementation", at.clone()),
-                ("textDocument/prepareCallHierarchy", at),
-            ],
-            deadline,
-        );
+        let mut calls = vec![
+            ("textDocument/definition", at.clone()),
+            ("textDocument/typeDefinition", at.clone()),
+            ("textDocument/references", for_references),
+            ("textDocument/implementation", at.clone()),
+            ("textDocument/prepareCallHierarchy", at.clone()),
+        ];
+        // The hover is only asked of a server that said it has one.
+        if self.hover_provider {
+            calls.push(("textDocument/hover", at));
+        }
+        let first = self.batch(&calls, deadline);
+        let index = |method: &str| calls.iter().position(|call| call.0 == method);
         if first.iter().all(Result::is_err) {
             // The references are the answer people wait for: report their error.
-            return Err(first.into_iter().nth(3).and_then(Result::err).unwrap_or(LspError::Io("no answer".into())));
+            let references = index("textDocument/references").unwrap_or(0);
+            return Err(first.into_iter().nth(references).and_then(Result::err).unwrap_or(LspError::Io("no answer".into())));
         }
-        let ok = |i: usize| first[i].as_ref().ok();
-        let hover = ok(0).and_then(parse_hover);
-        let definitions = ok(1).map(parse_links).unwrap_or_default();
-        let type_definitions = ok(2).map(parse_links).unwrap_or_default();
-        let references = ok(3).map(parse_locations).unwrap_or_default();
-        let implementations = ok(4).map(parse_links).unwrap_or_default();
-        let items = ok(5).map(parse_call_items).unwrap_or_default();
+        let ok = |method: &str| index(method).and_then(|i| first[i].as_ref().ok());
+        let hover = ok("textDocument/hover").and_then(parse_hover);
+        let definitions = ok("textDocument/definition").map(parse_links).unwrap_or_default();
+        let type_definitions = ok("textDocument/typeDefinition").map(parse_links).unwrap_or_default();
+        let references = ok("textDocument/references").map(parse_locations).unwrap_or_default();
+        let implementations = ok("textDocument/implementation").map(parse_links).unwrap_or_default();
+        let items = ok("textDocument/prepareCallHierarchy").map(parse_call_items).unwrap_or_default();
 
         // The call hierarchy needs the item the first wave found.
         let (mut incoming, mut outgoing) = (Vec::new(), Vec::new());
@@ -906,9 +921,29 @@ mod tests {
     const ASKED_AT: Position = Position { line: 0, character: 3 };
 
     #[test]
+    fn the_hover_is_not_asked_of_a_server_that_does_not_declare_it() {
+        for (declared, asks) in [(json!({}), false), (json!({"hoverProvider": false}), false), (json!({"hoverProvider": true}), true), (json!({"hoverProvider": {"workDoneProgress": true}}), true)] {
+            let capabilities = declared.clone();
+            let (conn, server) = concurrent_server(move |msg| match msg["method"].as_str().unwrap() {
+                "initialize" => React::Reply(json!({"capabilities": capabilities})),
+                "shutdown" => React::Reply(Value::Null),
+                method => React::Reply(knowing(method)),
+            });
+            let mut client = LspClient::start(conn, Path::new("/proj"), SECOND).unwrap();
+            assert_eq!(client.provides_hover(), asks, "{declared}");
+            let graph = client.symbol_graph(Path::new("/proj/a.rs"), ASKED_AT).unwrap();
+            assert_eq!(graph.hover.is_some(), asks, "{declared}");
+            assert!(!graph.entries.is_empty(), "the rest of the graph still arrives");
+            drop(client);
+            let seen = server.join().unwrap();
+            assert_eq!(seen.iter().any(|m| m["method"] == "textDocument/hover"), asks, "{declared}");
+        }
+    }
+
+    #[test]
     fn a_symbol_graph_asks_everything_at_once_and_includes_the_hover() {
         let (conn, server) = concurrent_server(|msg| match msg["method"].as_str().unwrap() {
-            "initialize" => React::Reply(json!({"capabilities": {}})),
+            "initialize" => React::Reply(json!({"capabilities": {"hoverProvider": true}})),
             "shutdown" => React::Reply(Value::Null),
             method => React::After(Duration::from_millis(300), knowing(method)),
         });
@@ -945,7 +980,7 @@ mod tests {
         let caller = json!({"name": "main", "kind": 12, "uri": "file:///proj/b.rs",
             "range": span(4, 0, 9), "selectionRange": span(4, 3, 7)});
         let (conn, _server) = concurrent_server(move |msg| match msg["method"].as_str().unwrap() {
-            "initialize" => React::Reply(json!({"capabilities": {}})),
+            "initialize" => React::Reply(json!({"capabilities": {"hoverProvider": true}})),
             "shutdown" => React::Reply(Value::Null),
             "textDocument/prepareCallHierarchy" => React::Reply(json!([item])),
             "callHierarchy/incomingCalls" => {
@@ -968,7 +1003,7 @@ mod tests {
     #[test]
     fn what_has_not_answered_at_the_deadline_is_cancelled_and_the_rest_is_kept() {
         let (conn, server) = concurrent_server(|msg| match msg["method"].as_str().unwrap() {
-            "initialize" => React::Reply(json!({"capabilities": {}})),
+            "initialize" => React::Reply(json!({"capabilities": {"hoverProvider": true}})),
             "shutdown" => React::Reply(Value::Null),
             "textDocument/hover" => React::Silent,
             method => React::Reply(knowing(method)),
@@ -993,7 +1028,7 @@ mod tests {
     #[test]
     fn the_query_fails_only_when_every_request_failed() {
         let (conn, _server) = concurrent_server(|msg| match msg["method"].as_str().unwrap() {
-            "initialize" => React::Reply(json!({"capabilities": {}})),
+            "initialize" => React::Reply(json!({"capabilities": {"hoverProvider": true}})),
             "shutdown" => React::Reply(Value::Null),
             "textDocument/references" => React::Fail(-32603, "references broke"),
             _ => React::Fail(-32601, "unknown"),
@@ -1004,7 +1039,7 @@ mod tests {
 
         // One failing request is just left out: hover and the rest still arrive.
         let (conn, _server) = concurrent_server(|msg| match msg["method"].as_str().unwrap() {
-            "initialize" => React::Reply(json!({"capabilities": {}})),
+            "initialize" => React::Reply(json!({"capabilities": {"hoverProvider": true}})),
             "shutdown" => React::Reply(Value::Null),
             "textDocument/references" => React::Fail(-32603, "references broke"),
             method => React::Reply(knowing(method)),
@@ -1018,7 +1053,7 @@ mod tests {
     fn a_content_modified_request_is_asked_again_without_holding_up_the_others() {
         let definitions = std::sync::atomic::AtomicUsize::new(0);
         let (conn, server) = concurrent_server(move |msg| match msg["method"].as_str().unwrap() {
-            "initialize" => React::Reply(json!({"capabilities": {}})),
+            "initialize" => React::Reply(json!({"capabilities": {"hoverProvider": true}})),
             "shutdown" => React::Reply(Value::Null),
             "textDocument/definition" if definitions.fetch_add(1, Ordering::SeqCst) < 2 => {
                 React::Fail(CONTENT_MODIFIED, "content modified")
@@ -1042,7 +1077,7 @@ mod tests {
     #[test]
     fn a_server_that_exits_fails_every_request_at_once() {
         let (conn, _server) = concurrent_server(|msg| match msg["method"].as_str().unwrap() {
-            "initialize" => React::Reply(json!({"capabilities": {}})),
+            "initialize" => React::Reply(json!({"capabilities": {"hoverProvider": true}})),
             "textDocument/references" => React::Exit,
             _ => React::Silent,
         });

@@ -323,6 +323,9 @@ pub fn draw_lsp_panel(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
+/// The most room the hover text of one pinned symbol takes before it scrolls.
+const HOVER_MAX_HEIGHT: f32 = 140.0;
+
 /// Pinned Symbols, Files, the Results and Edges counts and the grouped
 /// results of the pins (the reference's Symbol Graph panel).
 fn draw_pins(ui: &mut egui::Ui, state: &mut AppState, action: &mut Option<Action>) {
@@ -357,6 +360,22 @@ fn draw_pins(ui: &mut egui::Ui, state: &mut AppState, action: &mut Option<Action
                 }
             });
         });
+        // What the server says of the symbol: its signature and its
+        // documentation, as the Markdown the server sent.
+        if let Some(hover) = pin.graph().and_then(|graph| graph.hover.as_ref()) {
+            let theme = &state.theme;
+            egui::Frame::NONE
+                .fill(theme.control_bg)
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::symmetric(6, 4))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical().id_salt(("pin-hover", pin.id)).max_height(HOVER_MAX_HEIGHT).show(ui, |ui| {
+                        crate::ui::markdown::render(ui, &hover.text, &|target| target.to_owned());
+                    });
+                });
+            ui.add_space(2.0);
+        }
     }
     if let Some(id) = remove {
         state.lsp.pins.remove(id);
