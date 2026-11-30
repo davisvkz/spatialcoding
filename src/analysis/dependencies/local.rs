@@ -466,18 +466,111 @@ fn syntax_links(cx: &Ctx<'_, '_>, node: Node, out: &mut LocalAnalysis) {
                 };
                 let Some(parent) = manifest.parent() else { return };
                 let directory = parent.join(relative);
-                let candidates = open.files_in_dir(&directory).into_iter().filter(|p| p.extension().is_some_and(|e| e == "go") && !p.to_string_lossy().ends_with("_test.go"));
-                match resolve(root, open, candidates) {
+                let candidates: Vec<PathBuf> = open.files_in_dir(&directory).into_iter().filter(|p| p.extension().is_some_and(|e| e == "go") && !p.to_string_lossy().ends_with("_test.go")).collect();
+                let (from, to) = (source.start_byte() + 1, source.end_byte() - 1);
+                match resolve(root, open, candidates.iter().cloned()) {
                     Ok(target) => {
-                        push(path, text, &target, source.start_byte() + 1, source.end_byte() - 1, RelationshipType::Imports, &mut out.links);
+                        push(path, text, &target, from, to, RelationshipType::Imports, &mut out.links);
                     }
-                    // A package is a folder of files, and only one can be the target.
-                    Err(ImportIssueReason::Ambiguous) => cx.report(out, at, value, ImportIssueReason::Unsupported),
+                    // A package of several files: the files that define what
+                    // this file uses of it, or else the package's main file.
+                    Err(ImportIssueReason::Ambiguous) => {
+                        let alias = node.child_by_field_name("name").map(raw);
+                        for target in go_package_targets(open, &candidates, value, alias.as_deref(), text) {
+                            push(path, text, &target, from, to, RelationshipType::Imports, &mut out.links);
+                        }
+                    }
                     Err(reason) => cx.report(out, at, value, reason),
                 }
             }
         }
     }
+}
+
+/// The files of a Go package of several files that an import of it means.
+///
+/// A Go import names a folder. What the importing file uses of it are
+/// `package.Name` selectors, so the targets are the files that declare those
+/// names at the top level, as far as they can be read: only files open on the
+/// canvas have a text here. When none can be told (nothing is used by name,
+/// the import is blank or a dot import, or the declaring files are closed),
+/// the target is the package's main file: `<folder>.go` when the folder has
+/// one, else its first file in path order.
+fn go_package_targets(open: &Lookups<'_, '_>, files: &[PathBuf], import_path: &str, alias: Option<&str>, text: &str) -> Vec<PathBuf> {
+    let folder = import_path.rsplit('/').next().unwrap_or(import_path);
+    let package = match alias {
+        // `_ "pkg"` and `. "pkg"` use no selector.
+        Some("_" | ".") => None,
+        Some(name) => Some(name),
+        None => Some(folder),
+    };
+    let mut targets: Vec<PathBuf> = Vec::new();
+    for name in package.map(|package| go_selected_names(text, package)).unwrap_or_default() {
+        for file in files {
+            if !targets.contains(file)
+                && let Some((_, source)) = open.open_file(file)
+                && go_declares(source, &name)
+            {
+                targets.push(file.clone());
+            }
+        }
+    }
+    if targets.is_empty() {
+        let main = files.iter().find(|file| file.file_stem().is_some_and(|stem| stem == folder)).or(files.first());
+        targets.extend(main.cloned());
+    }
+    targets
+}
+
+/// The names used as `package.Name` in `text`, each once, in order.
+fn go_selected_names(text: &str, package: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut rest = text;
+    let mut before: Option<char> = None;
+    while let Some(at) = rest.find(package) {
+        let after = &rest[at + package.len()..];
+        let boundary = rest[..at].chars().next_back().or(before).is_none_or(|c| !is_word(c) && c != '.');
+        if boundary && let Some(selected) = after.strip_prefix('.') {
+            let name: String = selected.chars().take_while(|c| is_word(*c)).collect();
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        before = rest[..at + package.len()].chars().next_back();
+        rest = after;
+    }
+    names
+}
+
+/// Whether Go source `text` declares `name` at the top level: a function, a
+/// type, or a variable or constant, alone or in a parenthesised group.
+/// Methods are not names of the package.
+fn go_declares(text: &str, name: &str) -> bool {
+    let named = |rest: &str| {
+        rest.strip_prefix(name).is_some_and(|after| after.chars().next().is_none_or(|c| !(c.is_alphanumeric() || c == '_')))
+    };
+    let mut group = false;
+    for line in text.lines() {
+        if group {
+            if line.starts_with(')') {
+                group = false;
+            } else if named(line.trim_start()) {
+                return true;
+            }
+            continue;
+        }
+        for keyword in ["func ", "type ", "var ", "const "] {
+            let Some(rest) = line.strip_prefix(keyword) else { continue };
+            let rest = rest.trim_start();
+            if rest.starts_with('(') && keyword != "func " {
+                group = true;
+            } else if named(rest) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn literal(raw: &str) -> Option<&str> {
@@ -1121,6 +1214,54 @@ mod ambiguous;
     }
 
     #[test]
+    fn a_go_import_of_a_package_of_several_files_links_to_the_files_that_declare_what_is_used() {
+        let gomod = ("/p/go.mod", "module example.com/m\n");
+        let targets = |open: &[(&str, &str)], closed: &[&str]| -> Vec<String> {
+            let mut all: Vec<(&str, &str)> = open.to_vec();
+            all.push(gomod);
+            analyze_with_folder(&all, closed).into_iter().filter(|(from, _)| from == Path::new("/p/cmd/main.go")).map(|(_, to)| to.to_string_lossy().into_owned()).collect()
+        };
+        let main = ("/p/cmd/main.go", "package main\nimport \"example.com/m/store\"\nfunc main() {\n\tstore.Open()\n\t_ = store.Limit\n\tstore.Open()\n}\n");
+        let open_go = ("/p/store/open.go", "package store\n\nfunc Open() {}\nfunc (d *DB) Limit() {}\n");
+        let consts = ("/p/store/consts.go", "package store\n\nconst (\n\tLimit = 3\n\tother = 4\n)\n");
+        let unused = ("/p/store/unused.go", "package store\n\ntype Row struct{}\n");
+
+        // One file: the package is that file, as before.
+        assert_eq!(targets(&[main], &["/p/store/open.go"]), ["/p/store/open.go"]);
+        // A test file beside it is not the package.
+        assert_eq!(targets(&[main], &["/p/store/open.go", "/p/store/open_test.go"]), ["/p/store/open.go"]);
+        // Several files, open: the ones that declare `Open` and `Limit`, each
+        // once, and not the one that declares nothing this file uses. The
+        // method `Limit` of open.go is not the package's `Limit`.
+        // (The links come back in path order.)
+        assert_eq!(targets(&[main, open_go, consts, unused], &[]), ["/p/store/consts.go", "/p/store/open.go"]);
+        // Several files, closed: their text is not read, so the package's
+        // main file stands for it: `store.go` when there is one,
+        assert_eq!(targets(&[main], &["/p/store/open.go", "/p/store/store.go", "/p/store/a.go"]), ["/p/store/store.go"]);
+        // else the first in path order.
+        assert_eq!(targets(&[main], &["/p/store/open.go", "/p/store/consts.go"]), ["/p/store/consts.go"]);
+        // A name used under an alias is found; a blank import uses no name.
+        let aliased = ("/p/cmd/main.go", "package main\nimport db \"example.com/m/store\"\nvar _ = db.Limit\n");
+        assert_eq!(targets(&[aliased, open_go, consts], &[]), ["/p/store/consts.go"]);
+        let blank = ("/p/cmd/main.go", "package main\nimport _ \"example.com/m/store\"\n");
+        assert_eq!(targets(&[blank, open_go, consts], &[]), ["/p/store/consts.go"], "the main file: first in path order");
+    }
+
+    #[test]
+    fn go_names_are_read_from_selectors_and_top_level_declarations() {
+        let text = "x := store.Open(); restore.Close(); a.store.Skip(); store.Open(); store .Not(); store.Limit";
+        assert_eq!(go_selected_names(text, "store"), ["Open", "Limit"]);
+        assert!(go_selected_names("nothing here", "store").is_empty());
+        let source = "package p\nfunc Open() {}\nfunc (d DB) Method() {}\ntype Row struct{}\nvar (\n\tA, B = 1, 2\n\tLimit int\n)\nconst Max = 1\nfunc OpenAll() {}\n";
+        for name in ["Open", "Row", "A", "Limit", "Max", "OpenAll"] {
+            assert!(go_declares(source, name), "{name}");
+        }
+        for name in ["Method", "DB", "Ope", "B", "struct"] {
+            assert!(!go_declares(source, name), "{name}");
+        }
+    }
+
+    #[test]
     fn go_imports_say_why_they_gave_no_link() {
         let main = "package main\nimport (\n\t\"fmt\"\n\t\"example.com/m/util\"\n\t\"example.com/m/nodir\"\n\t\"example.com/m/pkg\"\n)\n";
         let gomod = ConfigSources::from([(PathBuf::from("/p/go.mod"), "module example.com/m\n".to_string())]);
@@ -1130,11 +1271,8 @@ mod ambiguous;
         assert_eq!(external, 1, "the standard library");
         assert_eq!(
             listed,
-            vec![
-                row("cmd/main.go", 5, "example.com/m/nodir", Why::NotFound),
-                row("cmd/main.go", 6, "example.com/m/pkg", Why::Unsupported),
-            ],
-            "a package of several files has no single target (it is not an ambiguity)"
+            vec![row("cmd/main.go", 5, "example.com/m/nodir", Why::NotFound)],
+            "a package of several files has a target: it is not reported"
         );
         let (listed, _) = issues_of(&files, &closed, &ConfigSources::new());
         assert_eq!(listed.len(), 4, "without a go.mod nothing can be told: {listed:?}");
