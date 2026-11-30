@@ -249,6 +249,28 @@ impl SpatialCodingApp {
         }
     }
 
+    /// Takes what GitHub answered: opens the folder of a tree that arrived,
+    /// asks for the text of the files on the canvas that have none yet, and
+    /// reads again the ones whose text was written.
+    fn follow_github(&mut self) {
+        let ctx = self.repaint.clone();
+        let wake = move || -> Box<dyn FnOnce() + Send> {
+            let ctx = ctx.clone();
+            Box::new(move || ctx.request_repaint())
+        };
+        let (folder, written) = ui::github_dialog::poll(&mut self.state, &wake);
+        if let Some(folder) = folder {
+            self.open_folder(folder);
+        }
+        if !written.is_empty() {
+            let batch = crate::fs::watcher::WatchBatch { modified: written, ..Default::default() };
+            let applied = workspace::apply_fs_changes(&mut self.state, &batch);
+            for path in &applied.reloaded {
+                self.highlighter.invalidate(path);
+            }
+        }
+    }
+
     /// Applies what the watcher saw on disk to the canvas and the file tree.
     fn follow_disk(&mut self) {
         let Some(watcher) = &mut self.watcher else { return };
@@ -1898,6 +1920,7 @@ impl eframe::App for SpatialCodingApp {
         // Syntax trees parsed in the background: take in the finished ones.
         self.state.cst.poll(ctx, &self.state.node_store);
         self.follow_disk();
+        self.follow_github();
         if self.state.git_comparison.is_loading() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
@@ -1972,6 +1995,7 @@ impl eframe::App for SpatialCodingApp {
         self.run_app_actions();
         ui::shortcuts_dialog::draw_shortcuts(ctx, &mut self.state.show_shortcuts);
         ui::docs_dialog::draw(ctx, &mut self.state);
+        ui::github_dialog::draw(ctx, &mut self.state);
         ui::zoom_levels::draw(ctx, &mut self.state);
         ui::toast::draw(ctx, &mut self.state);
         crate::ui::feedback::draw_feedback(ctx, &mut self.state);

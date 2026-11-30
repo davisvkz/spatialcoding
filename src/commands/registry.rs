@@ -683,6 +683,15 @@ fn build() -> Vec<Command> {
         s.pending_app_actions.push(AppAction::PickFolder);
         ok()
     }));
+    v.push(cmd("ui:openGitHubRepository", "Open GitHub repository…", |s, args| {
+        // With `repo` the tree is asked for at once (an agent, a script);
+        // without it the dialog asks.
+        match args.get("repo").and_then(Value::as_str) {
+            Some(repo) => crate::ui::github_dialog::open(s, repo, || {})?,
+            None => s.github.dialog_open = true,
+        }
+        ok()
+    }));
     trace_commands(&mut v);
     v.push(
         cmd("ui:escape", "Close dialog or clear the selection", |s, _| escape(s))

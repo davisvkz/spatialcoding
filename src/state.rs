@@ -140,6 +140,8 @@ pub struct AppState {
     pub pending_app_actions: Vec<crate::commands::AppAction>,
     /// Docs window (Ctrl+Shift+/) and Zoom Levels panel (Shift+V).
     pub show_docs: bool,
+    /// The GitHub dialog, a tree being read and the repository open from there.
+    pub github: crate::ui::github_dialog::GitHubState,
     pub show_zoom_levels: bool,
     /// Ctrl+. hides the rails and panels altogether.
     pub sidebars_hidden: bool,
@@ -587,6 +589,7 @@ impl Default for AppState {
             legend_open: false,
             pending_app_actions: Vec::new(),
             show_docs: false,
+            github: Default::default(),
             show_zoom_levels: false,
             sidebars_hidden: false,
             panel_memory: None,

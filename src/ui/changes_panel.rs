@@ -456,7 +456,7 @@ pub fn draw_changes_panel(ui: &mut egui::Ui, state: &mut AppState) {
         );
         state.changes_view.source = source;
         ui.add_enabled(false, egui::Button::new("Pull requests").small())
-            .on_disabled_hover_text("Pull requests need the GitHub client (TASK-15)");
+            .on_disabled_hover_text("Pull requests are not read yet: the GitHub client reads repositories only");
     });
     ui.add_space(4.0);
     draw_diff_controls(ui, state);

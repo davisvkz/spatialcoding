@@ -19,6 +19,7 @@ mod fake_lsp;
 mod files_panel;
 mod folders_panel;
 mod git_changes;
+mod github;
 mod ignore;
 mod file_tree;
 mod layout_panel;
