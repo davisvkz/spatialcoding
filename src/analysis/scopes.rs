@@ -13,6 +13,7 @@ use std::path::Path;
 use tree_sitter::Node;
 
 use super::cst::{CstLanguage, parse_tree};
+use super::taxonomy;
 use super::dependencies::LineSpan;
 use crate::model::{Access, Construct, ConstructKey, ConstructKind, Hue, ScopeVariant, Segment};
 
@@ -45,6 +46,8 @@ pub(crate) fn name_node(node: Node<'_>) -> Option<Node<'_>> {
         "lexical_declaration" | "variable_declaration" => {
             binding(node)?.child_by_field_name("name")
         }
+        // A JavaScript class field calls its name `property`.
+        "field_definition" => node.child_by_field_name("property").or_else(|| node.child_by_field_name("name")),
         _ => node.child_by_field_name("name"),
     }?;
     Some(name)
@@ -78,7 +81,9 @@ pub(crate) fn declaration(node: Node<'_>) -> Option<(BlockKind, &'static str)> {
         | "function_definition"
         | "generator_function_declaration"
         | "function_signature" => {
-            let member = node.parent().and_then(|p| p.parent()).is_some_and(|p| {
+            // A decorated Python method is one node further from its class.
+            let holder = node.parent().map(|p| if p.kind() == "decorated_definition" { p.parent().unwrap_or(p) } else { p });
+            let member = holder.and_then(|p| p.parent()).is_some_and(|p| {
                 matches!(p.kind(), "impl_item" | "trait_item" | "class_definition")
             });
             (Callable, if member { "method" } else { "function" })
@@ -167,8 +172,9 @@ pub fn extract(relative: &Path, source: &str) -> Vec<Construct> {
         name_range: None,
         children: Vec::new(),
     };
-    let mut walker = Walker { source, out: vec![file] };
+    let mut walker = Walker { source, out: vec![file], language: None };
     if let Some((language, tree)) = parse_tree(relative, source) {
+        walker.language = Some(language);
         let root = tree.root_node();
         if matches!(language, CstLanguage::Rust) {
             walker.rust_children(0, root, 0);
@@ -207,6 +213,8 @@ struct Walker<'s> {
     source: &'s str,
     /// The file at 0, then its constructs in source order.
     out: Vec<Construct>,
+    /// The language of the file, for what its taxonomy says.
+    language: Option<CstLanguage>,
 }
 
 /// What a construct is made of, before it gets its place in the tree.
@@ -455,8 +463,23 @@ impl Walker<'_> {
         if node.is_error() || kind.contains("comment") || kind == "attribute_item" {
             return;
         }
+        let language = self.language.unwrap_or(CstLanguage::JavaScript);
+        // An import is a row without a name, numbered under its parent.
+        if taxonomy::is_import(language, kind) {
+            let facts = Facts {
+                kind: ConstructKind::Import,
+                segment: siblings.anon("import"),
+                name: self.text(node).lines().next().unwrap_or_default().to_owned(),
+                name_node: None,
+                access: Access::Unknown,
+            };
+            self.add(parent, node, facts);
+            return;
+        }
         if let Some((group, label)) = declaration(node) {
-            let name_node = name_node(node);
+            // A Go `type` is named by its spec, which also says what it is.
+            let go_type = (kind == "type_declaration").then(|| taxonomy::go_type_spec(node)).flatten();
+            let name_node = go_type.and_then(|spec| spec.child_by_field_name("name")).or_else(|| name_node(node));
             let name = name_node.map(|n| self.text(n)).unwrap_or_default();
             let line_one = name.lines().next().unwrap_or_default().to_owned();
             let segment = if line_one.is_empty() {
@@ -467,18 +490,28 @@ impl Walker<'_> {
                 siblings.unique(Segment::Named { name: line_one.clone(), dup: 0 })
             };
             let facts = Facts {
-                kind: kind_of_label(label),
+                kind: if go_type.is_some() { taxonomy::go_type_kind(node) } else { kind_of_label(label) },
                 segment,
+                access: taxonomy::access(language, node, self.source, &line_one),
                 name: line_one,
                 name_node,
-                access: Access::Unknown,
             };
             let at = self.add(parent, node, facts);
             let owner = callable_initializer(node).unwrap_or(node);
-            if let Some(body) = owner.child_by_field_name("body").filter(|body| is_body(body.kind())) {
+            // The fields of a Go struct are in the type its spec names.
+            let go_fields = go_type
+                .and_then(|spec| spec.child_by_field_name("type"))
+                .filter(|ty| ty.kind() == "struct_type")
+                .and_then(|ty| ty.named_child(0))
+                .filter(|list| is_body(list.kind()));
+            if let Some(body) = go_fields.or_else(|| owner.child_by_field_name("body").filter(|body| is_body(body.kind()))) {
                 self.generic_walk(at, body, depth + 1, &mut Siblings::default());
             }
-        } else if is_body(kind) || matches!(kind, "export_statement" | "decorated_definition") {
+        } else if is_body(kind)
+            || matches!(kind, "export_statement" | "decorated_definition")
+            // A TypeScript `namespace X { }` is a statement that holds the module.
+            || (kind == "expression_statement" && node.named_child(0).is_some_and(|child| child.kind() == "internal_module"))
+        {
             self.generic_walk(parent, node, depth, siblings);
         }
     }
@@ -883,6 +916,127 @@ mod tests {
         );
         let go = keys("a.go", "package a\n\nfunc F() {}\n\nfunc (t T) M() {}\n");
         assert!(go.contains(&"a.go::F()".to_owned()) && go.contains(&"a.go::M()".to_owned()), "{go:?}");
+    }
+
+    /// `(key, kind, access)` of every construct of a file but the file.
+    fn rows(path: &str, source: &str) -> Vec<(String, ConstructKind, Access)> {
+        extract(Path::new(path), source).iter().skip(1).map(|c| (c.key.to_string(), c.kind, c.access)).collect()
+    }
+
+    fn row(key: &str, kind: ConstructKind, access: Access) -> (String, ConstructKind, Access) {
+        (key.to_owned(), kind, access)
+    }
+
+    #[test]
+    fn typescript_constructs_have_keys_kinds_and_the_visibility_their_modifiers_give() {
+        use Access::{Private, Public, Unknown};
+        use ConstructKind as K;
+        let source = "import { Entity } from './entity';\nimport type { Id } from './id';\n\nexport interface Priced {\n  price: number;\n  total(): number;\n}\n\nexport enum Size { Small = 1, Large = 2 }\n\nexport type Money = number;\n\nexport abstract class Cart implements Priced {\n  private items: number[] = [];\n  #secret = 1;\n  price = 0;\n  protected add(n: number) { this.items.push(n); }\n  total(): number { return 0; }\n}\n\nfunction helper() {}\nexport const make = () => new Map();\nnamespace Inner { export function f() {} }\n";
+        assert_eq!(
+            rows("shop.ts", source),
+            [
+                row("shop.ts::import.1", K::Import, Unknown),
+                row("shop.ts::import.2", K::Import, Unknown),
+                row("shop.ts::Priced", K::Interface, Public),
+                row("shop.ts::Priced::price", K::Field, Unknown),
+                row("shop.ts::Priced::total()", K::Method, Unknown),
+                row("shop.ts::Size", K::Enum, Public),
+                row("shop.ts::Size::Small", K::Variant, Unknown),
+                row("shop.ts::Size::Large", K::Variant, Unknown),
+                row("shop.ts::Money", K::TypeAlias, Public),
+                row("shop.ts::Cart", K::Class, Public),
+                row("shop.ts::Cart::items", K::Field, Private),
+                row("shop.ts::Cart::#secret", K::Field, Private),
+                row("shop.ts::Cart::price", K::Field, Public),
+                row("shop.ts::Cart::add()", K::Method, Private),
+                row("shop.ts::Cart::total()", K::Method, Public),
+                row("shop.ts::helper()", K::Function, Private),
+                row("shop.ts::make()", K::Function, Public),
+                row("shop.ts::Inner", K::Module, Private),
+                row("shop.ts::Inner::f()", K::Function, Public),
+            ]
+        );
+        // The same file as TSX reads the same.
+        assert_eq!(rows("shop.tsx", source).len(), 19);
+    }
+
+    #[test]
+    fn javascript_constructs_have_keys_kinds_and_visibility_by_export() {
+        use Access::{Private, Public, Unknown};
+        use ConstructKind as K;
+        let source = "import fs from 'fs';\n\nexport class Cart {\n  items = [];\n  #count = 0;\n  add(n) { this.items.push(n); }\n}\n\nfunction helper() {}\nexport const make = () => 1;\n";
+        assert_eq!(
+            rows("shop.js", source),
+            [
+                row("shop.js::import.1", K::Import, Unknown),
+                row("shop.js::Cart", K::Class, Public),
+                row("shop.js::Cart::items", K::Field, Public),
+                row("shop.js::Cart::#count", K::Field, Private),
+                row("shop.js::Cart::add()", K::Method, Public),
+                row("shop.js::helper()", K::Function, Private),
+                row("shop.js::make()", K::Function, Public),
+            ]
+        );
+    }
+
+    #[test]
+    fn python_constructs_have_keys_kinds_and_visibility_by_the_underscore() {
+        use Access::{Private, Public, Unknown};
+        use ConstructKind as K;
+        let source = "import os\nfrom .models import Item\n\n\nclass Cart:\n    def __init__(self):\n        self.items = []\n\n    def _hidden(self):\n        pass\n\n    @property\n    def total(self):\n        return 0\n\n\ndef make():\n    return Cart()\n\n\ndef _private():\n    pass\n";
+        assert_eq!(
+            rows("shop.py", source),
+            [
+                row("shop.py::import.1", K::Import, Unknown),
+                row("shop.py::import.2", K::Import, Unknown),
+                row("shop.py::Cart", K::Class, Public),
+                row("shop.py::Cart::__init__()", K::Method, Public),
+                row("shop.py::Cart::_hidden()", K::Method, Private),
+                row("shop.py::Cart::total()", K::Method, Public),
+                row("shop.py::make()", K::Function, Public),
+                row("shop.py::_private()", K::Function, Private),
+            ]
+        );
+    }
+
+    #[test]
+    fn go_constructs_have_keys_kinds_and_visibility_by_the_capital() {
+        use Access::{Private, Public, Unknown};
+        use ConstructKind as K;
+        let source = "package shop\n\nimport (\n\t\"fmt\"\n)\n\ntype Cart struct {\n\tItems []int\n\ttotal int\n}\n\ntype Priced interface {\n\tTotal() int\n}\n\ntype Money int\n\nconst Limit = 3\n\nfunc New() *Cart { return &Cart{} }\n\nfunc (c *Cart) Total() int { return c.total }\n\nfunc helper() { fmt.Println() }\n";
+        assert_eq!(
+            rows("shop.go", source),
+            [
+                row("shop.go::import.1", K::Import, Unknown),
+                row("shop.go::Cart", K::Struct, Public),
+                row("shop.go::Cart::Items", K::Field, Public),
+                row("shop.go::Cart::total", K::Field, Private),
+                row("shop.go::Priced", K::Interface, Public),
+                row("shop.go::Money", K::TypeAlias, Public),
+                row("shop.go::value.1", K::Const, Unknown),
+                row("shop.go::New()", K::Function, Public),
+                row("shop.go::Total()", K::Method, Public),
+                row("shop.go::helper()", K::Function, Private),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_keys_of_the_other_languages_are_stable_as_rusts_are() {
+        for (path, source) in [
+            ("a.ts", "export class A { m() {} }\nfunction f() {}\n"),
+            ("a.py", "class A:\n    def m(self):\n        pass\n"),
+            ("a.go", "package a\n\ntype T struct { X int }\n\nfunc F() {}\n"),
+        ] {
+            let before = keys(path, source);
+            // The same text gives the same keys, and a blank line at the top
+            // moves lines but not keys.
+            assert_eq!(keys(path, source), before, "{path}");
+            assert_eq!(keys(path, &format!("\n{source}")), before, "{path}");
+            // Every key is unique and every construct is in a table row.
+            let unique: std::collections::HashSet<&String> = before.iter().collect();
+            assert_eq!(unique.len(), before.len(), "{path}");
+        }
     }
 
     #[test]

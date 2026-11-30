@@ -5,3 +5,4 @@ pub mod lsp;
 pub mod relations;
 pub mod scopes;
 pub mod symbol_mapping;
+pub mod taxonomy;
