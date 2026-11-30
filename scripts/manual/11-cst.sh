@@ -23,6 +23,8 @@ checklist "11 · Árvore sintática (CST)" \
   "Passar o mouse sobre source_file|o destaque cobre o arquivo inteiro, cortado nas linhas visíveis do nó" \
   "Dar zoom out até o nó virar barras (minificado)|o destaque continua alinhado às barras" \
   "Selecionar Button.tsx, legacy.js, cart.py e main.go|cada um mostra sua árvore (\"TSX · …\" e \"JavaScript · …\" com raiz program, Python module, Go source_file)" \
+  "Selecionar java/src/shop/Cart.java|mostra \"Java · N nodes\" com raiz program, class_declaration e os method_declaration; em zoom afastado os métodos ficam azuis e a classe roxa; o if e o switch não são tintados" \
+  "Em Symbol Mapping com Cart.java no canvas|if statement e switch expression só aparecem com Show Hidden Types; ligar Visible no estilo de if statement faz o tipo aparecer e ser tintado mesmo com Show Hidden Types desligado" \
   "Selecionar README.md ou settings.json|\"No syntax tree: <linguagem> is not supported.\"" \
   "Trocar para a aba Layout com o mouse em cima de uma linha|o destaque some do canvas" \
   "Dar zoom out para 0,2x e depois 0,06x|cada nó mostra retângulos tintados pelo papel (função azul, classe roxa, variável verde, import laranja, export lima); alpha 0,04 em 0,2x e 0,10 abaixo de 0,10x; if/else/switch não são tintados" \

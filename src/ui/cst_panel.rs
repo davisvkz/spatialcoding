@@ -322,6 +322,10 @@ impl CstPanelState {
             settings.semantic_only,
         )
             .hash(&mut hasher);
+        // A type with a style of its own is listed whatever its default.
+        for kind in settings.type_styles.keys() {
+            kind.hash(&mut hasher);
+        }
         for &id in &ids {
             id.hash(&mut hasher);
             source_hash(store.get_file(id).unwrap()).hash(&mut hasher);
@@ -450,7 +454,15 @@ fn collect_mapping(
     depth: usize,
     rows: &mut BTreeMap<String, MappingRow>,
 ) {
-    if !settings.semantic_only || !node.named || is_mapped_semantic(&node.kind) || node.is_error {
+    // A type its language's role table does not show by default (an `if`,
+    // a `switch`) is listed with Show Hidden Types, or once the user gave it
+    // a style of its own. A type the user hid stays listed, so its style
+    // editor does not vanish under the click that hid it.
+    let shown = settings.show_hidden_types
+        || node.is_error
+        || settings.type_styles.contains_key(&node.kind)
+        || settings.style_for(&node.kind).visible;
+    if shown && (!settings.semantic_only || !node.named || is_mapped_semantic(&node.kind) || node.is_error) {
         let row = rows.entry(node.kind.clone()).or_insert_with(|| MappingRow {
             kind: node.kind.clone(),
             selected: 0,

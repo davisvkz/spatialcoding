@@ -457,6 +457,9 @@ fn syntax_links(cx: &Ctx<'_, '_>, node: Node, out: &mut LocalAnalysis) {
                 }
             }
         }
+        // Java has a grammar for the syntax tree only: its imports name
+        // classes of packages, which nothing here resolves to files.
+        CstLanguage::Java => {}
         CstLanguage::Go => {
             if node.kind() == "import_spec"
                 && let Some(source) = node.child_by_field_name("path")

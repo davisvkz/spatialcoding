@@ -89,6 +89,7 @@ fn query_sources(lang: CstLanguage) -> Vec<String> {
         CstLanguage::Rust => vec![tree_sitter_rust::HIGHLIGHTS_QUERY.to_owned()],
         CstLanguage::Python => vec![tree_sitter_python::HIGHLIGHTS_QUERY.to_owned()],
         CstLanguage::Go => vec![tree_sitter_go::HIGHLIGHTS_QUERY.to_owned()],
+        CstLanguage::Java => vec![tree_sitter_java::HIGHLIGHTS_QUERY.to_owned()],
         CstLanguage::JavaScript => vec![
             format!(
                 "{}\n{}",

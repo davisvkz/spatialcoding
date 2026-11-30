@@ -24,16 +24,18 @@ pub enum CstLanguage {
     JavaScript,
     Python,
     Go,
+    Java,
 }
 
 impl CstLanguage {
-    pub const ALL: [CstLanguage; 6] = [
+    pub const ALL: [CstLanguage; 7] = [
         CstLanguage::Rust,
         CstLanguage::TypeScript,
         CstLanguage::Tsx,
         CstLanguage::JavaScript,
         CstLanguage::Python,
         CstLanguage::Go,
+        CstLanguage::Java,
     ];
 
     /// The grammar for a file, chosen by its extension (case-sensitive, like
@@ -47,6 +49,7 @@ impl CstLanguage {
             "js" | "jsx" | "mjs" | "cjs" => Some(CstLanguage::JavaScript),
             "py" | "pyi" => Some(CstLanguage::Python),
             "go" => Some(CstLanguage::Go),
+            "java" => Some(CstLanguage::Java),
             _ => None,
         }
     }
@@ -59,6 +62,7 @@ impl CstLanguage {
             CstLanguage::JavaScript => "JavaScript",
             CstLanguage::Python => "Python",
             CstLanguage::Go => "Go",
+            CstLanguage::Java => "Java",
         }
     }
 
@@ -70,6 +74,7 @@ impl CstLanguage {
             CstLanguage::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
             CstLanguage::Python => tree_sitter_python::LANGUAGE.into(),
             CstLanguage::Go => tree_sitter_go::LANGUAGE.into(),
+            CstLanguage::Java => tree_sitter_java::LANGUAGE.into(),
         }
     }
 

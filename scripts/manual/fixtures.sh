@@ -298,6 +298,48 @@ func (s *Store) Put(v string) { s.items = append(s.items, v) }
 EOF
 }
 
+# A Java class with what the syntax tree tints: a field, a constructor, a
+# loop, an `if` and a `switch`. Java has a grammar (tree, tint, highlighting)
+# and no dependency analysis.
+fixture_java() {
+  local d=$1
+  put "$d" src/shop/Cart.java <<'EOF'
+package shop;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class Cart {
+    private final List<Integer> prices = new ArrayList<>();
+
+    public Cart() {}
+
+    public void add(int price) {
+        if (price > 0) {
+            prices.add(price);
+        }
+    }
+
+    public int total() {
+        int sum = 0;
+        for (int price : prices) {
+            sum += price;
+        }
+        return sum;
+    }
+
+    public String size() {
+        switch (prices.size()) {
+            case 0:
+                return "empty";
+            default:
+                return "some";
+        }
+    }
+}
+EOF
+}
+
 # All four languages plus things the loader must skip or survive:
 # dot folders, node_modules, target, a binary and a non-UTF-8 file.
 fixture_mixed() {
@@ -306,10 +348,11 @@ fixture_mixed() {
   fixture_ts "$d/web"
   fixture_python "$d/python"
   fixture_go "$d/go"
+  fixture_java "$d/java"
   put "$d" README.md <<'EOF'
 # Mixed fixture
 
-Four small projects (rust/, web/, python/, go/) side by side.
+Five small projects (rust/, web/, python/, go/, java/) side by side.
 EOF
   put "$d" config/settings.json <<'EOF'
 { "theme": "dark", "zoom": 1.0 }
@@ -446,4 +489,4 @@ EOF2
 }
 
 # Names accepted by `fixture`.
-FIXTURE_NAMES=(rust ts python go mixed large nested showcase)
+FIXTURE_NAMES=(rust ts python go java mixed large nested showcase)

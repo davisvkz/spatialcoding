@@ -360,6 +360,8 @@ fn is_executable(path: &Path) -> bool {
 pub fn server_for(path: &Path) -> Option<(ServerId, &'static str)> {
     let jsx = path.extension().is_some_and(|e| e == "jsx");
     Some(match CstLanguage::from_path(path)? {
+        // A grammar for the syntax tree and the highlighting only: no server.
+        CstLanguage::Java => return None,
         CstLanguage::Rust => (ServerId::Rust, "rust"),
         CstLanguage::TypeScript => (ServerId::TypeScript, "typescript"),
         CstLanguage::Tsx => (ServerId::TypeScript, "typescriptreact"),

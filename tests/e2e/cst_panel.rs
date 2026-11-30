@@ -153,6 +153,65 @@ fn cst_tab_follows_the_selection_to_typescript() {
     app.get_by_label("import_statement  L1");
 }
 
+/// The Java class of the manual fixture (`scripts/manual/fixtures.sh`,
+/// `fixture_java`), written into `fx`.
+fn write_java(fx: &Fixture) -> std::path::PathBuf {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/manual/fixtures.sh");
+    let status = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(r#"set -euo pipefail; source "$1"; fixture_java "$2""#)
+        .arg("bash")
+        .arg(&script)
+        .arg(fx.path("java"))
+        .status()
+        .expect("bash is required to write the Java fixture");
+    assert!(status.success(), "fixture_java failed");
+    fx.path("java/src/shop/Cart.java")
+}
+
+#[test]
+fn a_java_file_has_a_tree_and_its_role_table_decides_what_is_shown() {
+    let fx = fixture();
+    let cart = write_java(&fx);
+    assert!(cart.is_file());
+    let mut app = app_with(&fx);
+    select_and_open_cst(&mut app, &fx, "java/src/shop/Cart.java");
+
+    // The tree of the grammar that was added.
+    app.get_by_label("Cart.java");
+    app.get_by_label_contains("Java \u{b7}");
+    app.get_by_label("program  L1\u{2013}33");
+    app.get_by_label("package_declaration  L1");
+    app.get_by_label("class_declaration  L6\u{2013}33");
+
+    // The mapping lists the roles shown by default: the methods and the
+    // class are, the `if` and the `switch` are not.
+    app.get_by_label("method declaration");
+    app.get_by_label("class declaration");
+    assert!(app.query_by_label("if statement").is_none(), "hidden by the Java table");
+    assert!(app.query_by_label("switch expression").is_none());
+    {
+        use spatialcoding::analysis::cst::CstLanguage;
+        use spatialcoding::analysis::cst_style::{default_visible, role_of, Family};
+        assert!(!default_visible(CstLanguage::Java, "if_statement"));
+        assert_eq!(
+            role_of(CstLanguage::Java, "method_declaration").map(|role| (role.family, role.default_visible)),
+            Some((Family::Function, true))
+        );
+    }
+
+    // What the user sets still wins over the table.
+    let mut shown = app.app_state().settings.cst.style_for("if_statement");
+    assert!(!shown.visible);
+    shown.visible = true;
+    app.app_state_mut().settings.cst.type_styles.insert("if_statement".into(), shown);
+    app.run();
+    app.settle_syntax_trees();
+    app.run();
+    app.get_by_label("if statement");
+    assert!(app.query_by_label("switch expression").is_none(), "the other hidden type stays hidden");
+}
+
 #[test]
 fn unsupported_languages_say_so() {
     let fx = fixture();

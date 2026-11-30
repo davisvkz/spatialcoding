@@ -31,7 +31,8 @@ impl Family {
             CstLanguage::Rust => Family::Rust,
             CstLanguage::TypeScript | CstLanguage::Tsx | CstLanguage::JavaScript => Family::Ts,
             CstLanguage::Python => Family::Python,
-            CstLanguage::Go => Family::Go,
+            // Java's blocks and statements are named as the C family's are.
+            CstLanguage::Go | CstLanguage::Java => Family::Go,
         }
     }
 

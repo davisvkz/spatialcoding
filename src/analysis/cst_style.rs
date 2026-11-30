@@ -1,8 +1,13 @@
 //! How the CST is tinted on the canvas (`codecanvas/renderizacao/cst.md`):
 //! the role families and their colors (`DEFAULT_CST` of the reference), the
-//! kinds hidden by default and the per-type style (fill, border).
+//! the per-language role tables with their default-visible flag, and the
+//! per-type style (fill, border).
+
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
+
+use super::cst::CstLanguage;
 
 /// The families of the reference's `DEFAULT_CST`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,6 +30,27 @@ pub enum Family {
 }
 
 impl Family {
+    /// The name of the role, as the reference's table calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Function => "function",
+            Self::Class => "class",
+            Self::Variable => "variable",
+            Self::Conditional => "conditional",
+            Self::Loop => "loop",
+            Self::Switch => "switch",
+            Self::ErrorHandling => "errorHandling",
+            Self::Return => "return",
+            Self::Call => "call",
+            Self::Member => "member",
+            Self::Expression => "expression",
+            Self::Jsx => "jsx",
+            Self::Import => "import",
+            Self::Export => "export",
+            Self::Default => "default",
+        }
+    }
+
     pub fn color(self) -> [u8; 3] {
         let hex: u32 = match self {
             Self::Function => 0x3B82F6,
@@ -48,40 +74,47 @@ impl Family {
 }
 
 /// The family of a grammar node kind (tree-sitter kinds of every bundled
-/// grammar).
+/// grammar). The kinds named one by one come before the ones told by a part
+/// of their name, so `method_invocation` is a call and not a function, and
+/// `type_switch_statement` a switch and not a type.
 pub fn family_of(kind: &str) -> Family {
     let starts = |prefixes: &[&str]| prefixes.iter().any(|p| kind.starts_with(p));
-    if kind.contains("import") || matches!(kind, "use_declaration" | "package_clause") {
+    if kind.contains("import") || matches!(kind, "use_declaration" | "package_clause" | "package_declaration") {
         Family::Import
     } else if kind.contains("export") {
         Family::Export
     } else if kind.starts_with("jsx_") {
         Family::Jsx
-    } else if kind.contains("function") || kind.contains("method") || kind == "closure_expression" {
-        Family::Function
-    } else if starts(&["class", "interface", "struct", "trait", "type_", "enum", "impl_", "mod_", "decorated_", "abstract_"]) {
-        Family::Class
     } else if matches!(
         kind,
         "try_statement" | "catch_clause" | "finally_clause" | "throw_statement" | "try_expression" | "except_clause"
+            | "try_with_resources_statement" | "raise_statement"
     ) {
         Family::ErrorHandling
     } else if matches!(
         kind,
         "for_statement" | "for_in_statement" | "while_statement" | "do_statement" | "loop_expression"
-            | "for_expression" | "while_expression"
+            | "for_expression" | "while_expression" | "enhanced_for_statement"
     ) {
         Family::Loop
-    } else if matches!(kind, "switch_statement" | "switch_body" | "switch_case" | "match_expression" | "expression_switch_statement") {
+    } else if matches!(
+        kind,
+        "switch_statement" | "switch_body" | "switch_case" | "match_expression" | "expression_switch_statement"
+            | "type_switch_statement" | "select_statement" | "match_statement" | "switch_expression" | "switch_block"
+    ) {
         Family::Switch
-    } else if matches!(kind, "if_statement" | "if_expression" | "else_clause" | "ternary_expression") {
+    } else if matches!(kind, "if_statement" | "if_expression" | "else_clause" | "elif_clause" | "ternary_expression") {
         Family::Conditional
     } else if kind == "return_statement" || kind == "return_expression" {
         Family::Return
-    } else if matches!(kind, "call_expression" | "new_expression" | "macro_invocation" | "call") {
+    } else if matches!(kind, "call_expression" | "new_expression" | "macro_invocation" | "call" | "method_invocation" | "object_creation_expression") {
         Family::Call
-    } else if matches!(kind, "member_expression" | "field_expression" | "subscript_expression" | "attribute") {
+    } else if matches!(kind, "member_expression" | "field_expression" | "subscript_expression" | "attribute" | "field_access" | "selector_expression") {
         Family::Member
+    } else if kind.contains("function") || kind.contains("method") || kind == "closure_expression" {
+        Family::Function
+    } else if starts(&["class", "interface", "struct", "trait", "type_", "enum", "impl_", "mod_", "decorated_", "abstract_"]) {
+        Family::Class
     } else if kind.contains("declaration")
         || kind.contains("assignment")
         || matches!(kind, "const_item" | "static_item" | "property_signature" | "public_field_definition")
@@ -94,9 +127,82 @@ pub fn family_of(kind: &str) -> Family {
     }
 }
 
-/// Kinds the reference hides by default (only a left border, no fill).
+/// The kinds of a language that are not shown by default: its conditionals
+/// and its switches, which the reference draws with a left border only. The
+/// reference hides `if_statement`, `else_clause` and `switch_statement`; each
+/// language lists what it calls those.
+pub fn hidden_kinds(language: CstLanguage) -> &'static [&'static str] {
+    match language {
+        CstLanguage::Rust => &["if_expression", "else_clause", "match_expression"],
+        CstLanguage::TypeScript | CstLanguage::Tsx | CstLanguage::JavaScript => &["if_statement", "else_clause", "switch_statement"],
+        CstLanguage::Python => &["if_statement", "elif_clause", "else_clause", "match_statement"],
+        CstLanguage::Go => &["if_statement", "expression_switch_statement", "type_switch_statement"],
+        CstLanguage::Java => &["if_statement", "switch_expression"],
+    }
+}
+
+/// One row of a language's role table: a role, whether it is shown by
+/// default, and the node kinds of the grammar that have it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Role {
+    pub family: Family,
+    pub default_visible: bool,
+    /// Sorted.
+    pub kinds: Vec<String>,
+}
+
+/// The role table of a language: every named node kind of its grammar, under
+/// its role, with the flag that says whether the Symbol Mapping and the tint
+/// show it before the user changes anything. A family has two rows when some
+/// of its kinds are hidden (`conditional`: `if_statement` is, a ternary is
+/// not). The table is built once from the grammar itself, so a kind the
+/// grammar gains is in it.
+pub fn roles(language: CstLanguage) -> &'static [Role] {
+    static TABLES: OnceLock<Vec<Vec<Role>>> = OnceLock::new();
+    let tables = TABLES.get_or_init(|| CstLanguage::ALL.iter().map(|language| build_roles(*language)).collect());
+    let at = CstLanguage::ALL.iter().position(|known| *known == language).unwrap_or(0);
+    &tables[at]
+}
+
+fn build_roles(language: CstLanguage) -> Vec<Role> {
+    let grammar = language.grammar();
+    let hidden = hidden_kinds(language);
+    let mut roles: Vec<Role> = Vec::new();
+    for id in 0..grammar.node_kind_count() as u16 {
+        if !grammar.node_kind_is_named(id) || !grammar.node_kind_is_visible(id) {
+            continue;
+        }
+        let Some(kind) = grammar.node_kind_for_id(id) else { continue };
+        let (family, default_visible) = (family_of(kind), !hidden.contains(&kind));
+        match roles.iter_mut().find(|role| role.family == family && role.default_visible == default_visible) {
+            Some(role) if !role.kinds.iter().any(|known| known == kind) => role.kinds.push(kind.to_owned()),
+            Some(_) => {}
+            None => roles.push(Role { family, default_visible, kinds: vec![kind.to_owned()] }),
+        }
+    }
+    for role in &mut roles {
+        role.kinds.sort_unstable();
+    }
+    roles.sort_by_key(|role| (role.family.name(), !role.default_visible));
+    roles
+}
+
+/// The row of `language`'s table that `kind` is in.
+pub fn role_of(language: CstLanguage, kind: &str) -> Option<&'static Role> {
+    roles(language).iter().find(|role| role.kinds.binary_search_by(|known| known.as_str().cmp(kind)).is_ok())
+}
+
+/// Whether `kind` is shown by default in `language`. A kind the grammar does
+/// not have is shown.
+pub fn default_visible(language: CstLanguage, kind: &str) -> bool {
+    role_of(language, kind).is_none_or(|role| role.default_visible)
+}
+
+/// Whether a kind is hidden by default, whatever the language: the styles
+/// are kept by kind, and a kind two grammars share has the same flag in both
+/// (a test holds the tables to that).
 pub fn hidden_by_default(kind: &str) -> bool {
-    matches!(kind, "if_statement" | "else_clause" | "switch_statement" | "if_expression" | "match_expression")
+    CstLanguage::ALL.iter().any(|language| hidden_kinds(*language).contains(&kind))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -256,6 +362,73 @@ mod tests {
         for (kind, family) in cases {
             assert_eq!(family_of(kind), family, "{kind}");
         }
+    }
+
+    #[test]
+    fn every_language_has_a_role_table_that_covers_its_grammar_and_decides_the_defaults() {
+        for language in CstLanguage::ALL {
+            let table = roles(language);
+            assert!(table.len() >= 8, "{}: {} roles", language.name(), table.len());
+            // Every kind is in one row only.
+            let mut seen = std::collections::HashSet::new();
+            for role in table {
+                assert!(!role.kinds.is_empty());
+                for kind in &role.kinds {
+                    assert!(seen.insert(kind.as_str()), "{}: {kind} is in two roles", language.name());
+                    // The row is what the style of the kind starts from.
+                    assert_eq!(role_of(language, kind), Some(role));
+                    assert_eq!(default_visible(language, kind), role.default_visible);
+                    assert_eq!(CstTypeStyle::default_for(kind).visible, role.default_visible, "{}: {kind}", language.name());
+                    assert_eq!(family_of(kind), role.family);
+                }
+            }
+            // What is hidden is listed for the language, exists in its
+            // grammar, and is a conditional or a switch.
+            let hidden: Vec<&str> = table.iter().filter(|role| !role.default_visible).flat_map(|role| role.kinds.iter().map(String::as_str)).collect();
+            let mut listed = hidden_kinds(language).to_vec();
+            listed.sort_unstable();
+            let mut found = hidden.clone();
+            found.sort_unstable();
+            assert_eq!(found, listed, "{}", language.name());
+            assert!(table.iter().filter(|role| !role.default_visible).all(|role| matches!(role.family, Family::Conditional | Family::Switch)));
+            // The functions and the classes of every language are shown.
+            for family in [Family::Function, Family::Class] {
+                assert!(table.iter().any(|role| role.family == family && role.default_visible), "{}: {family:?}", language.name());
+            }
+        }
+        // The same kind is not shown in one grammar and hidden in another.
+        for kind in CstLanguage::ALL.iter().flat_map(|language| hidden_kinds(*language)) {
+            for language in CstLanguage::ALL {
+                assert!(role_of(language, kind).is_none_or(|role| !role.default_visible), "{kind} in {}", language.name());
+            }
+        }
+        // A ternary is a conditional that is shown; a kind no grammar has is shown.
+        assert!(default_visible(CstLanguage::TypeScript, "ternary_expression"));
+        assert!(default_visible(CstLanguage::Rust, "no_such_kind"));
+        assert_eq!(Family::ErrorHandling.name(), "errorHandling");
+    }
+
+    #[test]
+    fn java_kinds_land_in_their_roles() {
+        let cases = [
+            ("method_declaration", Family::Function),
+            ("class_declaration", Family::Class),
+            ("import_declaration", Family::Import),
+            ("package_declaration", Family::Import),
+            ("enhanced_for_statement", Family::Loop),
+            ("try_with_resources_statement", Family::ErrorHandling),
+            ("method_invocation", Family::Call),
+            ("field_access", Family::Member),
+            ("local_variable_declaration", Family::Variable),
+            ("switch_expression", Family::Switch),
+        ];
+        for (kind, family) in cases {
+            let role = role_of(CstLanguage::Java, kind).unwrap_or_else(|| panic!("{kind} is not a kind of the Java grammar"));
+            assert_eq!(role.family, family, "{kind}");
+        }
+        assert!(!default_visible(CstLanguage::Java, "if_statement"));
+        assert!(!default_visible(CstLanguage::Java, "switch_expression"));
+        assert!(default_visible(CstLanguage::Java, "method_declaration"));
     }
 
     #[test]
