@@ -788,6 +788,7 @@ pub fn rebuild_edges(state: &mut AppState) {
 /// every frame.
 pub fn poll_lsp(state: &mut AppState) {
     crate::analysis::lsp::environment::sync_enabled(state.settings.lsp.load_project_env);
+    state.deps.set_hold_until_ready(state.settings.lsp.wait_for_indexing);
     for (server, result) in state.lsp.installer.take_finished() {
         match result {
             Ok(()) => {

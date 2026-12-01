@@ -44,6 +44,8 @@ fn no_edge_is_dropped_and_drawn_again_while_rust_analyzer_indexes() {
     let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     let mut harness = app();
     harness.app_state_mut().lsp.manager = LspManager::default();
+    // The edges as they arrive while the server indexes are what is measured.
+    harness.app_state_mut().settings.lsp.wait_for_indexing = false;
     harness.state_mut().open_folder(root);
     harness.run();
     let opened = spatialcoding::workspace::open_all_files(harness.app_state_mut()).len();

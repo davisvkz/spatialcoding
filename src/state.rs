@@ -384,6 +384,10 @@ pub struct LspSettings {
     /// Start servers with the project's environment (login shell, direnv)
     /// instead of the app's own; see `analysis::lsp::environment`.
     pub load_project_env: bool,
+    /// Show a language server's dependency edges only once it has finished
+    /// indexing, or answered about every open file (Edges tab, Wait for
+    /// indexing); see `DependencyIndexer::set_hold_until_ready`.
+    pub wait_for_indexing: bool,
 }
 
 impl Default for LspSettings {
@@ -399,6 +403,7 @@ impl Default for LspSettings {
             reveal_through_collapse: false,
             out_of_view: false,
             load_project_env: true,
+            wait_for_indexing: true,
         }
     }
 }

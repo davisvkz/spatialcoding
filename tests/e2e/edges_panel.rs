@@ -459,3 +459,35 @@ fn the_relations_between_constructs_follow_the_open_files_and_their_edges() {
     app.settle_edges();
     assert!(app.app_state().relations.is_empty());
 }
+
+/// Wait for indexing (on by default): a language server's edges stay off the
+/// canvas while it answers about the open files and come in at once when it
+/// has answered every one; the import found from the syntax shows at once.
+#[test]
+fn language_server_edges_wait_until_the_server_has_answered_every_open_file() {
+    use spatialcoding::analysis::dependencies::LinkEvidence;
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    assert!(app.app_state().settings.lsp.wait_for_indexing, "on by default");
+    let count = |app: &App, evidence: LinkEvidence| app.app_state().edge_store.all_edges().filter(|e| e.evidence == evidence).count();
+    spatialcoding::workspace::open_files(app.app_state_mut(), &[fx.path("web/app.ts"), fx.path("web/a.ts")]);
+    app.step();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut waited = 0;
+    while app.app_state().deps.is_waiting() {
+        assert!(std::time::Instant::now() < deadline, "the fake server never finished");
+        assert_eq!(count(&app, LinkEvidence::LanguageServer), 0, "no server edge before it is done");
+        waited += 1;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.step();
+    }
+    assert!(waited > 0, "the server was asked something");
+    assert_eq!(count(&app, LinkEvidence::LocalSyntax), 1, "the import is drawn while the server works");
+    app.settle_edges();
+    assert!(count(&app, LinkEvidence::LanguageServer) > 0, "the server's edges come in once it is done");
+
+    // The switch, in the Edges tab.
+    app.app_state_mut().right_panel = Some(RightPanel::DependencyEdges);
+    app.run();
+    assert_eq!(app.get_by_label("Wait for indexing").toggled(), Some(Toggled::True));
+}

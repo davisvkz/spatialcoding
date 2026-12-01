@@ -10,7 +10,7 @@
 //! incomplete; such files are asked again once the server is ready.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -21,6 +21,11 @@ use crate::analysis::lsp::{Location, LspSymbol, Position, ServerId, server_for};
 
 /// Requests of the indexer waiting on one server at a time.
 pub const MAX_IN_FLIGHT: usize = 4;
+
+/// How long a server must stay Ready, without going back to indexing, for
+/// its indexing to count as finished. rust-analyzer turns Ready and busy
+/// again several times while it loads a workspace.
+pub const READY_SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
 
 struct SymbolEntry {
     symbol: LspSymbol,
@@ -93,6 +98,8 @@ pub struct ServerProgress {
     pub status: Option<ServerStatus>,
     /// Why the symbols of a file could not be read (a missing server).
     pub error: Option<String>,
+    /// Its edges are held until it finishes indexing (see `set_hold_until_ready`).
+    pub held: bool,
 }
 
 /// An exact definition or reference name from LSP, with UTF-16 converted to
@@ -122,6 +129,13 @@ pub struct DependencyIndexer {
     /// Grows when what is known of the uses of a symbol changes, in an open
     /// file or not, for whoever reads past the open files.
     answers: u64,
+    /// A server's edges stay off the canvas until it is in `ready`.
+    hold_until_ready: bool,
+    /// The servers whose edges are released: they finished indexing, or a
+    /// full pass over their files, since this folder was opened.
+    ready: HashSet<ServerId>,
+    /// Since when each server not yet released has been Ready without a break.
+    ready_since: HashMap<ServerId, std::time::Instant>,
 }
 
 /// What the servers said of one symbol whose uses go past the open files.
@@ -151,6 +165,7 @@ impl DependencyIndexer {
             *self = Self {
                 root: Some(root.to_path_buf()),
                 workspace_index: self.workspace_index.clone(),
+                hold_until_ready: self.hold_until_ready,
                 ..Self::default()
             };
         }
@@ -429,6 +444,55 @@ impl DependencyIndexer {
             self.ask_again(&path);
         }
         self.pump(manager);
+        self.release_finished(manager, &root);
+    }
+
+    /// Holds a server's edges off the canvas until it has finished indexing:
+    /// Ready for [`READY_SETTLE`] without a break, or every one of its files
+    /// answered (`hold_until_ready`, the Wait for indexing setting). Answers
+    /// given while it indexes may be incomplete. Edges found by reading the
+    /// syntax are never held, and a released server is not held again.
+    pub fn set_hold_until_ready(&mut self, on: bool) {
+        if self.hold_until_ready != on {
+            self.hold_until_ready = on;
+            self.changed = true;
+        }
+    }
+
+    /// Releases the servers that have just finished indexing (Ready for
+    /// [`READY_SETTLE`] without a break) or a full pass over their files;
+    /// with the hold on, their edges come in now. A released server stays
+    /// released when it goes back to work.
+    fn release_finished(&mut self, manager: &LspManager, root: &Path) {
+        let now = std::time::Instant::now();
+        let servers: HashSet<ServerId> = self.files.values().map(|entry| entry.server).collect();
+        for server in servers {
+            if self.ready.contains(&server) {
+                continue;
+            }
+            let status = manager.status(server, root);
+            let files = self.files.values().filter(|entry| entry.server == server);
+            let pending = self.queue.iter().chain(self.in_flight.values()).any(|job| {
+                self.files.get(job.file().0).is_some_and(|entry| entry.server == server)
+            });
+            let finished = finished_pass(status.clone(), files, pending);
+            let mut since = self.ready_since.get(&server).copied();
+            if release_due(status, &mut since, finished, now) {
+                self.ready.insert(server);
+                self.ready_since.remove(&server);
+                self.changed |= self.hold_until_ready;
+            } else {
+                match since {
+                    Some(since) => self.ready_since.insert(server, since),
+                    None => self.ready_since.remove(&server),
+                };
+            }
+        }
+    }
+
+    /// Whether `server`'s edges are on the canvas now.
+    fn shows(&self, server: ServerId) -> bool {
+        !self.hold_until_ready || self.ready.contains(&server)
     }
 
     /// Asks `path` again for its symbols and their uses, once, without
@@ -575,7 +639,7 @@ impl DependencyIndexer {
         let mut out: Vec<_> = self.local.links.iter().filter(|l| open.get(&l.source).is_some() && open.get(&l.target).is_some()).cloned().collect();
         for (target, entry) in targets {
             let Some(Ok(symbols)) = &entry.symbols else { continue };
-            if !open.contains_path(target) {
+            if !open.contains_path(target) || !self.shows(entry.server) {
                 continue;
             }
             for symbol in symbols {
@@ -667,6 +731,7 @@ impl DependencyIndexer {
                         done: 0,
                         status,
                         error: None,
+                        held: !self.shows(entry.server),
                     });
                     out.len() - 1
                 }
@@ -739,6 +804,26 @@ fn is_open_target(paths: &OpenFilePaths, path: &Path) -> bool {
 
 fn is_open_reference(paths: &OpenFilePaths, target: &Path, location: &Location) -> bool {
     paths.get(&location.path).is_some_and(|source| source != target)
+}
+
+/// Whether a server with `status` has finished a full pass over `files`
+/// (all of its files): it is ready, every file is answered with nothing
+/// outdated, none waits to be asked again, and no request of it is `pending`.
+fn finished_pass<'a>(status: Option<ServerStatus>, mut files: impl Iterator<Item = &'a FileEntry>, pending: bool) -> bool {
+    status == Some(ServerStatus::Ready) && !pending && files.all(|entry| entry.answered() && !(entry.stale && !entry.retried))
+}
+
+/// Whether a server with `status` is done enough for its edges to show: it
+/// has been Ready since `since` for [`READY_SETTLE`], or it has `finished` a
+/// full pass. `since` follows the status: set when it turns Ready, cleared
+/// when it is anything else.
+fn release_due(status: Option<ServerStatus>, since: &mut Option<std::time::Instant>, finished: bool, now: std::time::Instant) -> bool {
+    if status != Some(ServerStatus::Ready) {
+        *since = None;
+        return false;
+    }
+    let since = *since.get_or_insert(now);
+    finished || now.duration_since(since) >= READY_SETTLE
 }
 
 /// What the canvas draws of `target`'s symbols: for each symbol with uses in
@@ -1010,6 +1095,64 @@ mod tests {
         assert!(!indexer.take_changed(), "nor is a failed symbols request");
         assert_eq!(indexer.links(&open).len(), 2);
         assert!(indexer.files[&target].answered());
+    }
+
+    #[test]
+    fn a_server_is_released_once_it_stays_ready_or_has_answered_everything() {
+        let t0 = std::time::Instant::now();
+        let at = |secs: f64| t0 + std::time::Duration::from_secs_f64(secs);
+        let ready = || Some(ServerStatus::Ready);
+        let mut since = None;
+        assert!(!release_due(Some(ServerStatus::Indexing), &mut since, false, at(0.0)));
+        assert!(!release_due(ready(), &mut since, false, at(1.0)), "just turned Ready");
+        assert!(!release_due(ready(), &mut since, false, at(3.5)), "2.5 s Ready");
+        assert!(!release_due(Some(ServerStatus::Indexing), &mut since, false, at(3.9)), "busy again");
+        assert_eq!(since, None, "the count starts over");
+        assert!(!release_due(ready(), &mut since, false, at(4.0)));
+        assert!(release_due(ready(), &mut since, false, at(7.0)), "3 s Ready without a break");
+        let mut since = None;
+        assert!(release_due(ready(), &mut since, true, at(0.0)), "a finished pass needs no wait");
+        assert!(!release_due(Some(ServerStatus::Starting), &mut since, true, at(0.0)));
+    }
+
+    #[test]
+    fn a_pass_is_finished_when_the_server_is_ready_and_every_file_is_answered() {
+        let entry = |symbols: Option<Result<Vec<SymbolEntry>, String>>, stale, retried| FileEntry {
+            hash: 0, server: ServerId::Rust, language_id: "rust", text: String::new(), symbols, stale, retried,
+        };
+        let answered = || entry(Some(Ok(vec![])), false, false);
+        let ready = Some(ServerStatus::Ready);
+        assert!(finished_pass(ready.clone(), [answered(), answered()].iter(), false));
+        assert!(!finished_pass(Some(ServerStatus::Indexing), [answered()].iter(), false), "still indexing");
+        assert!(!finished_pass(ready.clone(), [answered()].iter(), true), "a request on its way");
+        assert!(!finished_pass(ready.clone(), [answered(), entry(None, false, false)].iter(), false), "a file not answered");
+        assert!(!finished_pass(ready.clone(), [entry(Some(Ok(vec![])), true, false)].iter(), false), "an answer to ask again");
+        assert!(finished_pass(ready, [entry(Some(Ok(vec![])), true, true)].iter(), false), "asked again already");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn language_server_edges_wait_until_their_server_is_released() {
+        let (_dir, mut indexer, manager, target, source) = indexer_with_two_calls();
+        let open = OpenFiles::new([(target.as_path(), TARGET), (source.as_path(), SOURCE)]);
+        assert_eq!(indexer.links(&open).len(), 2, "not held: the edges show as they come");
+
+        indexer.set_hold_until_ready(true);
+        assert!(indexer.take_changed(), "holding takes the edges off");
+        assert!(indexer.links(&open).is_empty(), "the server is not released");
+        assert!(indexer.progress(&manager).iter().all(|p| p.held));
+        indexer.set_hold_until_ready(true);
+        assert!(!indexer.take_changed(), "the same setting again changes nothing");
+
+        indexer.ready.insert(ServerId::Rust);
+        assert_eq!(indexer.links(&open).len(), 2, "a finished server's edges show");
+        indexer.ask_again(&target);
+        assert_eq!(indexer.links(&open).len(), 2, "and are not held again");
+
+        indexer.ready.clear();
+        indexer.set_hold_until_ready(false);
+        assert!(indexer.take_changed(), "letting go brings them back");
+        assert_eq!(indexer.links(&open).len(), 2);
     }
 
     #[test]

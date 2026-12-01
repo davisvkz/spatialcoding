@@ -32,6 +32,9 @@ pub fn progress_line(p: &ServerProgress) -> (String, bool) {
         }
         Some(ServerStatus::Ready) => format!("{name}: {counts}"),
     };
+    if p.held {
+        return (format!("{text} \u{b7} edges when done"), false);
+    }
     (text, false)
 }
 
@@ -243,6 +246,11 @@ pub fn draw_edges_panel(ui: &mut egui::Ui, state: &mut AppState) {
         });
 
     section(ui, "Analysis (language servers)", |ui| {
+        switch(ui, &mut state.settings.lsp.wait_for_indexing, "Wait for indexing").on_hover_text(
+            "Show a language server's dependency edges only once it has finished indexing the project \
+             (Ready for a few seconds) or answered about every open file, instead of a few at a time from \
+             answers given while it indexes. Edges found from the imports show at once.",
+        );
         let progress = state.deps.progress(&state.lsp.manager);
         if progress.is_empty() {
             ui.weak("Open source files to find their dependencies.");
@@ -451,6 +459,7 @@ mod tests {
             done,
             status,
             error: error.map(str::to_string),
+            held: false,
         }
     }
 
@@ -481,5 +490,14 @@ mod tests {
             )),
             (format!("{name}: not found"), true)
         );
+    }
+
+    #[test]
+    fn a_held_server_says_its_edges_come_when_it_is_done() {
+        let name = ServerId::Rust.name();
+        let held = ServerProgress { held: true, ..progress(1, Some(ServerStatus::Indexing), None) };
+        assert_eq!(progress_line(&held), (format!("{name}: indexing\u{2026} 1/3 files \u{b7} edges when done"), false));
+        let failed = ServerProgress { held: true, ..progress(0, None, Some("not found")) };
+        assert_eq!(progress_line(&failed), (format!("{name}: not found"), true), "an error says only the error");
     }
 }
