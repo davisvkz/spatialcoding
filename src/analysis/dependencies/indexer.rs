@@ -30,6 +30,9 @@ struct SymbolEntry {
     /// End of the symbol name (selection_range.end), for inline highlight.
     name_end: Position,
     references: Option<Vec<Location>>,
+    /// `references` are from an earlier pass and are being asked again:
+    /// they keep drawing until the new answer replaces them (decision-93).
+    outdated: bool,
 }
 
 struct FileEntry {
@@ -50,8 +53,13 @@ impl FileEntry {
         match &self.symbols {
             None => false,
             Some(Err(_)) => true,
-            Some(Ok(symbols)) => symbols.iter().all(|s| s.references.is_some()),
+            Some(Ok(symbols)) => symbols.iter().all(|s| s.references.is_some() && !s.outdated),
         }
+    }
+
+    /// Whether some symbol's references are from an earlier pass.
+    fn has_outdated(&self) -> bool {
+        matches!(&self.symbols, Some(Ok(symbols)) if symbols.iter().any(|s| s.outdated))
     }
 
     fn symbols(&self) -> &[SymbolEntry] {
@@ -300,7 +308,7 @@ impl DependencyIndexer {
             }
             match (&job, response) {
                 (Job::Symbols { path, hash }, LspResponse::Symbols(Ok(symbols))) => {
-                    let picked: Vec<SymbolEntry> = pick_symbols(&symbols)
+                    let mut picked: Vec<SymbolEntry> = pick_symbols(&symbols)
                         .into_iter()
                         .map(|s| SymbolEntry {
                             symbol: s.clone(),
@@ -309,8 +317,19 @@ impl DependencyIndexer {
                             position: s.selection_range.start,
                             name_end: s.selection_range.end,
                             references: None,
+                            outdated: false,
                         })
                         .collect();
+                    // Asked again: each symbol keeps the references of the
+                    // symbol at the same place until its new answer arrives.
+                    let before = visible(&self.open_paths, path, entry.symbols());
+                    for symbol in &mut picked {
+                        if let Some(old) = entry.symbols().iter().find(|old| old.position == symbol.position && old.references.is_some()) {
+                            symbol.references = old.references.clone();
+                            symbol.outdated = true;
+                        }
+                    }
+                    let after = visible(&self.open_paths, path, &picked);
                     for index in 0..picked.len() {
                         self.queue.push_back(Job::References {
                             path: path.clone(),
@@ -320,9 +339,23 @@ impl DependencyIndexer {
                     }
                     source_labels_changed = !entry.symbols().iter().map(label_span)
                         .eq(picked.iter().map(label_span));
-                    self.changed |= has_open_references(&self.open_paths, path, entry.symbols());
-                    self.answers += u64::from(entry.symbols().iter().any(|symbol| symbol.references.is_some()));
+                    self.changed |= before != after;
+                    // What is known of the uses changes only if a symbol that had
+                    // them is gone; the others keep theirs until answered.
+                    let forgotten = entry
+                        .symbols()
+                        .iter()
+                        .any(|old| old.references.is_some() && !picked.iter().any(|new| new.position == old.position));
+                    self.answers += u64::from(forgotten);
                     entry.symbols = Some(Ok(picked));
+                }
+                (Job::Symbols { .. }, LspResponse::Symbols(Err(err))) if entry.has_outdated() => {
+                    // A failed retry is no evidence that the uses are gone:
+                    // what was known stays, and counts as the answer.
+                    tracing::debug!(path = %path.display(), error = %err, "symbols failed on a retry; keeping the earlier answer");
+                    if let Some(Ok(symbols)) = &mut entry.symbols {
+                        symbols.iter_mut().for_each(|symbol| symbol.outdated = false);
+                    }
                 }
                 (Job::Symbols { .. }, LspResponse::Symbols(Err(err))) => {
                     source_labels_changed = !entry.symbols().is_empty();
@@ -334,10 +367,18 @@ impl DependencyIndexer {
                     if let Some(Ok(symbols)) = &mut entry.symbols
                         && let Some(symbol) = symbols.get_mut(*index)
                     {
-                        let mut references = result.unwrap_or_else(|err| {
-                            tracing::debug!(path = %path.display(), error = %err, "references failed");
-                            Vec::new()
-                        });
+                        let mut references = match result {
+                            Ok(references) => references,
+                            // A failed retry keeps what the earlier pass found.
+                            Err(err) if symbol.outdated => {
+                                tracing::debug!(path = %path.display(), error = %err, "references failed on a retry; keeping the earlier answer");
+                                symbol.references.clone().unwrap_or_default()
+                            }
+                            Err(err) => {
+                                tracing::debug!(path = %path.display(), error = %err, "references failed");
+                                Vec::new()
+                            }
+                        };
                         references.sort_unstable();
                         if is_open_target(&self.open_paths, path) {
                             let is_cross_file = |location: &&Location| {
@@ -353,6 +394,7 @@ impl DependencyIndexer {
                         let known = symbol.references.as_deref().unwrap_or_default();
                         self.answers += u64::from(known != references.as_slice());
                         symbol.references = Some(references);
+                        symbol.outdated = false;
                     }
                 }
                 _ => {}
@@ -371,7 +413,7 @@ impl DependencyIndexer {
         let Some(root) = self.root.clone() else {
             return;
         };
-        let mut cleared = Vec::new();
+        let mut again = Vec::new();
         for (path, entry) in &mut self.files {
             if !entry.stale || entry.retried || !entry.answered() {
                 continue;
@@ -380,23 +422,30 @@ impl DependencyIndexer {
             if matches!(status, Some(ServerStatus::Failed(_)) | None) {
                 entry.stale = false;
             } else if status == Some(ServerStatus::Ready) {
-                entry.stale = false;
-                entry.retried = true;
-                self.changed |= has_open_references(&self.open_paths, path, entry.symbols());
-                if !entry.symbols().is_empty() {
-                    cleared.push(path.clone());
-                }
-                entry.symbols = None;
-                self.queue.push_back(Job::Symbols {
-                    path: path.clone(),
-                    hash: entry.hash,
-                });
+                again.push(path.clone());
             }
         }
-        if !self.changed {
-            self.changed = cleared.iter().any(|path| self.is_reference_source(path));
+        for path in again {
+            self.ask_again(&path);
         }
         self.pump(manager);
+    }
+
+    /// Asks `path` again for its symbols and their uses, once, without
+    /// forgetting what is known: its references are marked outdated and keep
+    /// drawing until the new answers replace them, so nothing on the canvas
+    /// changes now (decision-93).
+    fn ask_again(&mut self, path: &Path) {
+        let Some(entry) = self.files.get_mut(path) else { return };
+        entry.stale = false;
+        entry.retried = true;
+        if let Some(Ok(symbols)) = &mut entry.symbols {
+            for symbol in symbols.iter_mut().filter(|symbol| symbol.references.is_some()) {
+                symbol.outdated = true;
+            }
+        }
+        let hash = entry.hash;
+        self.queue.push_back(Job::Symbols { path: path.to_path_buf(), hash });
     }
 
     // A file's symbols also provide the source label for edges produced by
@@ -692,6 +741,24 @@ fn is_open_reference(paths: &OpenFilePaths, target: &Path, location: &Location) 
     paths.get(&location.path).is_some_and(|source| source != target)
 }
 
+/// What the canvas draws of `target`'s symbols: for each symbol with uses in
+/// other open files, its label, place and those uses. Two answers that give
+/// the same list draw the same edges.
+fn visible<'a>(paths: &OpenFilePaths, target: &Path, symbols: &'a [SymbolEntry]) -> Vec<(&'a str, LineSpan, Position, Position, Vec<&'a Location>)> {
+    if !is_open_target(paths, target) {
+        return Vec::new();
+    }
+    let mut out: Vec<_> = symbols
+        .iter()
+        .filter_map(|symbol| {
+            let uses: Vec<&Location> = symbol.references.iter().flatten().filter(|location| is_open_reference(paths, target, location)).collect();
+            (!uses.is_empty()).then_some((symbol.label.as_str(), symbol.definition, symbol.position, symbol.name_end, uses))
+        })
+        .collect();
+    out.sort_by_key(|symbol| (symbol.2.line, symbol.2.character));
+    out
+}
+
 fn has_open_references(paths: &OpenFilePaths, target: &Path, symbols: &[SymbolEntry]) -> bool {
     is_open_target(paths, target)
         && symbols.iter().flat_map(|symbol| symbol.references.iter().flatten())
@@ -860,6 +927,91 @@ mod tests {
         assert_eq!(indexer.links(&OpenFiles::new(files))[0].source_label.as_deref(), Some("fn"));
     }
 
+    /// `a.rs` defines `a`, which `b.rs` calls on its two lines.
+    #[cfg(unix)]
+    fn indexer_with_two_calls() -> (tempfile::TempDir, DependencyIndexer, LspManager, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (target, source) = (root.join("a.rs"), root.join("b.rs"));
+        std::fs::write(&target, TARGET).unwrap();
+        std::fs::write(&source, SOURCE).unwrap();
+        let mut manager = failing_manager();
+        let mut indexer = DependencyIndexer::default();
+        indexer.rebuild(&mut manager, &root, &[(target.as_path(), TARGET), (source.as_path(), SOURCE)]);
+        let hash = hash_text(TARGET);
+        answer(&mut indexer, &mut manager, Job::Symbols { path: target.clone(), hash }, LspResponse::Symbols(Ok(vec![function("a")])));
+        answer(&mut indexer, &mut manager, Job::References { path: target.clone(), hash, index: 0 }, calls(&source, 2));
+        assert!(indexer.take_changed());
+        (dir, indexer, manager, target, source)
+    }
+
+    const TARGET: &str = "fn a() {}";
+    const SOURCE: &str = "fn b() { a(); }\nfn c() { a(); }";
+
+    /// The first `lines` calls of `a` in `source`.
+    fn calls(source: &Path, lines: usize) -> LspResponse {
+        use crate::analysis::lsp::Range;
+        let at = |line, character| Position { line, character };
+        LspResponse::References(Ok((0..lines)
+            .map(|line| Location { path: source.to_path_buf(), range: Range { start: at(line, 9), end: at(line, 10) } })
+            .collect()))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn asking_again_keeps_the_edges_until_the_new_references_arrive() {
+        let (_dir, mut indexer, mut manager, target, source) = indexer_with_two_calls();
+        let open = OpenFiles::new([(target.as_path(), TARGET), (source.as_path(), SOURCE)]);
+        let links = |indexer: &DependencyIndexer| indexer.links(&open).iter().map(|l| (l.source.clone(), l.usage)).collect::<Vec<_>>();
+        let drawn = links(&indexer);
+        assert_eq!(drawn.len(), 2);
+        let hash = hash_text(TARGET);
+
+        indexer.ask_again(&target);
+        assert!(!indexer.take_changed(), "asking again changes nothing on the canvas");
+        assert_eq!(links(&indexer), drawn, "the known uses keep drawing");
+        assert!(!indexer.files[&target].answered(), "but the file is not done until it is answered again");
+        answer(&mut indexer, &mut manager, Job::Symbols { path: target.clone(), hash }, LspResponse::Symbols(Ok(vec![function("a")])));
+        assert!(!indexer.take_changed(), "the same symbols take over the old uses");
+        assert_eq!(links(&indexer), drawn);
+        assert!(!indexer.files[&target].answered());
+        answer(&mut indexer, &mut manager, Job::References { path: target.clone(), hash, index: 0 }, calls(&source, 2));
+        assert!(!indexer.take_changed(), "the same uses again");
+        assert!(indexer.files[&target].answered());
+
+        indexer.ask_again(&target);
+        answer(&mut indexer, &mut manager, Job::Symbols { path: target.clone(), hash }, LspResponse::Symbols(Ok(vec![function("a")])));
+        answer(&mut indexer, &mut manager, Job::References { path: target.clone(), hash, index: 0 }, calls(&source, 1));
+        assert!(indexer.take_changed(), "one use fewer is a change");
+        assert_eq!(links(&indexer).len(), 1);
+
+        indexer.ask_again(&target);
+        answer(&mut indexer, &mut manager, Job::Symbols { path: target.clone(), hash }, LspResponse::Symbols(Ok(vec![])));
+        assert!(indexer.take_changed(), "a symbol that is gone takes its uses with it");
+        assert!(links(&indexer).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_answer_keeps_the_references_it_was_asked_to_refresh() {
+        let (_dir, mut indexer, mut manager, target, source) = indexer_with_two_calls();
+        let open = OpenFiles::new([(target.as_path(), TARGET), (source.as_path(), SOURCE)]);
+        let hash = hash_text(TARGET);
+
+        indexer.ask_again(&target);
+        answer(&mut indexer, &mut manager, Job::Symbols { path: target.clone(), hash }, LspResponse::Symbols(Ok(vec![function("a")])));
+        answer(&mut indexer, &mut manager, Job::References { path: target.clone(), hash, index: 0 }, LspResponse::References(Err("content modified".into())));
+        assert!(!indexer.take_changed(), "a failed references request is no news");
+        assert_eq!(indexer.links(&open).len(), 2);
+        assert!(indexer.files[&target].answered(), "the file still settles");
+
+        indexer.ask_again(&target);
+        answer(&mut indexer, &mut manager, Job::Symbols { path: target.clone(), hash }, LspResponse::Symbols(Err("server busy".into())));
+        assert!(!indexer.take_changed(), "nor is a failed symbols request");
+        assert_eq!(indexer.links(&open).len(), 2);
+        assert!(indexer.files[&target].answered());
+    }
+
     #[test]
     fn occurrence_picking_uses_exact_utf16_reference_ranges_even_for_an_alias() {
         use crate::analysis::lsp::{Range, SymbolKind};
@@ -886,6 +1038,7 @@ mod tests {
                 Location { path: source.clone(), range: range(6, 12) },
                 Location { path: definition.clone(), range: range(16, 21) },
             ]),
+            outdated: false,
         }]));
         indexer.files.insert(source.clone(), file(source_text, vec![]));
         let occurrences = indexer.symbol_occurrences(&source, 0);

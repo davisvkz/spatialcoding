@@ -15,6 +15,7 @@ mod command_palette;
 mod agent_notes;
 mod cst_panel;
 mod edges_panel;
+mod edge_flicker;
 mod fake_lsp;
 mod files_panel;
 mod folders_panel;
