@@ -153,6 +153,16 @@ pub(crate) fn statement_label(kind: &str) -> &'static str {
 /// with no grammar gives only itself. Items inside statements (a closure's
 /// own functions, a struct in a block) are not read yet.
 pub fn extract(relative: &Path, source: &str) -> Vec<Construct> {
+    extract_parsed(relative, source, parse_tree(relative, source).as_ref())
+}
+
+/// [`extract`] from a tree already parsed from `source` (`None`: no grammar),
+/// for a caller that walks the same tree for something else.
+pub(crate) fn extract_parsed(
+    relative: &Path,
+    source: &str,
+    parsed: Option<&(CstLanguage, tree_sitter::Tree)>,
+) -> Vec<Construct> {
     let key = ConstructKey::file(relative);
     let name = relative
         .file_name()
@@ -174,7 +184,7 @@ pub fn extract(relative: &Path, source: &str) -> Vec<Construct> {
         gate: None,
     };
     let mut walker = Walker { source, out: vec![file], language: None };
-    if let Some((language, tree)) = parse_tree(relative, source) {
+    if let Some(&(language, ref tree)) = parsed {
         walker.language = Some(language);
         let root = tree.root_node();
         if matches!(language, CstLanguage::Rust) {

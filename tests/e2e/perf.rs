@@ -375,6 +375,8 @@ fn measure_indexing(real: bool) {
     if real {
         harness.app_state_mut().lsp.manager = LspManager::default();
     }
+    // A semantic level, where the relations between constructs are kept up.
+    harness.app_state_mut().settings.canvas_mode = spatialcoding::canvas::semantic::CanvasMode::Module;
     harness.state_mut().open_folder(root);
     harness.run();
     {
@@ -391,6 +393,10 @@ fn measure_indexing(real: bool) {
 
     let frame_interval = Duration::from_secs_f64(1.0 / 60.0);
     let mut frames = Vec::new();
+    // The parts that ran on the UI thread while indexing: total, runs, worst frame.
+    let mut parts: Vec<(&'static str, Duration, u32, Duration)> = Vec::new();
+    spatialcoding::probe::take();
+    spatialcoding::probe::enable(true);
     while harness.app_state().deps.is_waiting() {
         assert!(
             start.elapsed() < Duration::from_secs(90),
@@ -400,9 +406,26 @@ fn measure_indexing(real: bool) {
         harness.step();
         let elapsed = frame.elapsed();
         frames.push(elapsed);
+        for (name, time, runs) in spatialcoding::probe::take() {
+            match parts.iter_mut().find(|part| part.0 == name) {
+                Some(part) => {
+                    part.1 += time;
+                    part.2 += runs;
+                    part.3 = part.3.max(time);
+                }
+                None => parts.push((name, time, runs, time)),
+            }
+        }
         std::thread::sleep(frame_interval.saturating_sub(elapsed));
     }
+    spatialcoding::probe::enable(false);
     report_frames("indexing", frames);
+    let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+    for name in ["sync_card_rows", "relations", "reach", "trace view"] {
+        if let Some((_, total, runs, worst)) = parts.iter().find(|part| part.0 == name) {
+            println!("  {name:<16} total {:8.2} ms over {runs} frames, worst frame {:7.2} ms", ms(*total), ms(*worst));
+        }
+    }
     let state = harness.app_state();
     let progress = state.deps.progress(&state.lsp.manager);
     assert_eq!(progress.len(), 1);

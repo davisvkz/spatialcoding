@@ -111,6 +111,9 @@ pub struct AppState {
     pub relations: crate::analysis::relations::RelationIndex,
     /// The edge revision and the files' texts `relations` was built from.
     pub relations_stamp: Option<(u64, u64)>,
+    /// The relations being worked out on a worker thread
+    /// (see `workspace::refresh_relations_in_background`).
+    pub relations_job: Option<crate::workspace::RelationsJob>,
     /// The trace tray, when it is open.
     pub trace: Option<crate::trace::TraceState>,
     /// What the tray reads past the open files (see `trace::reach`).
@@ -591,6 +594,7 @@ impl Default for AppState {
             constructs: Default::default(),
             relations: Default::default(),
             relations_stamp: None,
+            relations_job: None,
             reach: Default::default(),
             trace_view: Default::default(),
             trace: None,

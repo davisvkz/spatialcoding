@@ -748,8 +748,8 @@ impl SpatialCodingApp {
     fn sync_card_rows(&mut self) {
         let titled = self.state.canvas_mode() != CanvasMode::Classic;
         let (width, char_width) = (self.state.settings.node_width, code_char_width(self.state.settings.font_size));
+        self.semantic_blocks.prepare_all(self.state.node_store.file_nodes.values(), width, char_width);
         for node in self.state.node_store.file_nodes.values_mut() {
-            self.semantic_blocks.prepare(node, width, char_width);
             node.extra_rows = self.semantic_blocks.extra_rows(node.id);
             node.titled = titled;
         }
@@ -2069,11 +2069,18 @@ impl SpatialCodingApp {
         let part = crate::probe::scope("poll_lsp");
         crate::workspace::poll_lsp(&mut self.state);
         drop(part);
-        let part = crate::probe::scope("relations, reach, trace view");
-        if self.state.canvas_mode() != CanvasMode::Classic || self.state.trace.is_some() {
-            crate::workspace::refresh_relations(&mut self.state);
+        let part = crate::probe::scope("relations");
+        if (self.state.canvas_mode() != CanvasMode::Classic || self.state.trace.is_some())
+            && crate::workspace::refresh_relations_in_background(&mut self.state, Some(ctx.clone()))
+        {
+            // The worker wakes the UI when done; this keeps a test's `run()` stepping.
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
+        drop(part);
+        let part = crate::probe::scope("reach");
         crate::trace::reach::refresh(&mut self.state);
+        drop(part);
+        let part = crate::probe::scope("trace view");
         crate::trace::view::refresh(&mut self.state);
         drop(part);
         if self.state.reach.is_loading() {

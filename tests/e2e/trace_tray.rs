@@ -853,9 +853,11 @@ fn the_replays_on_ripgrep_with_only_the_starting_file_open() {
 }
 
 /// The lists of the tray are worked out when something they are read of
-/// changes, not on every frame: a count of the times, not a time.
+/// changes, not on every frame: a count of the times, not a time. The
+/// relations are worked out on a worker thread, so a change to the edges or
+/// to a file's text is seen on the frame that takes the worker's answer in.
 #[test]
-fn a_still_frame_works_nothing_out_and_each_change_is_seen_on_the_next_one() {
+fn a_still_frame_works_nothing_out_and_each_change_is_seen_once_worked_out() {
     let World { mut app, _fx, run, .. } = world();
     explore(&mut app, "src/parse.rs", "callers");
     app.run();
@@ -879,14 +881,14 @@ fn a_still_frame_works_nothing_out_and_each_change_is_seen_on_the_next_one() {
     // The relations: one more use of `eps`, from run.rs.
     let parse = app.app_state().node_store.file_nodes.values().find(|node| node.path.ends_with("src/parse.rs")).unwrap().id;
     uses(&mut app, run, 6, 11, parse, 4);
-    app.step();
-    assert_eq!(count(&app), still + 2, "an edge added");
+    app.settle_relations();
+    assert_eq!(count(&app), still + 2, "an edge added, worked out once");
     assert_eq!(describe(&mut app)["calls"], 6, "one more place than the five before: {}", describe(&mut app));
 
     // The text of an open file.
     let text = format!("{RUN}\npub fn more() {{\n    parse::zeta();\n}}\n");
     app.app_state_mut().node_store.replace_content(run, text);
-    app.step();
+    app.settle_relations();
     assert!(count(&app) > still + 2, "a file edited");
     let after = count(&app);
     app.step();

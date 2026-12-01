@@ -156,6 +156,19 @@ impl ConstructCache {
         }
     }
 
+    /// The constructs of file `id` if they were read from the text whose hash
+    /// is `hash`.
+    pub fn current(&self, id: u64, hash: u64) -> Option<Arc<FileConstructs>> {
+        self.files.get(&id).filter(|(known, _)| *known == hash).map(|(_, constructs)| constructs.clone())
+    }
+
+    /// Keeps constructs read elsewhere (on a worker thread) for file `id`,
+    /// whose text has the hash `hash`.
+    pub fn insert(&mut self, id: u64, hash: u64, constructs: Arc<FileConstructs>) {
+        self.files.insert(id, (hash, constructs));
+        self.revision += 1;
+    }
+
     /// The constructs of file `id`, if they have been read.
     pub fn read(&self, id: u64) -> Option<Arc<FileConstructs>> {
         self.files.get(&id).map(|(_, constructs)| constructs.clone())

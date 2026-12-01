@@ -1,7 +1,6 @@
 //! File scope hierarchy and its two projections: a tiled map and source rows.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use egui::{Pos2, Rect};
 use tree_sitter::Node;
@@ -427,9 +426,15 @@ fn arrange_tiles(
 }
 
 impl FileBlocks {
-    fn parse(path: &Path, source: &str) -> Self {
+    #[cfg(test)]
+    fn parse(path: &std::path::Path, source: &str) -> Self {
+        Self::from_tree(parse_tree(path, source).as_ref().map(|(_, tree)| tree), source)
+    }
+
+    /// The blocks of a tree already parsed from `source` (`None`: no grammar).
+    fn from_tree(tree: Option<&tree_sitter::Tree>, source: &str) -> Self {
         let mut blocks = Self(Vec::new());
-        if let Some((_, tree)) = parse_tree(path, source) {
+        if let Some(tree) = tree {
             blocks.walk(tree.root_node(), source, 0, false);
         }
         blocks
@@ -560,8 +565,10 @@ struct CachedFile {
 
 impl CachedFile {
     fn new(node: &FileNode, width: f32, char_width: f32) -> Self {
-        let blocks = FileBlocks::parse(&node.path, &node.content);
-        let constructs = scopes::extract(&node.path, &node.content);
+        // One parse for the blocks and the constructs: it is most of the cost.
+        let parsed = parse_tree(&node.path, &node.content);
+        let blocks = FileBlocks::from_tree(parsed.as_ref().map(|(_, tree)| tree), &node.content);
+        let constructs = scopes::extract_parsed(&node.path, &node.content, parsed.as_ref());
         let top_level = constructs
             .iter()
             .enumerate()
@@ -587,6 +594,24 @@ impl CachedFile {
 impl SemanticCache {
     pub fn retain(&mut self, mut is_open: impl FnMut(u64) -> bool) {
         self.0.retain(|&id, _| is_open(id));
+    }
+
+    /// [`Self::prepare`] for many files: the ones never seen or whose text
+    /// changed are parsed several at a time (opening a folder's files parses
+    /// hundreds at once, twice each), the others only follow their line count
+    /// and the code metrics.
+    pub fn prepare_all<'a>(&mut self, nodes: impl IntoIterator<Item = &'a FileNode>, width: f32, char_width: f32) {
+        use rayon::prelude::*;
+        let (new, known): (Vec<&FileNode>, Vec<&FileNode>) =
+            nodes.into_iter().partition(|node| self.0.get(&node.id).is_none_or(|entry| entry.hash != node.content_hash));
+        if !new.is_empty() {
+            let _span = tracing::debug_span!("semantic blocks", files = new.len()).entered();
+            let built: Vec<(u64, CachedFile)> = new.par_iter().map(|node| (node.id, CachedFile::new(node, width, char_width))).collect();
+            self.0.extend(built);
+        }
+        for node in known {
+            self.prepare(node, width, char_width);
+        }
     }
 
     pub fn prepare(&mut self, node: &FileNode, width: f32, char_width: f32) {
@@ -1005,6 +1030,32 @@ mod tests {
 
     fn rust_node(source: &str) -> crate::nodes::file_node::FileNode {
         crate::nodes::file_node::FileNode::new(1, "lib.rs".into(), source.into(), egui::Pos2::ZERO)
+    }
+
+    #[test]
+    fn preparing_many_files_at_once_gives_what_preparing_each_gives() {
+        use crate::nodes::file_node::FileNode;
+        let sources = [
+            "impl Counter {\n    fn count(&self) -> usize {\n        1\n    }\n}\n",
+            "fn a() {}\nstruct B;\n",
+            "// nothing\n",
+        ];
+        let nodes: Vec<FileNode> = sources
+            .iter()
+            .enumerate()
+            .map(|(at, source)| FileNode::new(at as u64 + 1, format!("f{at}.rs").into(), (*source).into(), egui::Pos2::ZERO))
+            .collect();
+        let (mut one_by_one, mut at_once) = (SemanticCache::default(), SemanticCache::default());
+        for node in &nodes {
+            one_by_one.prepare(node, 400.0, 7.0);
+        }
+        at_once.prepare_all(&nodes[..2], 400.0, 7.0);
+        at_once.prepare_all(&nodes, 400.0, 7.0);
+        for node in &nodes {
+            assert_eq!(at_once.extra_rows(node.id), one_by_one.extra_rows(node.id), "{}", node.path.display());
+            assert_eq!(at_once.has_blocks(node.id), one_by_one.has_blocks(node.id));
+        }
+        assert!(at_once.extra_rows(1) > 0.0, "the impl is a card with a title");
     }
 
     #[test]

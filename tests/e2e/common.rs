@@ -127,6 +127,9 @@ pub trait AppExt {
     fn settle_edges(&mut self);
     /// Waits for the syntax trees being parsed in the background.
     fn settle_syntax_trees(&mut self);
+    /// Steps until the relations worked out on a worker thread are in
+    /// (`workspace::refresh_relations_in_background`).
+    fn settle_relations(&mut self);
     /// World-space center of a file node.
     fn node_center(&self, id: u64) -> Pos2;
     /// Pans the view so `world` shows at screen position `screen`.
@@ -169,6 +172,16 @@ impl AppExt for App {
         let state = self.app_state_mut();
         state.cst.wait_idle(&state.node_store);
         self.step();
+    }
+
+    fn settle_relations(&mut self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        self.step();
+        while self.app_state().relations_job.is_some() {
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for the relations");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            self.step();
+        }
     }
 
     fn node_center(&self, id: u64) -> Pos2 {
