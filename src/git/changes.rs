@@ -141,6 +141,7 @@ impl WorkingTreeChanges {
         }
         let root = root.to_path_buf();
         std::thread::spawn(move || {
+            let _span = tracing::info_span!("git status", root = %root.display(), entries = tracing::field::Empty).entered();
             let result = match GitRepo::open(&root) {
                 Some(repo) => repo.changed_entries().map(|entries| Snapshot {
                     branch: repo.current_branch(),
@@ -149,6 +150,12 @@ impl WorkingTreeChanges {
                 }),
                 None => Err("Not a Git repository".to_owned()),
             };
+            match &result {
+                Ok(snapshot) => {
+                    tracing::Span::current().record("entries", snapshot.entries.len());
+                }
+                Err(e) => crate::telemetry::job_failed(e),
+            }
             let _ = sender.send(result);
         });
     }
@@ -161,7 +168,10 @@ impl WorkingTreeChanges {
         let result = match receiver.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err("Git status worker stopped".to_owned()),
+            Err(TryRecvError::Disconnected) => {
+                crate::telemetry::worker_lost("git status");
+                Err("Git status worker stopped".to_owned())
+            }
         };
         self.pending = None;
         match result {

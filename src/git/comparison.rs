@@ -244,7 +244,14 @@ impl GraphComparison {
         self.pending = Some(receiver);
         let baseline = self.baseline.clone();
         std::thread::spawn(move || {
-            let _ = sender.send(compare(&input, &baseline));
+            let _span = tracing::info_span!("git comparison", root = %input.root.display(), baseline = %baseline).entered();
+            let result = compare(&input, &baseline);
+            match &result {
+                Err(ComparisonError::Error(e)) => crate::telemetry::job_failed(e),
+                Err(ComparisonError::Unavailable(why)) => tracing::debug!(%why, "comparison unavailable"),
+                Ok(_) => {}
+            }
+            let _ = sender.send(result);
         });
     }
 
@@ -258,6 +265,7 @@ impl GraphComparison {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => {
+                crate::telemetry::worker_lost("git comparison");
                 Err(ComparisonError::Error("Comparison worker stopped.".into()))
             }
         };

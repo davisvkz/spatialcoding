@@ -310,9 +310,14 @@ impl RemoteRepo {
         let (client, repo, reference) = (self.client.clone(), self.tree.repo.clone(), self.tree.sha.clone());
         let (sender, path) = (self.answers.0.clone(), path.to_path_buf());
         std::thread::spawn(move || {
+            let _span = tracing::debug_span!("github file", repo = %repo.name(), path = %relative).entered();
             // The tree's hash names exactly what was listed, whatever the
             // branch has become since.
-            let _ = sender.send((path, client.file(&repo, &reference, &relative)));
+            let answer = client.file(&repo, &reference, &relative);
+            if let Err(e) = &answer {
+                crate::telemetry::job_failed(e);
+            }
+            let _ = sender.send((path, answer));
             wake();
         });
     }
@@ -346,7 +351,13 @@ impl RemoteRepo {
 pub fn fetch_tree(client: GitHubClient, repo: RepoRef, wake: impl FnOnce() + Send + 'static) -> Receiver<Result<RepoTree, String>> {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(client.tree(&repo));
+        let _span = tracing::info_span!("github tree", repo = %repo.name()).entered();
+        let answer = client.tree(&repo);
+        match &answer {
+            Ok(tree) => tracing::debug!(files = tree.files.len(), "github tree read"),
+            Err(e) => crate::telemetry::job_failed(e),
+        }
+        let _ = sender.send(answer);
         wake();
     });
     receiver

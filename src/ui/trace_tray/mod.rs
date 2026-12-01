@@ -264,7 +264,7 @@ fn apply(state: &mut AppState, acts: Vec<Act>) {
     for act in acts {
         // An action that does not apply (nothing ahead, no call sites) says
         // so with an error the click has no use for.
-        let _ = match act {
+        let done = match act {
             Act::GoBack => actions::history(state, false),
             Act::GoForward => actions::history(state, true),
             Act::Close => actions::close(state),
@@ -312,6 +312,9 @@ fn apply(state: &mut AppState, acts: Vec<Act>) {
             }
             Act::TakeKeys => actions::give_keys(state, true),
         };
+        if let Err(error) = done {
+            tracing::debug!(%error, "trace action did not apply");
+        }
     }
 }
 

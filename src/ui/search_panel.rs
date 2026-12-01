@@ -138,7 +138,16 @@ impl SearchState {
         let files: Vec<PathBuf> = files.to_vec();
         let (query, options) = (wanted.query.clone(), wanted.options);
         std::thread::spawn(move || {
-            let _ = sender.send(search_content_with(&files, &query, options));
+            let _span = tracing::debug_span!("search", files = files.len(), query_chars = query.chars().count(), hits = tracing::field::Empty)
+                .entered();
+            let result = search_content_with(&files, &query, options);
+            match &result {
+                Ok((hits, _)) => {
+                    tracing::Span::current().record("hits", hits.len());
+                }
+                Err(e) => crate::telemetry::job_failed(e),
+            }
+            let _ = sender.send(result);
         });
         self.job = Some(Job { key: wanted, receiver });
     }

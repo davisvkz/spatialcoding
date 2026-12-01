@@ -142,6 +142,7 @@ impl ConstructCache {
             .iter()
             .filter(|job| self.files.get(&job.id).is_none_or(|(hash, _)| *hash != job.hash))
             .collect();
+        let _span = (!missing.is_empty()).then(|| tracing::debug_span!("read constructs", files = missing.len()).entered());
         let read: Vec<(u64, u64, Arc<FileConstructs>)> = missing
             .par_iter()
             .map(|job| {

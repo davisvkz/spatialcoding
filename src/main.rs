@@ -1,5 +1,6 @@
 use spatialcoding::app::SpatialCodingApp;
 use spatialcoding::cli::{self, Command, USAGE};
+use spatialcoding::telemetry::{self, Mode};
 
 // The dependency analysis parses every open file on all cores; the default
 // allocator serializes those threads (TASK-83).
@@ -7,21 +8,29 @@ use spatialcoding::cli::{self, Command, USAGE};
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> eframe::Result {
-    env_logger::init();
+    let command = cli::parse(std::env::args().skip(1));
+    if let Ok(Command::Help) = command {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mode = if matches!(command, Ok(Command::Mcp)) { Mode::Mcp } else { Mode::App };
+    // Held to the end of `main`: dropping it flushes the log file.
+    let _log = telemetry::init(mode);
 
-    let startup = match cli::parse(std::env::args().skip(1)) {
-        Ok(Command::Help) => {
-            println!("{USAGE}");
-            return Ok(());
-        }
+    let startup = match command {
+        Ok(Command::Help) => unreachable!("answered above"),
         Ok(Command::Mcp) => return run_mcp(),
         Ok(Command::Run(opts)) => opts.resolve(),
         Err(e) => Err(e),
     };
     let startup = startup.unwrap_or_else(|e| {
+        tracing::error!(error = %e, "bad command line");
         eprintln!("error: {e}\n\n{USAGE}");
         std::process::exit(2);
     });
+    tracing::info!(dir = ?startup.dir, files = startup.open.len(), open_all = startup.open_all, layout = startup.layout, "starting");
+    // A frame over the threshold is logged with the time of its parts.
+    telemetry::FrameWatch::enable();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -53,6 +62,7 @@ fn run_mcp() -> eframe::Result {
     let mut backend = mcp::AppBackend::new(bridge::socket_dir());
     let stdin = std::io::stdin().lock();
     if let Err(e) = mcp::serve(stdin, std::io::stdout().lock(), &mut backend) {
+        tracing::error!(error = %e, "MCP relay stopped");
         eprintln!("error: {e}");
         std::process::exit(1);
     }

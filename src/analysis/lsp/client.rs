@@ -147,6 +147,7 @@ impl LspClient {
     /// [`Self::start`] telling the server `settings` too: its
     /// `initializationOptions`, then `workspace/didChangeConfiguration`, and
     /// the answers to its `workspace/configuration` requests.
+    #[tracing::instrument(level = "info", name = "lsp initialize", skip_all, fields(root = %root.display()), err(Display))]
     pub fn start_with(
         conn: Connection,
         root: &Path,
@@ -400,6 +401,7 @@ impl LspClient {
                     if (code == CONTENT_MODIFIED || code == SERVER_CANCELLED) && attempt < MAX_RETRIES =>
                 {
                     attempt += 1;
+                    tracing::debug!(method, code, attempt, "language server asked to retry");
                     thread::sleep(Duration::from_millis(100 * u64::from(attempt)));
                 }
                 other => return other,
@@ -417,10 +419,15 @@ impl LspClient {
         // Only the pending entry keeps the queue open from here on.
         drop(tx);
         match rx.recv_timeout(timeout) {
-            Ok((_, Err(LspError::Closed(_)))) | Err(RecvTimeoutError::Disconnected) => Err(self.closed_error()),
+            Ok((_, Err(LspError::Closed(_)))) | Err(RecvTimeoutError::Disconnected) => {
+                let error = self.closed_error();
+                tracing::warn!(method, error = %error, "language server closed");
+                Err(error)
+            }
             Ok((_, reply)) => reply,
             Err(RecvTimeoutError::Timeout) => {
                 self.pending.lock().unwrap().remove(&id);
+                tracing::warn!(method, timeout_ms = timeout.as_millis() as u64, "language server did not answer in time");
                 Err(LspError::Timeout(method.to_string()))
             }
         }
@@ -531,6 +538,7 @@ impl LspClient {
             }
         }
         for (id, (call, _)) in std::mem::take(&mut in_flight) {
+            tracing::warn!(method = calls[call].0, "language server did not answer in time");
             self.cancel(id);
             results[call] = Some(Err(LspError::Timeout(calls[call].0.to_string())));
         }
@@ -576,6 +584,7 @@ impl Drop for LspClient {
                 }
                 thread::sleep(Duration::from_millis(20));
             }
+            tracing::debug!("language server did not exit in time: killed");
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -653,7 +662,9 @@ fn dispatch(msg: &Value, writer: &SharedWriter, pending: &Pending, progress: &Pr
                 _ => Value::Null,
             };
             let reply = json!({"jsonrpc": "2.0", "id": id, "result": result});
-            let _ = write_message(&mut *writer.lock().unwrap(), &reply);
+            if let Err(error) = write_message(&mut *writer.lock().unwrap(), &reply) {
+                tracing::debug!(%error, "could not answer the language server");
+            }
         }
         (Some("experimental/serverStatus"), None) => {
             let mut tokens = progress.lock().unwrap();
@@ -1164,8 +1175,13 @@ mod tests {
             client.request("bad", Value::Null),
             Err(LspError::Rpc { code: -32601, message: "no such method".into() })
         );
-        assert_eq!(client.request("slow", Value::Null), Err(LspError::Timeout("slow".into())));
-        assert!(matches!(client.request("die", Value::Null), Err(LspError::Closed(_))));
+        let (slow, log) = crate::telemetry::capture(|| client.request("slow", Value::Null));
+        assert_eq!(slow, Err(LspError::Timeout("slow".into())));
+        let warning = log.lines().find(|line| line.contains("did not answer in time")).unwrap_or_else(|| panic!("no warning in:\n{log}"));
+        assert!(warning.contains(r#""level":"WARN""#) && warning.contains(r#""method":"slow""#) && warning.contains(r#""timeout_ms":100"#), "{warning}");
+        let (died, log) = crate::telemetry::capture(|| client.request("die", Value::Null));
+        assert!(matches!(died, Err(LspError::Closed(_))));
+        assert!(log.contains("language server closed") && log.contains(r#""method":"die""#), "{log}");
         assert!(matches!(client.request("again", Value::Null), Err(LspError::Closed(_))));
         drop(client);
         drop(server);

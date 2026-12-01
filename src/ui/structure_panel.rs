@@ -89,7 +89,7 @@ impl StructureState {
             return;
         }
         let work = request.clone();
-        let fetch = Fetch::spawn(move || {
+        let fetch = Fetch::spawn("structural diff", move || {
             let repo = GitRepo::open(&work.root).ok_or("Not a Git repository")?;
             let base = match (&work.base, &work.to) {
                 (Some(base), _) => base.clone(),
@@ -374,7 +374,9 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState) {
         match act {
             Act::Isolate(isolate) => state.structure.isolate = isolate,
             Act::Trace(steps) => {
-                let _ = crate::trace::actions::open_trail(state, steps);
+                if let Err(error) = crate::trace::actions::open_trail(state, steps) {
+                    tracing::debug!(%error, "trail not opened");
+                }
             }
             Act::Select(key) => {
                 if let Some(change) = diff.get(&key).cloned() {

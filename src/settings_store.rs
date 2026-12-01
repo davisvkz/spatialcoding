@@ -94,7 +94,7 @@ pub fn load(path: &Path) -> Option<PersistedSettings> {
     match serde_json::from_str::<PersistedSettings>(&text) {
         Ok(settings) => Some(settings.migrated()),
         Err(e) => {
-            log::warn!("Ignoring unreadable settings {}: {e}", path.display());
+            tracing::warn!(path = %path.display(), error = %e, "ignoring unreadable settings");
             None
         }
     }

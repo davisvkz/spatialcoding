@@ -85,7 +85,7 @@ impl CstLanguage {
         match parser.set_language(&self.grammar()) {
             Ok(()) => Some(parser),
             Err(e) => {
-                log::error!("tree-sitter grammar for {} failed to load: {e}", self.name());
+                tracing::error!(language = self.name(), error = %e, "tree-sitter grammar failed to load");
                 None
             }
         }

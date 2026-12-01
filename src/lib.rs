@@ -26,6 +26,7 @@ pub mod search;
 pub mod server;
 pub mod settings_store;
 pub mod state;
+pub mod telemetry;
 pub mod trace;
 pub mod undo;
 pub mod ui;

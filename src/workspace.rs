@@ -33,6 +33,7 @@ pub fn open_file(state: &mut AppState, path: &Path) -> u64 {
 
 /// Opens each path that is not already on the canvas and rebuilds the edges
 /// once. Unreadable and binary files are skipped. Returns the new node ids.
+#[tracing::instrument(level = "info", skip_all, fields(asked = paths.len(), opened = tracing::field::Empty))]
 pub fn open_files(state: &mut AppState, paths: &[PathBuf]) -> Vec<u64> {
     let mut open: HashSet<PathBuf> = state
         .node_store
@@ -48,7 +49,7 @@ pub fn open_files(state: &mut AppState, paths: &[PathBuf]) -> Vec<u64> {
         }
         match read_file_content(path) {
             Ok(content) => ids.push(add_file_node(state, path, content)),
-            Err(e) => log::warn!("Skipping {}: {e}", path.display()),
+            Err(e) => tracing::debug!(path = %path.display(), error = %e, "file skipped"),
         }
     }
     if !ids.is_empty() {
@@ -64,6 +65,7 @@ pub fn open_files(state: &mut AppState, paths: &[PathBuf]) -> Vec<u64> {
         state.layout_dirty = true;
         rebuild_edges(state);
     }
+    tracing::Span::current().record("opened", ids.len());
     ids
 }
 
@@ -88,7 +90,7 @@ pub fn open_all_files(state: &mut AppState) -> Vec<u64> {
     let tree = match load_directory_filtered(&dir, &dir, state.settings.show_dot_folders, &state.ignore_set()) {
         Ok(tree) => tree,
         Err(e) => {
-            log::error!("Failed to load {}: {e}", dir.display());
+            tracing::error!(dir = %dir.display(), error = %e, "folder not loaded");
             return Vec::new();
         }
     };
@@ -442,6 +444,7 @@ pub fn refresh_relations(state: &mut AppState) {
     if state.relations_stamp == Some(stamp) {
         return;
     }
+    let span = tracing::debug_span!("refresh_relations", edges = state.edge_store.len(), relations = tracing::field::Empty).entered();
     let root = state.loaded_dir.clone();
     // The files the edges mention, read several at a time.
     let mentioned: HashSet<u64> = state.edge_store.all_edges().flat_map(|e| [e.source_node, e.target_node]).collect();
@@ -456,6 +459,7 @@ pub fn refresh_relations(state: &mut AppState) {
     state.constructs.retain(|id| nodes.get_file(id).is_some());
     state.relations = crate::analysis::relations::RelationIndex::build(state.edge_store.all_edges(), &|id| files.get(&id).cloned());
     state.relations_stamp = Some(stamp);
+    span.record("relations", state.relations.len());
 }
 
 /// Chooses the semantic detail level and shows it at the level's preset zoom.
@@ -648,6 +652,7 @@ pub fn refresh_local_links(state: &mut AppState) {
 /// Hands the open file nodes to the dependency indexer, which asks their
 /// language servers in the background, and redraws the edges known so far.
 /// New edges arrive through [`poll_lsp`].
+#[tracing::instrument(level = "debug", skip_all, fields(files = state.node_store.file_nodes.len()))]
 pub fn rebuild_edges(state: &mut AppState) {
     profiling::function_scope!();
     state.git_comparison.invalidate();
@@ -765,6 +770,7 @@ pub fn invalidate_git_comparison(state: &mut AppState) {
 /// Replaces the edges with one per link the indexer knows between open files.
 /// Classifies each link as Direct / ReExport / Barrel for the v2-aligned
 /// Dependency Edges panel.
+#[tracing::instrument(level = "debug", skip_all, fields(edges = tracing::field::Empty))]
 fn apply_dependency_edges(state: &mut AppState) {
     use crate::edges::edge_store::NameSpan;
 
@@ -813,6 +819,7 @@ fn apply_dependency_edges(state: &mut AppState) {
             state.edge_store.set_change(id, change);
         }
     }
+    tracing::Span::current().record("edges", state.edge_store.len());
 }
 
 #[cfg(test)]
@@ -837,6 +844,21 @@ mod tests {
         assert_eq!(top_level_symbols(path, src, true), vec![(2, 4), (5, 5)]);
         assert_eq!(top_level_symbols(path, src, false), vec![(0, 0), (2, 4), (5, 5)]);
         assert!(top_level_symbols(Path::new("/p/notes.txt"), src, true).is_empty());
+    }
+
+    #[test]
+    fn opening_files_is_a_span_that_says_how_many_were_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = write(dir.path(), "a.rs", "fn a() {}\n");
+        let missing = dir.path().join("missing.rs");
+        let mut state = state_in(dir.path());
+        let (ids, log) = crate::telemetry::capture(|| open_files(&mut state, &[a, missing]));
+        assert_eq!(ids.len(), 1);
+        let close = log.lines().find(|line| line.contains(r#""message":"close""#) && line.contains(r#""name":"open_files""#));
+        let close = close.unwrap_or_else(|| panic!("no closed open_files span in:\n{log}"));
+        assert!(close.contains(r#""asked":2"#) && close.contains(r#""opened":1"#), "{close}");
+        assert!(close.contains("time.busy"), "the span says how long it took: {close}");
+        assert!(log.lines().any(|line| line.contains(r#""level":"DEBUG""#) && line.contains("file skipped") && line.contains("missing.rs")), "{log}");
     }
 
     #[test]

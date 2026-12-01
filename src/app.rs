@@ -59,6 +59,9 @@ pub struct SpatialCodingApp {
     /// file node and first line; read once a frame.
     changed_cards: HashMap<u64, HashMap<usize, crate::git::structural::ChangeState>>,
     /// The socket MCP agents reach this app through (binary only).
+    /// Logs the frames over the slow-frame threshold and a summary of the
+    /// frame times; only when `FrameWatch::enabled` (the binary).
+    frames: crate::telemetry::FrameWatch,
     #[cfg(unix)]
     bridge: Option<crate::server::bridge::Bridge>,
 }
@@ -85,6 +88,7 @@ impl SpatialCodingApp {
             semantic_blocks: SemanticCache::default(),
             hovered_wire: None,
             changed_cards: HashMap::new(),
+            frames: crate::telemetry::FrameWatch::from_env(),
             #[cfg(unix)]
             bridge: None,
         }
@@ -105,7 +109,7 @@ impl SpatialCodingApp {
                 self.state.mcp_socket = Some(bridge.path().to_path_buf());
                 self.bridge = Some(bridge);
             }
-            Err(e) => log::warn!("MCP bridge not started: {e}"),
+            Err(e) => tracing::warn!(error = %e, "MCP bridge not started"),
         }
     }
 
@@ -182,7 +186,7 @@ impl SpatialCodingApp {
         );
         if json != self.saved_settings {
             if let Err(e) = crate::settings_store::save(path, &json) {
-                log::warn!("Could not save settings to {}: {e}", path.display());
+                tracing::warn!(path = %path.display(), error = %e, "could not save settings");
             }
             self.saved_settings = json;
         }
@@ -193,6 +197,7 @@ impl SpatialCodingApp {
     }
 
     /// Loads `dir` as the workspace, replacing whatever is on the canvas.
+    #[tracing::instrument(level = "info", skip(self), fields(dir = %dir.display()))]
     pub fn open_folder(&mut self, dir: PathBuf) {
         workspace::clear_canvas(&mut self.state);
         // Asked again on the next frame, for the new folder.
@@ -204,7 +209,7 @@ impl SpatialCodingApp {
         self.file_tree = match self.load_tree(&dir) {
             Ok(tree) => Some(tree),
             Err(e) => {
-                log::error!("Failed to load {}: {e}", dir.display());
+                tracing::error!(dir = %dir.display(), error = %e, "folder not loaded");
                 None
             }
         };
@@ -336,7 +341,7 @@ impl SpatialCodingApp {
         match command {
             C::Command(id) => {
                 if let Err(e) = crate::commands::run(&mut self.state, id, &serde_json::Value::Null) {
-                    log::warn!("{e}");
+                    tracing::warn!(command = ?id, error = %e, "command failed");
                 }
             }
             C::GoToUi(id) => {
@@ -2004,7 +2009,7 @@ fn start_git_watcher(
     match crate::git::watch::GitStateWatcher::new(git_dir, common_dir, move || ctx.request_repaint()) {
         Ok(watcher) => Some(watcher),
         Err(e) => {
-            log::warn!("Not watching {} for Git changes: {e}", git_dir.display());
+            tracing::warn!(dir = %git_dir.display(), error = %e, "not watching for Git changes");
             None
         }
     }
@@ -2015,7 +2020,7 @@ fn start_watcher(dir: &std::path::Path, ctx: &egui::Context) -> Option<crate::fs
     match crate::fs::watcher::FileWatcher::new(dir, move || ctx.request_repaint()) {
         Ok(watcher) => Some(watcher),
         Err(e) => {
-            log::warn!("Not watching {} for changes: {e}", dir.display());
+            tracing::warn!(dir = %dir.display(), error = %e, "not watching for changes");
             None
         }
     }
@@ -2028,6 +2033,21 @@ impl eframe::App for SpatialCodingApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !crate::telemetry::FrameWatch::enabled() {
+            self.update_frame(ctx);
+            return;
+        }
+        self.frames.begin();
+        let start = std::time::Instant::now();
+        self.update_frame(ctx);
+        let nodes = self.state.node_store.file_nodes.len();
+        self.frames.record(start.elapsed(), nodes, self.state.edge_store.len());
+    }
+}
+
+impl SpatialCodingApp {
+    /// One frame of [`eframe::App::update`], timed there.
+    fn update_frame(&mut self, ctx: &egui::Context) {
         profiling::function_scope!();
         let part = crate::probe::scope("shortcuts, actions, agents");
         input::handle_shortcuts(ctx, &mut self.state);
@@ -2107,7 +2127,7 @@ impl eframe::App for SpatialCodingApp {
             if let Some(ref dir) = self.state.loaded_dir {
                 match self.load_tree(dir) {
                     Ok(tree) => self.file_tree = Some(tree),
-                    Err(e) => log::error!("Failed to load directory: {}", e),
+                    Err(e) => tracing::error!(error = %e, "folder not loaded"),
                 }
             }
         }
@@ -2278,8 +2298,10 @@ impl SpatialCodingApp {
                 });
             });
         self.state.pending_app_actions.extend(actions);
-        if let Some(id) = command {
-            let _ = crate::commands::run(&mut self.state, id, &serde_json::Value::Null);
+        if let Some(id) = command
+            && let Err(e) = crate::commands::run(&mut self.state, id, &serde_json::Value::Null)
+        {
+            tracing::warn!(command = ?id, error = %e, "command failed");
         }
         self.run_app_actions();
     }

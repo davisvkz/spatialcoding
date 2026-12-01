@@ -48,6 +48,9 @@ impl FileWatcher {
         let (sender, events) = mpsc::channel();
         let watched = root.to_path_buf();
         let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if let Err(error) = &event {
+                tracing::warn!(%error, "file watcher error");
+            }
             // Only real changes wake the UI: the app's own reads raise
             // access events, and build output is never shown.
             let relevant = event.as_ref().is_ok_and(|e| {
@@ -113,6 +116,15 @@ impl FileWatcher {
         }
         let mut batch = settle(modified, created, removed);
         batch.rules_changed = rules_changed;
+        if !batch.is_empty() {
+            tracing::debug!(
+                modified = batch.modified.len(),
+                created = batch.created.len(),
+                removed = batch.removed.len(),
+                rules_changed,
+                "files changed on disk"
+            );
+        }
         batch
     }
 }

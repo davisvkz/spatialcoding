@@ -151,6 +151,16 @@ pub fn cached(root: &Path) -> Option<Arc<ProjectEnv>> {
 
 /// Runs the shell, then direnv. Never fails: what went wrong is the notice.
 pub fn load(root: &Path, tools: &Tools) -> ProjectEnv {
+    let _span = tracing::info_span!("project environment", root = %root.display()).entered();
+    let env = read_env(root, tools);
+    match &env.notice {
+        Some(notice) => tracing::warn!(variables = env.set.len(), %notice, "project environment incomplete"),
+        None => tracing::debug!(variables = env.set.len(), unset = env.unset.len(), "project environment loaded"),
+    }
+    env
+}
+
+fn read_env(root: &Path, tools: &Tools) -> ProjectEnv {
     let mut env = ProjectEnv::default();
     match &tools.shell {
         None => env.notice = Some("SHELL is not set, so the project environment was not loaded.".to_owned()),

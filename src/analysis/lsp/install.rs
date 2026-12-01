@@ -632,13 +632,20 @@ impl Installer {
                         set_state(&states, server, Some(state));
                         repaint();
                     };
+                    let _span = tracing::info_span!("lsp install", server = server.name()).entered();
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         run_install(server, &dir, downloader.as_ref(), &platform, &report)
                     }))
                     .unwrap_or_else(|_| Err("The installer crashed.".into()));
                     match &result {
-                        Ok(()) => set_state(&states, server, None),
-                        Err(e) => set_state(&states, server, Some(InstallState::Failed(e.clone()))),
+                        Ok(()) => {
+                            tracing::info!(dir = %dir.display(), "language server installed");
+                            set_state(&states, server, None)
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "language server not installed");
+                            set_state(&states, server, Some(InstallState::Failed(e.clone())))
+                        }
                     }
                     if let Ok(mut done) = finished.lock() {
                         done.push((server, result));
@@ -647,6 +654,7 @@ impl Installer {
                 }
             });
         if let Err(e) = spawned {
+            tracing::error!(server = server.name(), error = %e, "no thread for the installer");
             let message = format!("Could not start the installer: {e}");
             set_state(&states, server, Some(InstallState::Failed(message.clone())));
             if let Ok(mut done) = finished.lock() {

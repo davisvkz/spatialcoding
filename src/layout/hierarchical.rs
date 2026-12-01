@@ -140,6 +140,7 @@ fn feeds_layout(edge: &Edge) -> bool {
 /// Lays the files out and puts the ones the user pinned back where they put
 /// them. A pinned file still takes its place in the layout (it is counted and
 /// sized like any other); only its final position is the user's.
+#[tracing::instrument(level = "debug", skip_all, fields(files = nodes.file_nodes.len(), edges = edges.len()))]
 pub fn apply_layout(nodes: &mut NodeStore, edges: &EdgeStore, settings: &LayoutSettings) {
     let pinned: Vec<(u64, egui::Pos2)> =
         nodes.file_nodes.values().filter(|file| file.pinned).map(|file| (file.id, file.position)).collect();

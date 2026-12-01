@@ -156,6 +156,7 @@ impl ParseCache {
         let missing: Vec<usize> = (0..files.len())
             .filter(|&i| self.trees.get(files[i].0).is_none_or(|(hash, _)| *hash != hashes[i]))
             .collect();
+        let _span = (!missing.is_empty()).then(|| tracing::debug_span!("parse trees", files = missing.len(), of = files.len()).entered());
         let parsed: Vec<Parsed> = missing
             .par_iter()
             .map(|&i| parse_tree(files[i].0, files[i].1).map(|(language, tree)| (language, Arc::new(tree))))

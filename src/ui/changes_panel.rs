@@ -53,10 +53,16 @@ pub struct Fetch<T> {
 }
 
 impl<T: Send + 'static> Fetch<T> {
-    pub fn spawn(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Self {
+    /// Runs `work` on its own thread; `job` names it in the log.
+    pub fn spawn(job: &'static str, work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Self {
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
-            let _ = sender.send(work());
+            let _span = tracing::debug_span!("git", job).entered();
+            let result = work();
+            if let Err(e) = &result {
+                crate::telemetry::job_failed(e);
+            }
+            let _ = sender.send(result);
         });
         Self { receiver: Some(receiver), value: None }
     }
@@ -71,7 +77,10 @@ impl<T: Send + 'static> Fetch<T> {
         let result = match receiver.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err("Git worker stopped".to_string()),
+            Err(TryRecvError::Disconnected) => {
+                crate::telemetry::worker_lost("git");
+                Err("Git worker stopped".to_string())
+            }
         };
         self.receiver = None;
         self.value = Some(result);
@@ -187,7 +196,7 @@ impl ChangesView {
             return;
         }
         let root = root.to_path_buf();
-        self.reloading = Some(Fetch::spawn(move || {
+        self.reloading = Some(Fetch::spawn("commits", move || {
             history::commits(&GitRepo::open(&root).ok_or("Not a Git repository")?, history::MAX_COMMITS)
         }));
     }
@@ -221,7 +230,7 @@ impl ChangesView {
 fn ensure_loaded(view: &mut ChangesView, root: &std::path::Path) {
     if view.source != ChangesSource::Local && view.commits.is_none() {
         let root = root.to_path_buf();
-        view.commits = Some(Fetch::spawn(move || {
+        view.commits = Some(Fetch::spawn("commits", move || {
             history::commits(&GitRepo::open(&root).ok_or("Not a Git repository")?, history::MAX_COMMITS)
         }));
     }
@@ -239,7 +248,7 @@ fn ensure_loaded(view: &mut ChangesView, root: &std::path::Path) {
     let key = needed;
     view.files = Some((
         key,
-        Fetch::spawn(move || {
+        Fetch::spawn("files changed", move || {
             let repo = GitRepo::open(&root).ok_or("Not a Git repository")?;
             let from = if single { history::base_of(&repo, &worker.to) } else { worker.from.clone() };
             history::changed_between(&repo, &from, &worker.to)

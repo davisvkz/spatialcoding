@@ -86,11 +86,11 @@ impl PinStore {
                             session
                         });
                     }
-                    Ok(read) => log::warn!("the pins file {} is of a newer version ({})", file.display(), read.version),
-                    Err(error) => log::warn!("the pins file {} is not readable: {error}", file.display()),
+                    Ok(read) => tracing::warn!(file = %file.display(), version = read.version, "the pins file is of a newer version"),
+                    Err(error) => tracing::warn!(file = %file.display(), %error, "the pins file is not readable"),
                 },
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => log::warn!("the pins file {} could not be read: {error}", file.display()),
+                Err(error) => tracing::warn!(file = %file.display(), %error, "the pins file could not be read"),
             }
         }
         store
@@ -203,7 +203,7 @@ impl PinStore {
         })();
         match result {
             Ok(()) => self.changed = false,
-            Err(error) => log::warn!("could not write the pins file {}: {error}", file.display()),
+            Err(error) => tracing::warn!(file = %file.display(), %error, "could not write the pins file"),
         }
     }
 }

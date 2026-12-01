@@ -30,6 +30,7 @@ pub fn load_directory(root: &Path, show_dot_folders: bool) -> io::Result<TreeNod
 /// (paths are matched relative to `repo`): the user's patterns, and unless
 /// `ignore` is [`IgnoreSet::default`], the built-in defaults and the
 /// `.gitignore` of every folder on the way down.
+#[tracing::instrument(level = "debug", skip_all, fields(root = %root.display()))]
 pub fn load_directory_filtered(
     root: &Path,
     repo: &Path,

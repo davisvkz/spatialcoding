@@ -113,10 +113,10 @@ fn compile(lang: CstLanguage) -> Option<Query> {
     for source in query_sources(lang) {
         match Query::new(&lang.grammar(), &source) {
             Ok(query) => return Some(query),
-            Err(e) => log::debug!("highlight query for {} rejected: {e}", lang.name()),
+            Err(e) => tracing::debug!(language = lang.name(), error = %e, "highlight query rejected"),
         }
     }
-    log::warn!("no usable highlight query for {}", lang.name());
+    tracing::warn!(language = lang.name(), "no usable highlight query");
     None
 }
 

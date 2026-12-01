@@ -181,6 +181,7 @@ fn read_text(path: &Path) -> Result<Arc<str>, Unread> {
 }
 
 /// Reads past the open files of `input`. Runs away from the frame.
+#[tracing::instrument(level = "debug", name = "trace reach", skip_all, fields(open = input.open.len()))]
 pub fn read(input: Input, mut kept: Kept) -> (Reading, Kept) {
     profiling::function_scope!();
     let open_ids: HashMap<&Path, u64> = input.open.iter().map(|file| (file.path.as_path(), file.id)).collect();
@@ -432,6 +433,7 @@ impl Reach {
             }
             Err(TryRecvError::Empty) => false,
             Err(TryRecvError::Disconnected) => {
+                crate::telemetry::worker_lost("trace reach");
                 self.job = None;
                 false
             }
@@ -703,7 +705,8 @@ pub fn refresh(state: &mut AppState) {
             let spawned = std::thread::Builder::new().name("trace-reach".into()).spawn(move || {
                 let _ = sender.send(read(input, kept));
             });
-            if spawned.is_err() {
+            if let Err(error) = spawned {
+                tracing::error!(%error, "no thread for the trace reach");
                 state.reach.job = None;
             }
             return;

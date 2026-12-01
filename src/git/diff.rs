@@ -220,6 +220,7 @@ impl DiffLoader {
         let path = self.path.clone();
         let (source, context) = (self.source.clone(), self.context);
         std::thread::spawn(move || {
+            let _span = tracing::debug_span!("git diff", path = %path.display()).entered();
             let result = match source {
                 DiffSource::Working => file_diff(&path),
                 DiffSource::Between { from, to } => path
@@ -228,6 +229,9 @@ impl DiffLoader {
                     .ok_or_else(|| "Not a Git repository".to_string())
                     .and_then(|repo| super::history::diff_between(&repo, &from, &to, &path, context)),
             };
+            if let Err(e) = &result {
+                crate::telemetry::job_failed(e);
+            }
             let _ = sender.send(result);
         });
     }
@@ -238,7 +242,10 @@ impl DiffLoader {
         let result = match receiver.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err("Diff worker stopped".to_owned()),
+            Err(TryRecvError::Disconnected) => {
+                crate::telemetry::worker_lost("git diff");
+                Err("Diff worker stopped".to_owned())
+            }
         };
         self.pending = None;
         self.status = match result {

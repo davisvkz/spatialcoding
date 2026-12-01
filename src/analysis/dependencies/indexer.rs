@@ -335,7 +335,7 @@ impl DependencyIndexer {
                         && let Some(symbol) = symbols.get_mut(*index)
                     {
                         let mut references = result.unwrap_or_else(|err| {
-                            log::debug!("references failed: {err}");
+                            tracing::debug!(path = %path.display(), error = %err, "references failed");
                             Vec::new()
                         });
                         references.sort_unstable();

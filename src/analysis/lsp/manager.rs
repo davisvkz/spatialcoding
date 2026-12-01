@@ -62,6 +62,44 @@ pub enum LspResponse {
     Definitions(Result<Vec<PathBuf>, String>),
 }
 
+impl LspResponse {
+    /// Why the server could not answer, if it could not.
+    pub fn error(&self) -> Option<&str> {
+        match self {
+            LspResponse::Symbols(Err(e))
+            | LspResponse::References(Err(e))
+            | LspResponse::SymbolGraph(Err(e))
+            | LspResponse::Definitions(Err(e)) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl LspRequest {
+    /// The name of the request, for the log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            LspRequest::Symbols { .. } => "symbols",
+            LspRequest::References { .. } => "references",
+            LspRequest::SymbolGraph { .. } => "symbol graph",
+            LspRequest::Definitions { .. } => "definitions",
+        }
+    }
+
+    /// The file the request is about.
+    pub fn path(&self) -> &Path {
+        match self {
+            LspRequest::Symbols { path, .. }
+            | LspRequest::References { path, .. }
+            | LspRequest::SymbolGraph { path, .. }
+            | LspRequest::Definitions { path, .. } => path,
+        }
+    }
+}
+
+/// A request slower than this is logged (at debug) even when it is answered.
+const SLOW_REQUEST: std::time::Duration = std::time::Duration::from_secs(2);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerStatus {
     Starting,
@@ -212,6 +250,8 @@ fn start_worker(
                     ctx.request_repaint();
                 }
             };
+            let _server = tracing::info_span!("language server", server = server.name(), root = %root.display()).entered();
+            let start = std::time::Instant::now();
             let started = launcher(server, &root)
                 .and_then(|conn| {
                     LspClient::start_with(conn, &root, REQUEST_TIMEOUT, &server.settings(&root)).map_err(|e| e.to_string())
@@ -219,7 +259,7 @@ fn start_worker(
             let mut client = match started {
                 Ok(client) => client,
                 Err(err) => {
-                    log::warn!("{} language server: {err}", server.name());
+                    tracing::warn!(server = server.name(), error = %err, "language server failed");
                     worker_shared.lock().unwrap().failed = Some(err.clone());
                     for job in jobs_rx {
                         reply(&job, failure(&job.request, err.clone()));
@@ -227,14 +267,32 @@ fn start_worker(
                     return;
                 }
             };
+            tracing::info!(ms = crate::telemetry::ms(start.elapsed()), "language server started");
             worker_shared.lock().unwrap().progress = Some(client.progress());
+            let (mut answered, mut failed) = (0u64, 0u64);
             for job in jobs_rx {
+                let asked = std::time::Instant::now();
                 let response = run(&mut client, &job.request);
+                let took = asked.elapsed();
+                answered += 1;
+                let error = response.error();
+                failed += u64::from(error.is_some());
+                if error.is_some() || took >= SLOW_REQUEST {
+                    tracing::debug!(
+                        request = job.request.kind(),
+                        path = %job.request.path().display(),
+                        ms = crate::telemetry::ms(took),
+                        error,
+                        "language server request"
+                    );
+                }
                 reply(&job, response);
             }
+            tracing::info!(answered, failed, "language server stopped");
             // The manager is gone: dropping the client shuts the server down.
         });
     if let Err(e) = spawned {
+        tracing::error!(server = server.name(), error = %e, "no thread for the language server");
         shared.lock().unwrap().failed = Some(format!("Could not start a worker thread: {e}"));
     }
     ServerHandle {

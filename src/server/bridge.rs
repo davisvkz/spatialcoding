@@ -99,7 +99,10 @@ impl Bridge {
             for (index, stream) in listener.incoming().flatten().enumerate() {
                 let (tx, repaint, agents) = (tx.clone(), repaint.clone(), shared.clone());
                 let id = index as u64 + 1;
-                let _ = thread::Builder::new().name("mcp-connection".into()).spawn(move || serve(stream, id, tx, repaint, agents));
+                let spawned = thread::Builder::new().name("mcp-connection".into()).spawn(move || serve(stream, id, tx, repaint, agents));
+                if let Err(error) = spawned {
+                    tracing::error!(connection = id, %error, "no thread for an MCP connection");
+                }
             }
         })?;
         Ok(Self { rx, path, agents })
@@ -128,7 +131,12 @@ impl Drop for Bridge {
 
 /// One connection: read lines, hand calls to the UI, write the answers.
 fn serve(stream: UnixStream, id: u64, calls: Sender<Call>, repaint: egui::Context, agents: Agents) {
-    let Ok(mut writer) = stream.try_clone() else { return };
+    let _span = tracing::info_span!("mcp connection", connection = id, calls = tracing::field::Empty).entered();
+    let mut served = 0u64;
+    let Ok(mut writer) = stream.try_clone() else {
+        tracing::warn!("MCP connection could not be written to");
+        return;
+    };
     let mut reader = BufReader::new(stream);
     loop {
         let line = match read_capped_line(&mut reader, MAX_REQUEST_BYTES) {
@@ -147,21 +155,32 @@ fn serve(stream: UnixStream, id: u64, calls: Sender<Call>, repaint: egui::Contex
                 list.retain(|(i, _)| *i != id);
                 list.push((id, name.to_string()));
             }
+            tracing::info!(agent = name, "MCP agent connected");
             repaint.request_repaint();
             json!({"ok": null})
         } else {
             let (reply, wait) = mpsc::channel();
             let tool = request.get("tool").and_then(Value::as_str).unwrap_or_default().to_string();
             let args = request.get("args").cloned().unwrap_or(Value::Null);
+            let call = tracing::debug_span!("mcp call", tool = %tool).entered();
             if calls.send(Call { tool, args, reply }).is_err() {
                 break;
             }
             repaint.request_repaint();
-            match wait.recv_timeout(CALL_TIMEOUT) {
+            served += 1;
+            let answer = match wait.recv_timeout(CALL_TIMEOUT) {
                 Ok(Ok(value)) => json!({"ok": value}),
-                Ok(Err(e)) => json!({"error": e}),
-                Err(_) => json!({"error": "the app did not answer in time"}),
-            }
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "MCP call failed");
+                    json!({"error": e})
+                }
+                Err(_) => {
+                    tracing::warn!(timeout_ms = CALL_TIMEOUT.as_millis() as u64, "the app did not answer an MCP call in time");
+                    json!({"error": "the app did not answer in time"})
+                }
+            };
+            drop(call);
+            answer
         };
         if writeln!(writer, "{answer}").is_err() {
             break;
@@ -170,6 +189,7 @@ fn serve(stream: UnixStream, id: u64, calls: Sender<Call>, repaint: egui::Contex
     if let Ok(mut list) = agents.lock() {
         list.retain(|(i, _)| *i != id);
     }
+    tracing::Span::current().record("calls", served);
     repaint.request_repaint();
 }
 
