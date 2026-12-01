@@ -135,7 +135,7 @@ pub(crate) struct ParseCache {
 }
 
 /// A file's language and tree; `None` for files without a bundled grammar.
-type Parsed = Option<(CstLanguage, Arc<Tree>)>;
+pub(crate) type Parsed = Option<(CstLanguage, Arc<Tree>)>;
 
 /// The result of analysing a file and what it depended on.
 struct Remembered {
@@ -170,6 +170,12 @@ impl ParseCache {
         files.iter().map(|(path, _)| (self.trees[*path].0, self.trees[*path].1.clone())).collect()
     }
 
+    /// The trees already parsed, by path, with the hash of the text each was
+    /// parsed from (see [`super::StatementFinder::with_known`]).
+    pub(crate) fn known_trees(&self) -> HashMap<PathBuf, (u64, Parsed)> {
+        self.trees.clone()
+    }
+
     /// Forgets what the analysis found, keeping the trees: files appeared or
     /// vanished, which a recorded answer may not show (a symbolic link).
     pub(crate) fn forget_analyses(&mut self) {
@@ -187,7 +193,7 @@ impl ParseCache {
     }
 }
 
-fn hash_text(text: &str) -> u64 {
+pub(crate) fn hash_text(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()

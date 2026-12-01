@@ -375,6 +375,8 @@ fn measure_indexing(real: bool) {
     if real {
         harness.app_state_mut().lsp.manager = LspManager::default();
     }
+    // Every answer is applied as it comes: that is what is measured.
+    harness.app_state_mut().settings.lsp.wait_for_indexing = false;
     // A semantic level, where the relations between constructs are kept up.
     harness.app_state_mut().settings.canvas_mode = spatialcoding::canvas::semantic::CanvasMode::Module;
     harness.state_mut().open_folder(root);
@@ -421,7 +423,7 @@ fn measure_indexing(real: bool) {
     spatialcoding::probe::enable(false);
     report_frames("indexing", frames);
     let ms = |time: Duration| time.as_secs_f64() * 1000.0;
-    for name in ["sync_card_rows", "relations", "reach", "trace view"] {
+    for name in ["sync_card_rows", "relations", "reach", "trace view", "apply_dependency_edges", "deps: open files", "deps: links", "deps: edge store"] {
         if let Some((_, total, runs, worst)) = parts.iter().find(|part| part.0 == name) {
             println!("  {name:<16} total {:8.2} ms over {runs} frames, worst frame {:7.2} ms", ms(*total), ms(*worst));
         }

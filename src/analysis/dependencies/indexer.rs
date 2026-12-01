@@ -27,6 +27,10 @@ pub const MAX_IN_FLIGHT: usize = 4;
 /// again several times while it loads a workspace.
 pub const READY_SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// How long one call of [`DependencyIndexer::links`] may spend working out
+/// the links of held servers ahead of time; the rest waits for later calls.
+const WARM_BUDGET: std::time::Duration = std::time::Duration::from_millis(4);
+
 struct SymbolEntry {
     symbol: LspSymbol,
     label: String,
@@ -38,6 +42,16 @@ struct SymbolEntry {
     /// `references` are from an earlier pass and are being asked again:
     /// they keep drawing until the new answer replaces them (decision-93).
     outdated: bool,
+    /// Unique to what this symbol says (its place, kind and uses): a new one
+    /// whenever its file's symbols or its references are answered, so the
+    /// links worked out from it are kept until then (see `links`).
+    revision: u64,
+}
+
+/// A revision no symbol has had.
+fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 struct FileEntry {
@@ -120,7 +134,11 @@ pub struct DependencyIndexer {
     workspace_index: std::sync::Arc<super::WorkspaceIndex>,
     root: Option<PathBuf>,
     files: HashMap<PathBuf, FileEntry>,
-    queue: VecDeque<Job>,
+    /// The requests to send, each with its server.
+    queue: VecDeque<(ServerId, Job)>,
+    /// How many requests of each server are in `queue`, so that sending
+    /// stops as soon as no server with requests waiting has room.
+    queued: HashMap<ServerId, usize>,
     in_flight: HashMap<RequestId, Job>,
     changed: bool,
     /// Files read for the trace tray that are not on the canvas, with the
@@ -136,6 +154,19 @@ pub struct DependencyIndexer {
     ready: HashSet<ServerId>,
     /// Since when each server not yet released has been Ready without a break.
     ready_since: HashMap<ServerId, std::time::Instant>,
+    /// The language-server links of each target file, kept while nothing
+    /// they are read from changes (see [`Self::links`]).
+    target_links: std::sync::Mutex<HashMap<PathBuf, TargetLinks>>,
+}
+
+/// The links whose definitions are in one file, by symbol, and what they
+/// were read from.
+struct TargetLinks {
+    /// The file's text hash and the open files' fingerprint.
+    key: (u64, u64),
+    /// The links of each symbol, by its revision, each with the line of its
+    /// exact use (for its source label).
+    symbols: HashMap<u64, Vec<(DependencyLink, usize)>>,
 }
 
 /// What the servers said of one symbol whose uses go past the open files.
@@ -196,10 +227,7 @@ impl DependencyIndexer {
                     retried: false,
                 },
             );
-            self.queue.push_back(Job::Symbols {
-                path: path.to_path_buf(),
-                hash,
-            });
+            self.enqueue(server, Job::Symbols { path: path.to_path_buf(), hash });
         }
         self.changed = true;
         self.pump(manager);
@@ -227,7 +255,7 @@ impl DependencyIndexer {
             let Some((server, language_id)) = server_for(path) else { continue };
             let hash = hash_text(text);
             self.files.insert(path.clone(), FileEntry { hash, server, language_id, text: text.to_string(), symbols: None, stale: false, retried: false });
-            self.queue.push_back(Job::Symbols { path: path.clone(), hash });
+            self.enqueue(server, Job::Symbols { path: path.clone(), hash });
         }
         self.pump(manager);
     }
@@ -333,6 +361,7 @@ impl DependencyIndexer {
                             name_end: s.selection_range.end,
                             references: None,
                             outdated: false,
+                            revision: next_revision(),
                         })
                         .collect();
                     // Asked again: each symbol keeps the references of the
@@ -342,16 +371,18 @@ impl DependencyIndexer {
                         if let Some(old) = entry.symbols().iter().find(|old| old.position == symbol.position && old.references.is_some()) {
                             symbol.references = old.references.clone();
                             symbol.outdated = true;
+                            // The same symbol with the same uses: what was
+                            // worked out from it still holds.
+                            if label_span(old) == label_span(symbol) && old.name_end == symbol.name_end {
+                                symbol.revision = old.revision;
+                            }
                         }
                     }
                     let after = visible(&self.open_paths, path, &picked);
                     for index in 0..picked.len() {
-                        self.queue.push_back(Job::References {
-                            path: path.clone(),
-                            hash: *hash,
-                            index,
-                        });
+                        self.queue.push_back((entry.server, Job::References { path: path.clone(), hash: *hash, index }));
                     }
+                    *self.queued.entry(entry.server).or_default() += picked.len();
                     source_labels_changed = !entry.symbols().iter().map(label_span)
                         .eq(picked.iter().map(label_span));
                     self.changed |= before != after;
@@ -410,6 +441,7 @@ impl DependencyIndexer {
                         self.answers += u64::from(known != references.as_slice());
                         symbol.references = Some(references);
                         symbol.outdated = false;
+                        symbol.revision = next_revision();
                     }
                 }
                 _ => {}
@@ -472,9 +504,8 @@ impl DependencyIndexer {
             }
             let status = manager.status(server, root);
             let files = self.files.values().filter(|entry| entry.server == server);
-            let pending = self.queue.iter().chain(self.in_flight.values()).any(|job| {
-                self.files.get(job.file().0).is_some_and(|entry| entry.server == server)
-            });
+            let pending = self.queued.get(&server).is_some_and(|&n| n > 0)
+                || self.in_flight.values().any(|job| self.files.get(job.file().0).is_some_and(|entry| entry.server == server));
             let finished = finished_pass(status.clone(), files, pending);
             let mut since = self.ready_since.get(&server).copied();
             if release_due(status, &mut since, finished, now) {
@@ -508,8 +539,13 @@ impl DependencyIndexer {
                 symbol.outdated = true;
             }
         }
-        let hash = entry.hash;
-        self.queue.push_back(Job::Symbols { path: path.to_path_buf(), hash });
+        let (hash, server) = (entry.hash, entry.server);
+        self.enqueue(server, Job::Symbols { path: path.to_path_buf(), hash });
+    }
+
+    fn enqueue(&mut self, server: ServerId, job: Job) {
+        self.queue.push_back((server, job));
+        *self.queued.entry(server).or_default() += 1;
     }
 
     // A file's symbols also provide the source label for edges produced by
@@ -540,17 +576,27 @@ impl DependencyIndexer {
                 *busy.entry(entry.server).or_default() += 1;
             }
         }
+        // Walking the whole queue for each answer cost tens of milliseconds a
+        // frame with thousands of references queued (TASK-133): stop once no
+        // server with requests waiting has room.
+        let room = |busy: &HashMap<ServerId, usize>, queued: &HashMap<ServerId, usize>| {
+            queued.iter().any(|(server, &n)| n > 0 && busy.get(server).copied().unwrap_or(0) < MAX_IN_FLIGHT)
+        };
         let mut waiting = VecDeque::new();
-        while let Some(job) = self.queue.pop_front() {
+        while room(&busy, &self.queued) {
+            let Some((server, job)) = self.queue.pop_front() else { break };
+            if busy.get(&server).copied().unwrap_or(0) >= MAX_IN_FLIGHT {
+                waiting.push_back((server, job));
+                continue;
+            }
+            if let Some(n) = self.queued.get_mut(&server) {
+                *n = n.saturating_sub(1);
+            }
             let (path, hash) = job.file();
             let Some(entry) = self.files.get(path).filter(|e| e.hash == hash) else {
                 continue;
             };
             let count = busy.entry(entry.server).or_default();
-            if *count >= MAX_IN_FLIGHT {
-                waiting.push_back(job);
-                continue;
-            }
             let request = match &job {
                 Job::Symbols { path, .. } => LspRequest::Symbols {
                     path: path.clone(),
@@ -572,6 +618,7 @@ impl DependencyIndexer {
             let id = manager.request(None, entry.server, &root, request);
             self.in_flight.insert(id, job);
         }
+        waiting.append(&mut self.queue);
         self.queue = waiting;
     }
 
@@ -631,50 +678,110 @@ impl DependencyIndexer {
     }
 
     /// Every link between the open files known so far.
+    ///
+    /// The language-server links of each symbol are worked out once and kept
+    /// while the symbol's answer, its file's text and the open files are the
+    /// same, so an answer about one symbol works out that symbol's links
+    /// only. Before, every answer worked out every link again and parsed every
+    /// file that uses a symbol, about 0.4 s on the UI thread for this
+    /// repository (TASK-133). The source labels (which read the symbols of
+    /// other files) and the imports said twice are settled on the whole list.
     pub fn links(&self, open: &OpenFiles) -> Vec<DependencyLink> {
         profiling::function_scope!();
-        let mut finder = StatementFinder::default();
+        use crate::edges::style::RelationshipType;
+        let fingerprint = open_fingerprint(open);
         let mut targets: Vec<(&PathBuf, &FileEntry)> = self.files.iter().collect();
         targets.sort_by_key(|(path, _)| *path);
         let mut out: Vec<_> = self.local.links.iter().filter(|l| open.get(&l.source).is_some() && open.get(&l.target).is_some()).cloned().collect();
+        let syntax_imports: HashSet<(PathBuf, PathBuf, LineSpan)> = out
+            .iter()
+            .filter(|l| l.relationship == RelationshipType::Imports)
+            .map(|l| (l.source.clone(), l.target.clone(), l.usage))
+            .collect();
+        let mut cache = self.target_links.lock().unwrap_or_else(|e| e.into_inner());
+        let mut finder: Option<StatementFinder> = None;
+        let mut seen = HashSet::new();
+        let warm_until = std::time::Instant::now() + WARM_BUDGET;
         for (target, entry) in targets {
             let Some(Ok(symbols)) = &entry.symbols else { continue };
-            if !open.contains_path(target) || !self.shows(entry.server) {
+            if !open.contains_path(target) {
                 continue;
             }
-            for symbol in symbols {
-                let Some(references) = &symbol.references else { continue };
-                let name_span = Self::name_byte_span(
-                    &entry.text,
-                    symbol.position,
-                    symbol.name_end,
-                );
-                for usage in usage_occurrences(target, references, open, &mut finder) {
-                    let relationship = open.get(&usage.source).map(|(_, text)| finder.relationship_at(&usage.source, text, usage.range.start.line, usage.range.start.character)).unwrap_or_default();
-                    if relationship == crate::edges::style::RelationshipType::Imports
-                        && out.iter().any(|l| l.relationship == relationship && l.source == usage.source && l.target == *target && l.usage == usage.span) {
+            // A held server's links are worked out as its answers come, so
+            // that releasing it does not work them all out in one frame.
+            let shown = self.shows(entry.server);
+            seen.insert(target.clone());
+            let key = (entry.hash, fingerprint);
+            let cached = cache.entry(target.clone()).or_insert_with(|| TargetLinks { key, symbols: HashMap::new() });
+            if cached.key != key {
+                *cached = TargetLinks { key, symbols: HashMap::new() };
+            }
+            let mut revisions = HashSet::new();
+            // An import of this file said by two of its symbols is drawn once.
+            let mut imports: HashSet<(PathBuf, LineSpan)> = HashSet::new();
+            for symbol in symbols.iter().filter(|symbol| symbol.references.is_some()) {
+                revisions.insert(symbol.revision);
+                // Nothing of a held server is drawn, so its links can wait.
+                if !shown && !cached.symbols.contains_key(&symbol.revision) && std::time::Instant::now() > warm_until {
+                    continue;
+                }
+                let links = cached.symbols.entry(symbol.revision).or_insert_with(|| {
+                    let finder = finder.get_or_insert_with(|| StatementFinder::with_known(self.parse_cache.known_trees()));
+                    Self::symbol_links(target, &entry.text, symbol, open, finder)
+                });
+                if !shown {
+                    continue;
+                }
+                for (link, line) in links.iter() {
+                    if link.relationship == RelationshipType::Imports
+                        && (syntax_imports.contains(&(link.source.clone(), link.target.clone(), link.usage))
+                            || !imports.insert((link.source.clone(), link.usage)))
+                    {
                         continue;
                     }
-                    let source_label = self.enclosing_symbol_label(&usage.source, usage.range.start.line);
-                    let source_name_span = open.get(&usage.source).and_then(|(_, text)|
-                        Self::name_byte_span(text, usage.range.start, usage.range.end));
-                    out.push(DependencyLink {
-                        evidence: super::LinkEvidence::LanguageServer,
-                        relationship,
-                        source: usage.source,
-                        target: target.clone(),
-                        label: symbol.label.clone(),
-                        source_label,
-                        usage: usage.span,
-                        definition: symbol.definition,
-                        name_span,
-                        source_name_span,
-                        kind: crate::edges::edge_store::EdgeKind::Direct,
-                    });
+                    let mut link = link.clone();
+                    link.source_label = self.enclosing_symbol_label(&link.source, *line);
+                    out.push(link);
                 }
             }
+            cached.symbols.retain(|revision, _| revisions.contains(revision));
         }
+        cache.retain(|target, _| seen.contains(target));
         out
+    }
+
+    /// The language-server links of one symbol defined in `target` (whose
+    /// text is `text`), each with the line of its exact use; no source label.
+    fn symbol_links(target: &Path, text: &str, symbol: &SymbolEntry, open: &OpenFiles, finder: &mut StatementFinder) -> Vec<(DependencyLink, usize)> {
+        let Some(references) = &symbol.references else { return Vec::new() };
+        let name_span = Self::name_byte_span(text, symbol.position, symbol.name_end);
+        usage_occurrences(target, references, open, finder)
+            .into_iter()
+            .map(|usage| {
+                let (relationship, source_name_span) = match open.get(&usage.source) {
+                    Some((_, source_text)) => (
+                        finder.relationship_at(&usage.source, source_text, usage.range.start.line, usage.range.start.character),
+                        finder.name_span(&usage.source, source_text, usage.range.start, usage.range.end),
+                    ),
+                    None => (Default::default(), None),
+                };
+                let line = usage.range.start.line;
+                let link = DependencyLink {
+                    evidence: super::LinkEvidence::LanguageServer,
+                    relationship,
+                    source: usage.source,
+                    target: target.to_path_buf(),
+                    label: symbol.label.clone(),
+                    source_label: None,
+                    usage: usage.span,
+                    definition: symbol.definition,
+                    name_span,
+                    source_name_span,
+                    kind: crate::edges::edge_store::EdgeKind::Direct,
+                };
+                (link, line)
+            })
+            .collect()
     }
 
     /// Kind label of the picked symbol in `source` whose definition encloses
@@ -811,6 +918,17 @@ fn is_open_reference(paths: &OpenFilePaths, target: &Path, location: &Location) 
 /// outdated, none waits to be asked again, and no request of it is `pending`.
 fn finished_pass<'a>(status: Option<ServerStatus>, mut files: impl Iterator<Item = &'a FileEntry>, pending: bool) -> bool {
     status == Some(ServerStatus::Ready) && !pending && files.all(|entry| entry.answered() && !(entry.stale && !entry.retried))
+}
+
+/// Which files are open and which text each has, cheaply: their paths, the
+/// lengths of their texts and where those texts are (a replaced text is a
+/// new string), so a list worked out for other open files is not reused.
+fn open_fingerprint(open: &OpenFiles) -> u64 {
+    open.iter().fold(0u64, |acc, (path, text)| {
+        let mut hasher = DefaultHasher::new();
+        (path, text.len(), text.as_ptr() as usize).hash(&mut hasher);
+        acc ^ hasher.finish()
+    })
 }
 
 /// Whether a server with `status` is done enough for its edges to show: it
@@ -1078,6 +1196,39 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn links_worked_out_once_are_the_ones_worked_out_from_scratch() {
+        let (_dir, mut indexer, mut manager, target, source) = indexer_with_two_calls();
+        let open = OpenFiles::new([(target.as_path(), TARGET), (source.as_path(), SOURCE)]);
+        let fresh = |indexer: &DependencyIndexer| {
+            indexer.target_links.lock().unwrap().clear();
+            indexer.links(&open)
+        };
+        let first = indexer.links(&open);
+        assert_eq!(format!("{:?}", indexer.links(&open)), format!("{first:?}"), "kept");
+        assert_eq!(format!("{:?}", fresh(&indexer)), format!("{first:?}"), "the same from scratch");
+
+        let hash = hash_text(TARGET);
+        answer(&mut indexer, &mut manager, Job::References { path: target.clone(), hash, index: 0 }, calls(&source, 1));
+        let after = indexer.links(&open);
+        assert_eq!(after.len(), 1, "a new answer is worked out again");
+        assert_eq!(format!("{:?}", fresh(&indexer)), format!("{after:?}"));
+    }
+
+    #[test]
+    fn the_queue_counts_what_each_server_has_waiting() {
+        let mut manager = failing_manager();
+        let mut indexer = DependencyIndexer::default();
+        let files: Vec<(PathBuf, String)> = (0..10).map(|i| (PathBuf::from(format!("/p/f{i}.rs")), format!("fn f{i}() {{}}"))).collect();
+        let refs: Vec<(&Path, &str)> = files.iter().map(|(path, text)| (path.as_path(), text.as_str())).collect();
+        indexer.rebuild(&mut manager, Path::new("/p"), &refs);
+        let waiting: usize = indexer.queued.values().sum();
+        assert_eq!(waiting, indexer.queue.len());
+        assert_eq!(indexer.in_flight.len(), MAX_IN_FLIGHT, "a full server takes no more");
+        assert_eq!(indexer.queue.len(), 10 - MAX_IN_FLIGHT);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_failed_answer_keeps_the_references_it_was_asked_to_refresh() {
         let (_dir, mut indexer, mut manager, target, source) = indexer_with_two_calls();
         let open = OpenFiles::new([(target.as_path(), TARGET), (source.as_path(), SOURCE)]);
@@ -1182,6 +1333,7 @@ mod tests {
                 Location { path: definition.clone(), range: range(16, 21) },
             ]),
             outdated: false,
+            revision: 0,
         }]));
         indexer.files.insert(source.clone(), file(source_text, vec![]));
         let occurrences = indexer.symbol_occurrences(&source, 0);
@@ -1215,6 +1367,7 @@ mod tests {
         assert!(indexer.answers() > before, "an answer that tells of a use counts, though it changes no edge");
         let told = indexer.answers();
         indexer.queue.clear();
+        indexer.queued.clear();
         let again = Location { path: caller.clone(), range: crate::analysis::lsp::Range { start: at(1, 4), end: at(1, 5) } };
         answer(&mut indexer, &mut manager, Job::References { path: target.clone(), hash, index: 0 }, LspResponse::References(Ok(vec![again])));
         assert_eq!(indexer.answers(), told, "the same answer again tells nothing new");

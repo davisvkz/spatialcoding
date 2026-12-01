@@ -803,6 +803,7 @@ pub fn poll_lsp(state: &mut AppState) {
             ),
         }
     }
+    let part = crate::probe::scope("lsp: answers");
     for (id, response) in state.lsp.manager.poll() {
         // What the trace tray asked about the construct it is reading.
         let Some(response) = state.reach.receive(id, response) else { continue };
@@ -810,7 +811,10 @@ pub fn poll_lsp(state: &mut AppState) {
             state.deps.receive(&mut state.lsp.manager, id, response);
         }
     }
+    drop(part);
+    let part = crate::probe::scope("deps: tick");
     state.deps.tick(&mut state.lsp.manager);
+    drop(part);
     auto_open_matches(state);
     crate::importers::finish(state);
     let refreshed = state.changes.poll();
@@ -889,11 +893,17 @@ fn apply_dependency_edges(state: &mut AppState) {
 
     // Explicit and polled refreshes both publish the latest indexer state.
     state.deps.take_changed();
+    let _whole = crate::probe::scope("apply_dependency_edges");
+    let part = crate::probe::scope("deps: open files");
     let nodes = &state.node_store.file_nodes;
     let open = state.deps.open_files(nodes.values().map(|n| (n.path.as_path(), n.content.as_str())));
     let ids: HashMap<&Path, u64> = nodes.values().map(|n| (n.path.as_path(), n.id)).collect();
+    drop(part);
 
+    let part = crate::probe::scope("deps: links");
     let mut links = state.deps.links(&open);
+    drop(part);
+    let _part = crate::probe::scope("deps: edge store");
     let mut changes: Vec<_> = links.iter().map(|l| state.git_comparison.diff.as_ref().map(|d| d.state_for(l)).unwrap_or_default()).collect();
     // The kind of each link was decided by the local analysis; links that no
     // longer exist (a Git comparison) keep the one they had in the baseline.
