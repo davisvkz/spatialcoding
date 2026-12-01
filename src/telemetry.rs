@@ -15,11 +15,16 @@
 //! The `log` records of dependencies (eframe, notify, ureq) reach both through
 //! the `tracing-log` bridge. Hot per-frame code is measured with `profiling`
 //! (Tracy) and [`crate::probe`], not with spans; [`FrameWatch`] turns the
-//! probe's parts of a slow frame into one warning.
+//! probe's parts of a slow frame into one warning, and its watchdog thread
+//! warns about a frame that has not ended at all, naming the part still
+//! running. A GUI run also logs its machine ([`log_environment`]) and the
+//! minute summary of frame times carries the process's memory.
 
 use std::any::Any;
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use tracing_subscriber::fmt::format::FmtSpan;
@@ -56,6 +61,16 @@ pub struct Guard {
     _file: Option<tracing_appender::non_blocking::WorkerGuard>,
     /// This run's log file, when one is written.
     pub file: Option<PathBuf>,
+}
+
+impl Guard {
+    /// Ends the process with `code` once the queued lines are in the file:
+    /// `std::process::exit` runs no destructor, so without this the last
+    /// lines (usually the error that explains the exit) can be lost.
+    pub fn exit(self, code: i32) -> ! {
+        drop(self);
+        std::process::exit(code)
+    }
 }
 
 /// Where the log files go: `SPATIALCODING_LOG_DIR`, else
@@ -334,9 +349,12 @@ impl FrameWatch {
     }
 
     /// Turns the watch on for the process: the probe keeps the parts of each
-    /// frame from now on. The binary calls it; tests leave it off.
+    /// frame from now on, and the `frame-watchdog` thread starts (see
+    /// [`StuckWatch`]). The binary calls it; tests leave it off.
     pub fn enable() {
         crate::probe::watch_frames(true);
+        static WATCHDOG: std::sync::Once = std::sync::Once::new();
+        WATCHDOG.call_once(|| spawn_watchdog(StuckWatch::from_env()));
     }
 
     /// Whether [`Self::enable`] was called.
@@ -347,12 +365,19 @@ impl FrameWatch {
     /// A frame starts on this thread.
     pub fn begin(&self) {
         crate::probe::begin_frame();
+        FRAME_COUNT.fetch_add(1, Ordering::Relaxed);
+        FRAME_STARTED.store(since_base(Instant::now()), Ordering::Relaxed);
     }
 
     /// The frame begun with [`Self::begin`] took `total`: logs what it calls
     /// for, with the probe's parts. `nodes` and `edges` say how much was on
     /// the canvas.
     pub fn record(&mut self, total: Duration, nodes: usize, edges: usize) {
+        FRAME_STARTED.store(0, Ordering::Relaxed);
+        let frame = FRAME_COUNT.load(Ordering::Relaxed);
+        if STUCK_REPORTED.load(Ordering::Relaxed) == frame {
+            tracing::info!(target: "spatialcoding::frame", frame, total_ms = ms(total), "frame unstuck");
+        }
         let parts = crate::probe::frame();
         let (slow, summary) = self.observe(Instant::now(), total, &parts);
         if let Some(slow) = slow {
@@ -375,6 +400,7 @@ impl FrameWatch {
             );
         }
         if let Some(s) = summary {
+            let memory = memory();
             tracing::info!(
                 target: "spatialcoding::frame",
                 frames = s.frames,
@@ -383,10 +409,180 @@ impl FrameWatch {
                 p95_ms = ms(s.p95),
                 max_ms = ms(s.max),
                 over_s = s.over.as_secs(),
+                nodes,
+                edges,
+                rss_mb = memory.map(|m| m.rss_mb()),
+                rss_peak_mb = memory.map(|m| m.peak_mb()),
                 "frame times"
             );
         }
     }
+}
+
+/// When the frame now running began, in nanoseconds since [`clock_base`]
+/// (at least 1); 0 between frames. Written by [`FrameWatch`], read by the
+/// watchdog.
+static FRAME_STARTED: AtomicU64 = AtomicU64::new(0);
+/// Frames begun so far: tells one long frame from the next.
+static FRAME_COUNT: AtomicU64 = AtomicU64::new(0);
+/// The last frame the watchdog reported stuck, so its end is logged too.
+static STUCK_REPORTED: AtomicU64 = AtomicU64::new(0);
+
+fn clock_base() -> Instant {
+    static BASE: OnceLock<Instant> = OnceLock::new();
+    *BASE.get_or_init(Instant::now)
+}
+
+fn since_base(now: Instant) -> u64 {
+    (now.saturating_duration_since(clock_base()).as_nanos() as u64).max(1)
+}
+
+/// When a frame that has not ended is reported: once it has been open for
+/// the limit (`SPATIALCODING_STUCK_FRAME_MS`, default 3 s, `0` off), then
+/// every [`Self::REPEAT`] while it stays open, as an error from
+/// [`Self::SEVERE`].
+pub struct StuckWatch {
+    after: Option<Duration>,
+    frame: u64,
+    next: Duration,
+}
+
+/// A frame still open when the watchdog looked.
+#[derive(Debug, PartialEq)]
+pub struct Stuck {
+    pub frame: u64,
+    pub open_for: Duration,
+    pub severe: bool,
+}
+
+impl StuckWatch {
+    pub const DEFAULT_AFTER: Duration = Duration::from_secs(3);
+    pub const REPEAT: Duration = Duration::from_secs(10);
+    pub const SEVERE: Duration = Duration::from_secs(30);
+    /// How often the watchdog looks.
+    const POLL: Duration = Duration::from_millis(250);
+
+    pub fn new(after: Option<Duration>) -> Self {
+        Self { after, frame: 0, next: after.unwrap_or_default() }
+    }
+
+    pub fn from_env() -> Self {
+        Self::new(millis_from(std::env::var("SPATIALCODING_STUCK_FRAME_MS").ok(), Self::DEFAULT_AFTER))
+    }
+
+    /// Frame `frame` has been open for `open_for` (`None`: no frame is
+    /// running). Returns the report due now, if any.
+    pub fn check(&mut self, frame: u64, open_for: Option<Duration>) -> Option<Stuck> {
+        let after = self.after?;
+        let open_for = open_for?;
+        if frame != self.frame {
+            self.frame = frame;
+            self.next = after;
+        }
+        if open_for < self.next {
+            return None;
+        }
+        while self.next <= open_for {
+            self.next += Self::REPEAT;
+        }
+        Some(Stuck { frame, open_for, severe: open_for >= Self::SEVERE })
+    }
+}
+
+/// Starts the `frame-watchdog` thread, which reports a frame that has not
+/// ended with the probe's part still running. Another thread's backtrace
+/// cannot be taken in stable Rust, so the part is what places the hang.
+fn spawn_watchdog(mut watch: StuckWatch) {
+    if watch.after.is_none() {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("frame-watchdog".into()).spawn(move || {
+        loop {
+            std::thread::sleep(StuckWatch::POLL);
+            let frame = FRAME_COUNT.load(Ordering::Relaxed);
+            let started = FRAME_STARTED.load(Ordering::Relaxed);
+            let open_for = (started != 0).then(|| Duration::from_nanos(since_base(Instant::now()).saturating_sub(started)));
+            let Some(stuck) = watch.check(frame, open_for) else { continue };
+            STUCK_REPORTED.store(stuck.frame, Ordering::Relaxed);
+            let part = crate::probe::open_part();
+            let open_s = (stuck.open_for.as_secs_f64() * 10.0).round() / 10.0;
+            if stuck.severe {
+                tracing::error!(target: "spatialcoding::frame", frame = stuck.frame, open_s, part, "frame stuck");
+            } else {
+                tracing::warn!(target: "spatialcoding::frame", frame = stuck.frame, open_s, part, "frame stuck");
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "no frame watchdog");
+    }
+}
+
+/// The memory of this process.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Memory {
+    /// Resident now, in KiB.
+    pub rss_kib: u64,
+    /// The most it has been resident, in KiB.
+    pub peak_kib: u64,
+}
+
+impl Memory {
+    pub fn rss_mb(self) -> f64 {
+        (self.rss_kib as f64 / 1024.0).round()
+    }
+
+    pub fn peak_mb(self) -> f64 {
+        (self.peak_kib as f64 / 1024.0).round()
+    }
+}
+
+/// This process's memory, from `/proc/self/status` (Linux only).
+pub fn memory() -> Option<Memory> {
+    parse_status(&std::fs::read_to_string("/proc/self/status").ok()?)
+}
+
+/// `VmRSS` and `VmHWM` of a `/proc/<pid>/status` text.
+fn parse_status(status: &str) -> Option<Memory> {
+    let field = |name: &str| {
+        status.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':')?.trim().strip_suffix("kB")?.trim().parse().ok())
+    };
+    Some(Memory { rss_kib: field("VmRSS")?, peak_kib: field("VmHWM")? })
+}
+
+/// Logs the machine a GUI run is on, so a slow frame can be read against it:
+/// the OpenGL renderer, vendor and version, the system, the session type
+/// (Wayland or X11), the scale, the cores and the memory at start.
+pub fn log_environment(cc: &eframe::CreationContext<'_>) {
+    use eframe::glow::HasContext;
+    let gl = cc.gl.as_ref().map(|gl| {
+        // SAFETY: plain `glGetString` queries on the context eframe made current.
+        unsafe {
+            (
+                gl.get_parameter_string(eframe::glow::RENDERER),
+                gl.get_parameter_string(eframe::glow::VENDOR),
+                gl.get_parameter_string(eframe::glow::VERSION),
+            )
+        }
+    });
+    let (renderer, vendor, version) = match gl {
+        Some((renderer, vendor, version)) => (Some(renderer), Some(vendor), Some(version)),
+        None => (None, None, None),
+    };
+    let memory = memory();
+    tracing::info!(
+        gl_renderer = renderer,
+        gl_vendor = vendor,
+        gl_version = version,
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|k| k.trim().to_string()),
+        session = std::env::var("XDG_SESSION_TYPE").ok(),
+        scale = cc.egui_ctx.pixels_per_point(),
+        cores = std::thread::available_parallelism().map(|n| n.get()).ok(),
+        rss_mb = memory.map(|m| m.rss_mb()),
+        "environment"
+    );
 }
 
 /// Runs `work` with every event and closed span, at every level, written as
@@ -423,7 +619,12 @@ pub(crate) fn capture<R>(work: impl FnOnce() -> R) -> (R, String) {
 }
 
 fn threshold_from(value: Option<String>, debug: bool) -> Option<Duration> {
-    let default = Duration::from_millis(if debug { 200 } else { 50 });
+    millis_from(value, Duration::from_millis(if debug { 200 } else { 50 }))
+}
+
+/// Milliseconds from an environment variable: `0` is off (`None`), anything
+/// that is not a number is `default`.
+fn millis_from(value: Option<String>, default: Duration) -> Option<Duration> {
     match value.as_deref().map(str::trim).map(str::parse::<u64>) {
         Some(Ok(0)) => None,
         Some(Ok(millis)) => Some(Duration::from_millis(millis)),
@@ -542,5 +743,41 @@ mod tests {
         assert_eq!(summary.slow, 51, "frames of 50 ms and more");
         assert_eq!((summary.p50, summary.p95, summary.max), (ms(51), ms(95), ms(100)));
         assert!(watch.observe(t0 + FrameWatch::SUMMARY_EVERY + ms(1), ms(1), &[]).1.is_none(), "a new window");
+    }
+
+    #[test]
+    fn a_stuck_frame_is_reported_at_the_limit_then_every_ten_seconds() {
+        let mut watch = StuckWatch::new(Some(Duration::from_secs(3)));
+        let secs = Duration::from_secs;
+        assert_eq!(watch.check(1, None), None, "no frame running");
+        assert_eq!(watch.check(1, Some(secs(2))), None, "under the limit");
+        let first = watch.check(1, Some(secs(3))).expect("at the limit");
+        assert_eq!((first.frame, first.severe), (1, false));
+        assert_eq!(watch.check(1, Some(secs(4))), None, "once until the repeat");
+        assert!(watch.check(1, Some(secs(13))).is_some(), "ten seconds later");
+        assert_eq!(watch.check(1, Some(secs(14))), None);
+        assert!(watch.check(1, Some(secs(33))).expect("again").severe, "an error from 30 s");
+        assert_eq!(watch.check(2, Some(secs(1))), None, "a new frame starts over");
+        assert!(watch.check(2, Some(secs(3))).is_some());
+    }
+
+    #[test]
+    fn a_stuck_frame_is_not_watched_when_the_limit_is_zero() {
+        let mut watch = StuckWatch::new(millis_from(Some("0".into()), StuckWatch::DEFAULT_AFTER));
+        assert_eq!(watch.check(1, Some(Duration::from_secs(60))), None);
+        assert_eq!(millis_from(None, StuckWatch::DEFAULT_AFTER), Some(StuckWatch::DEFAULT_AFTER));
+        assert_eq!(millis_from(Some("1500".into()), StuckWatch::DEFAULT_AFTER), Some(Duration::from_millis(1500)));
+    }
+
+    #[test]
+    fn the_memory_is_read_from_the_status_text() {
+        let status = "Name:\tspatialcoding\nVmHWM:\t  412340 kB\nVmRSS:\t  204800 kB\nThreads:\t12\n";
+        let parsed = parse_status(status).expect("both fields");
+        assert_eq!(parsed, Memory { rss_kib: 204_800, peak_kib: 412_340 });
+        assert_eq!((parsed.rss_mb(), parsed.peak_mb()), (200.0, 403.0));
+        assert_eq!(parse_status("VmRSS:\t1 kB\n"), None, "no peak");
+        if cfg!(target_os = "linux") {
+            assert!(memory().is_some_and(|m| m.rss_kib > 0 && m.peak_kib >= m.rss_kib));
+        }
     }
 }
