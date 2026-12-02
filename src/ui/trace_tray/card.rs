@@ -283,7 +283,7 @@ pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, car
 }
 
 /// One source line as a layout job, without its line break.
-fn line_job(spans: &[(syntect::highlighting::Style, String)], fallback: Color32) -> LayoutJob {
+fn line_job(spans: &[(crate::highlight::palette::Paint, String)], fallback: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_rows = 1;
     job.wrap.max_width = f32::INFINITY;
@@ -292,7 +292,8 @@ fn line_job(spans: &[(syntect::highlighting::Style, String)], fallback: Color32)
         if text.is_empty() {
             continue;
         }
-        let color = Highlighter::style_to_egui_color(style);
+        // The tray is chrome: its code keeps the design's palette in every canvas mode.
+        let color = crate::highlight::palette::SyntaxPalette::Etchpad.color(*style);
         job.append(text, 0.0, TextFormat { font_id: FontId::monospace(FONT), color: if color.a() == 0 { fallback } else { color }, ..Default::default() });
     }
     job

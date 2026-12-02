@@ -2,17 +2,21 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use syntect::easy::HighlightLines;
-use syntect::highlighting::{Style, ThemeSet};
+use syntect::highlighting::ThemeSet;
 use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
+use super::palette::{HighlightedLine, Paint};
 use super::treesitter_hl::TreeSitterHighlighter;
 
 pub struct Highlighter {
     tree_sitter: TreeSitterHighlighter,
     syntax_set: SyntaxSet,
     theme_set: ThemeSet,
-    cache: HashMap<String, Vec<Vec<(Style, String)>>>,
+    cache: HashMap<String, Vec<HighlightedLine>>,
+    /// Files highlighted since the start: a test reads it to see that
+    /// nothing is highlighted again.
+    highlighted: usize,
 }
 
 impl Highlighter {
@@ -22,12 +26,18 @@ impl Highlighter {
             syntax_set: SyntaxSet::load_defaults_newlines(),
             theme_set: ThemeSet::load_defaults(),
             cache: HashMap::new(),
+            highlighted: 0,
         }
     }
 
-    pub fn highlight_file(&mut self, path: &Path, content: &str) -> &[Vec<(Style, String)>] {
+    /// The lines of a file as spans with what each one is. The color of a
+    /// span comes from the palette of whoever paints it.
+    pub fn highlight_file(&mut self, path: &Path, content: &str) -> &[HighlightedLine] {
         profiling::function_scope!();
         let key = path.to_string_lossy().into_owned();
+        if !self.cache.contains_key(&key) {
+            self.highlighted += 1;
+        }
 
         if !self.cache.contains_key(&key)
             && let Some(lines) = self.tree_sitter.highlight(path, content)
@@ -60,8 +70,13 @@ impl Highlighter {
                 let ranges = highlighter
                     .highlight_line(line, &self.syntax_set)
                     .unwrap_or_default();
-                let owned: Vec<(Style, String)> =
-                    ranges.into_iter().map(|(s, t)| (s, t.to_string())).collect();
+                let owned: HighlightedLine = ranges
+                    .into_iter()
+                    .map(|(s, t)| {
+                        let c = s.foreground;
+                        (Paint::Fixed(egui::Color32::from_rgba_premultiplied(c.r, c.g, c.b, c.a)), t.to_string())
+                    })
+                    .collect();
                 lines.push(owned);
             }
 
@@ -80,47 +95,17 @@ impl Highlighter {
         self.cache.clear();
     }
 
-    pub fn style_to_egui_color(style: &Style) -> egui::Color32 {
-        egui::Color32::from_rgba_premultiplied(
-            style.foreground.r,
-            style.foreground.g,
-            style.foreground.b,
-            style.foreground.a,
-        )
-    }
-
-    pub fn highlighted_lines_to_layout_job(
-        lines: &[Vec<(Style, String)>],
-        font_size: f32,
-        max_lines: usize,
-    ) -> egui::text::LayoutJob {
-        let mut job = egui::text::LayoutJob::default();
-
-        let limit = lines.len().min(max_lines);
-        for line in &lines[..limit] {
-            for (style, text) in line {
-                job.append(
-                    text,
-                    0.0,
-                    egui::text::TextFormat {
-                        font_id: egui::FontId::monospace(font_size),
-                        color: Self::style_to_egui_color(style),
-                        ..Default::default()
-                    },
-                );
-            }
-        }
-
-        job
+    /// How many files were highlighted since the start.
+    pub fn highlighted_files(&self) -> usize {
+        self.highlighted
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use syntect::highlighting::{Color, FontStyle};
 
-    fn joined(lines: &[Vec<(Style, String)>]) -> String {
+    fn joined(lines: &[HighlightedLine]) -> String {
         lines.iter().flatten().map(|(_, text)| text.as_str()).collect()
     }
 
@@ -156,27 +141,23 @@ mod tests {
     }
 
     #[test]
-    fn style_to_egui_color_copies_foreground() {
-        let style = Style {
-            foreground: Color { r: 10, g: 20, b: 30, a: 255 },
-            background: Color::WHITE,
-            font_style: FontStyle::empty(),
-        };
-        assert_eq!(
-            Highlighter::style_to_egui_color(&style),
-            egui::Color32::from_rgb(10, 20, 30)
-        );
+    fn the_fallback_gives_fixed_colors_and_a_bundled_grammar_gives_classes() {
+        let mut hl = Highlighter::new();
+        let fallback = hl.highlight_file(Path::new("a.json"), "{\"a\": 1}\n").to_vec();
+        assert!(fallback.iter().flatten().all(|(paint, _)| matches!(paint, Paint::Fixed(_))));
+        let classed = hl.highlight_file(Path::new("a.rs"), "fn a() {}\n").to_vec();
+        assert!(classed.iter().flatten().all(|(paint, _)| matches!(paint, Paint::Class(_))));
     }
 
     #[test]
-    fn layout_job_respects_max_lines() {
+    fn a_file_is_highlighted_once_until_it_is_invalidated() {
         let mut hl = Highlighter::new();
-        let lines = hl.highlight_file(Path::new("a.txt"), "a\nb\nc\n").to_vec();
-
-        let job = Highlighter::highlighted_lines_to_layout_job(&lines, 12.0, 2);
-        assert_eq!(job.text, "a\nb\n");
-
-        let all = Highlighter::highlighted_lines_to_layout_job(&lines, 12.0, 100);
-        assert_eq!(all.text, "a\nb\nc\n");
+        let path = Path::new("a.rs");
+        hl.highlight_file(path, "fn a() {}\n");
+        hl.highlight_file(path, "fn a() {}\n");
+        assert_eq!(hl.highlighted_files(), 1);
+        hl.invalidate(path);
+        hl.highlight_file(path, "fn b() {}\n");
+        assert_eq!(hl.highlighted_files(), 2);
     }
 }

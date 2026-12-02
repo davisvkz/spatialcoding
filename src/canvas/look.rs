@@ -8,7 +8,12 @@ use std::sync::OnceLock;
 use egui::Color32;
 
 use super::semantic::CanvasMode;
+use crate::highlight::palette::SyntaxPalette;
 use crate::ui::theme::Theme;
+
+/// The font family of Classic code: egui's own monospace (Hack), which the
+/// reference's `monospace` falls back to. `ui::icons::install` registers it.
+pub const CLASSIC_CODE_FAMILY: &str = "classic-code";
 
 /// A length given in world units and kept inside a range of screen pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +50,10 @@ pub struct CanvasLook {
     pub node_rounding: Scaled,
     /// Line numbers in the gutter of a file node.
     pub line_number: Color32,
+    /// The colors of the code in a file node.
+    pub syntax: SyntaxPalette,
+    /// The font of the code and of its line numbers.
+    pub code_family: egui::FontFamily,
 }
 
 impl CanvasLook {
@@ -73,6 +82,8 @@ impl CanvasLook {
             selected_stroke: stroke,
             node_rounding: Scaled { world: 4.0, min: 1.0, max: 4.0 },
             line_number: theme.line_number,
+            syntax: SyntaxPalette::Etchpad,
+            code_family: egui::FontFamily::Monospace,
         }
     }
 
@@ -91,6 +102,8 @@ impl CanvasLook {
             selected_stroke: Scaled::fixed(2.0),
             node_rounding: Scaled::fixed(0.0),
             line_number: Color32::from_rgb(0x3f, 0x3f, 0x46),
+            syntax: SyntaxPalette::GithubDark,
+            code_family: egui::FontFamily::Name(CLASSIC_CODE_FAMILY.into()),
         }
     }
 }
@@ -110,6 +123,8 @@ mod tests {
             assert_eq!(look.node_border, theme.node_border);
             assert_eq!(look.selected_border, theme.selected_border);
             assert_eq!(look.line_number, theme.line_number);
+            assert_eq!(look.syntax, SyntaxPalette::Etchpad);
+            assert_eq!(look.code_family, egui::FontFamily::Monospace);
             // The strokes the painters used before the look existed.
             for zoom in [0.1_f32, 0.5, 1.0] {
                 assert_eq!(look.node_stroke.px(zoom), (1.5 * zoom).clamp(1.0, 1.5));
@@ -126,6 +141,8 @@ mod tests {
         assert_eq!(look.canvas_bg, Color32::from_rgb(9, 9, 9));
         assert_eq!(look.node_bg, look.canvas_bg, "a node is seen by its border only");
         assert_eq!(look.node_border, Color32::from_rgb(0x36, 0x36, 0x36));
+        assert_eq!(look.syntax, SyntaxPalette::GithubDark, "code in GitHub Dark");
+        assert_eq!(look.code_family, egui::FontFamily::Name(CLASSIC_CODE_FAMILY.into()));
         // A square 1 px box, 2 px when selected, at every zoom.
         for zoom in [0.01_f32, 0.3, 1.0] {
             assert_eq!(look.node_stroke.px(zoom), 1.0);

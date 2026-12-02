@@ -513,13 +513,20 @@ fn selecting_a_node_lifts_its_edges_without_adding_symbol_badges() {
     );
 }
 
+/// The font of code on the canvas: the design's monospace at the levels,
+/// egui's own under its name at Classic.
+fn is_code_family(family: &egui::FontFamily) -> bool {
+    *family == egui::FontFamily::Monospace
+        || *family == egui::FontFamily::Name(spatialcoding::canvas::look::CLASSIC_CODE_FAMILY.into())
+}
+
 fn painted_token_rect(app: &App, token: &str, within: egui::Rect) -> egui::Rect {
     let found = |code_only: bool| {
         frame_shapes(app).iter().find_map(|shape| {
             let egui::Shape::Text(text) = shape else {
                 return None;
             };
-            let mono = text.galley.job.sections.first().is_some_and(|s| s.format.font_id.family == egui::FontFamily::Monospace);
+            let mono = text.galley.job.sections.first().is_some_and(|s| is_code_family(&s.format.font_id.family));
             if code_only && !mono {
                 return None;
             }
@@ -2176,4 +2183,56 @@ fn classic_nodes_are_square_one_pixel_boxes_on_the_reference_background() {
     assert_eq!(fill, theme.node_bg);
     assert_eq!(stroke.color, theme.node_border);
     assert!(rounding > 0.0, "a file card has round corners");
+}
+
+/// The font family and the color of the code token `token` painted on the canvas.
+fn painted_token(app: &App, token: &str) -> (egui::FontFamily, egui::Color32) {
+    let canvas = app.app_state().canvas_rect;
+    frame_shapes(app)
+        .iter()
+        .find_map(|shape| match shape {
+            egui::Shape::Text(text) if text.galley.job.text == token && canvas.contains(text.pos) => {
+                let format = &text.galley.job.sections.first()?.format;
+                is_code_family(&format.font_id.family).then(|| (format.font_id.family.clone(), format.color))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no code token {token} on the canvas"))
+}
+
+#[test]
+fn classic_code_is_github_dark_in_the_classic_code_font() {
+    use spatialcoding::canvas::look::CLASSIC_CODE_FAMILY;
+    use spatialcoding::canvas::semantic::CanvasMode;
+    use spatialcoding::highlight::palette::{SyntaxPalette, TokenClass};
+    let fx = fixture();
+    let path = fx.path("src/store.ts");
+    std::fs::write(&path, "// note\nexport function compose(a: number) {\n  return 'x'\n}\n").unwrap();
+    let mut app = app_with(&fx);
+    let id = app.open(&path);
+    app.show_at(app.node_position(id), Pos2::new(500.0, 300.0));
+
+    // Classic: GitHub Dark, in egui's own monospace.
+    let classic = egui::FontFamily::Name(CLASSIC_CODE_FAMILY.into());
+    assert_eq!(painted_token(&app, "export"), (classic.clone(), egui::Color32::from_rgb(0xff, 0x7b, 0x72)), "keyword");
+    assert_eq!(painted_token(&app, "compose"), (classic.clone(), egui::Color32::from_rgb(0xd2, 0xa8, 0xff)), "function");
+    assert_eq!(painted_token(&app, "'x'"), (classic.clone(), egui::Color32::from_rgb(0xa5, 0xd6, 0xff)), "string");
+    assert_eq!(painted_token(&app, "// note"), (classic.clone(), egui::Color32::from_rgb(0x8b, 0x94, 0x9e)), "comment");
+    // The line numbers are in the same font.
+    let numbers = frame_shapes(&app).iter().any(|s| matches!(s, egui::Shape::Text(t)
+        if t.galley.job.text == "2" && t.galley.job.sections.first().is_some_and(|s| s.format.font_id.family == classic)));
+    assert!(numbers, "line numbers use the Classic code font");
+
+    // The levels: the design's palette, in the design's monospace, and no
+    // file is highlighted again for it.
+    let highlighted = app.state().highlighted_files();
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Code, None);
+    app.run();
+    let etchpad = |class| SyntaxPalette::Etchpad.class_color(class);
+    assert_eq!(painted_token(&app, "export"), (egui::FontFamily::Monospace, etchpad(TokenClass::Keyword)));
+    assert_eq!(painted_token(&app, "// note"), (egui::FontFamily::Monospace, etchpad(TokenClass::Comment)));
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Classic, None);
+    app.run();
+    assert_eq!(painted_token(&app, "export").1, egui::Color32::from_rgb(0xff, 0x7b, 0x72));
+    assert_eq!(app.state().highlighted_files(), highlighted, "switching the mode recolors without highlighting again");
 }

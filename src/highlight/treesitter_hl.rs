@@ -1,60 +1,22 @@
-//! Syntax colors from tree-sitter highlight queries, in the GitHub Dark
-//! palette that v2 Code Canvas paints code with.
+//! Syntax classes from tree-sitter highlight queries. The color of a class
+//! comes from the palette of whoever paints it (`highlight::palette`).
 //!
 //! syntect ships no TypeScript grammar, so TS/TSX files came out uncolored.
 //! The tree-sitter grammars compiled in for the CST panel (see
 //! `analysis::cst`) bring highlight queries, which this module runs and turns
-//! into the same `(Style, text)` spans the canvas already draws.
+//! into the same `(Paint, text)` spans the canvas draws.
 
 use std::path::Path;
 
-use syntect::highlighting::{Color, FontStyle, Style};
 use tree_sitter::{Query, QueryCursor, StreamingIterator};
 
+use super::palette::{HighlightedLine, Paint, TokenClass as Class};
 use crate::analysis::cst::CstLanguage;
 
 /// Files larger than this are left to the fallback highlighter.
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
-/// What a span is, for coloring.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Class {
-    Text,
-    Keyword,
-    /// A function or method name.
-    Function,
-    /// A type, a constructor, a path segment and the constants.
-    Type,
-    Field,
-    Macro,
-    /// `self` and the other builtin variables.
-    SelfValue,
-    Number,
-    Lifetime,
-    String,
-    Comment,
-}
-
 impl Class {
-    /// The design's syntax palette (`ui::tokens`).
-    fn rgb(self) -> (u8, u8, u8) {
-        let t = crate::ui::tokens::tokens();
-        let color = match self {
-            Class::Text => t.fg2,
-            Class::Keyword => t.syn_keyword,
-            Class::Function => crate::canvas::scope_palette::scope_palette(crate::model::Hue::Method).text,
-            Class::Type => t.syn_type,
-            Class::Field => t.syn_field,
-            Class::Macro => t.syn_macro,
-            Class::SelfValue => t.syn_self,
-            Class::Number => t.syn_number,
-            Class::Lifetime => t.syn_lifetime,
-            Class::String => t.syn_string,
-            Class::Comment => t.syn_comment,
-        };
-        (color.r(), color.g(), color.b())
-    }
-
     /// Class of a highlight capture name such as `keyword.control` or
     /// `function.method`. `None` leaves the span uncolored.
     fn of_capture(name: &str) -> Option<Class> {
@@ -71,7 +33,8 @@ impl Class {
             "keyword" | "operator" | "include" | "repeat" | "conditional" | "exception"
             | "storageclass" | "attribute" => Some(Class::Keyword),
             "function" | "tag" => Some(Class::Function),
-            "constructor" | "type" | "namespace" | "module" | "constant" => Some(Class::Type),
+            "constructor" | "type" | "namespace" | "module" => Some(Class::Type),
+            "constant" => Some(Class::Constant),
             "property" | "field" => Some(Class::Field),
             "number" | "boolean" | "float" => Some(Class::Number),
             "label" => Some(Class::Lifetime),
@@ -129,7 +92,7 @@ pub struct TreeSitterHighlighter {
 impl TreeSitterHighlighter {
     /// Colored lines of `content`, each ending with its `\n` like syntect's, or
     /// `None` when the file has no bundled grammar (or is too large).
-    pub fn highlight(&mut self, path: &Path, content: &str) -> Option<Vec<Vec<(Style, String)>>> {
+    pub fn highlight(&mut self, path: &Path, content: &str) -> Option<Vec<HighlightedLine>> {
         let lang = CstLanguage::from_path(path)?;
         if content.len() > MAX_BYTES {
             return None;
@@ -172,29 +135,20 @@ fn classify(query: &Query, root: tree_sitter::Node<'_>, src: &[u8]) -> Vec<Class
     classes
 }
 
-fn style(class: Class) -> Style {
-    let (r, g, b) = class.rgb();
-    Style {
-        foreground: Color { r, g, b, a: 0xff },
-        background: Color { r: 0, g: 0, b: 0, a: 0 },
-        font_style: FontStyle::empty(),
-    }
-}
-
 /// Splits `content` into lines (keeping `\n`) and each line into runs of one
 /// class.
-fn into_lines(content: &str, classes: &[Class]) -> Vec<Vec<(Style, String)>> {
+fn into_lines(content: &str, classes: &[Class]) -> Vec<HighlightedLine> {
     let mut lines = Vec::new();
     let mut offset = 0;
     for line in content.split_inclusive('\n') {
-        let mut spans: Vec<(Style, String)> = Vec::new();
+        let mut spans: HighlightedLine = Vec::new();
         let mut run_start = 0;
         let bytes = line.as_bytes();
         for i in 1..=bytes.len() {
             let boundary = i == bytes.len()
                 || (classes[offset + i] != classes[offset + run_start] && line.is_char_boundary(i));
             if boundary {
-                spans.push((style(classes[offset + run_start]), line[run_start..i].to_owned()));
+                spans.push((Paint::Class(classes[offset + run_start]), line[run_start..i].to_owned()));
                 run_start = i;
             }
         }
@@ -208,41 +162,49 @@ fn into_lines(content: &str, classes: &[Class]) -> Vec<Vec<(Style, String)>> {
 mod tests {
     use super::*;
 
-    fn color_of(lines: &[Vec<(Style, String)>], text: &str) -> Option<(u8, u8, u8)> {
-        lines
-            .iter()
-            .flatten()
-            .find(|(_, t)| t.trim() == text)
-            .map(|(s, _)| (s.foreground.r, s.foreground.g, s.foreground.b))
+    fn class_of(lines: &[HighlightedLine], text: &str) -> Option<Class> {
+        lines.iter().flatten().find(|(_, t)| t.trim() == text).and_then(|(paint, _)| match paint {
+            Paint::Class(class) => Some(*class),
+            Paint::Fixed(_) => None,
+        })
     }
 
-    fn highlight(path: &str, content: &str) -> Option<Vec<Vec<(Style, String)>>> {
+    fn highlight(path: &str, content: &str) -> Option<Vec<HighlightedLine>> {
         TreeSitterHighlighter::default().highlight(Path::new(path), content)
     }
 
     #[test]
-    fn typescript_gets_the_design_palette() {
+    fn typescript_spans_get_their_classes() {
         let src = "// note\nexport function compose(a: number) {\n  return 'x'\n}\n";
         let lines = highlight("compose.ts", src).expect("typescript is supported");
-        let rgb = |class: Class| Some(class.rgb());
-        assert_eq!(color_of(&lines, "export"), rgb(Class::Keyword), "keyword");
-        assert_eq!(color_of(&lines, "compose"), rgb(Class::Function), "function");
-        assert_eq!(color_of(&lines, "// note"), rgb(Class::Comment), "comment");
-        assert_eq!(color_of(&lines, "'x'"), rgb(Class::String), "string");
-        // The classes are told apart, and comments are the design's green.
-        let t = crate::ui::tokens::tokens();
-        assert_eq!(Class::Comment.rgb(), (t.syn_comment.r(), t.syn_comment.g(), t.syn_comment.b()));
-        assert_ne!(Class::Keyword.rgb(), Class::Function.rgb());
+        assert_eq!(class_of(&lines, "export"), Some(Class::Keyword), "keyword");
+        assert_eq!(class_of(&lines, "compose"), Some(Class::Function), "function");
+        assert_eq!(class_of(&lines, "// note"), Some(Class::Comment), "comment");
+        assert_eq!(class_of(&lines, "'x'"), Some(Class::String), "string");
+    }
+
+    /// A constant has a class of its own: GitHub Dark colors it apart from a
+    /// type. JavaScript and Python say so for an upper-case name, Rust for a
+    /// literal; TypeScript and Rust class an upper-case name as a type.
+    #[test]
+    fn a_constant_is_told_apart_from_a_type() {
+        let js = highlight("a.js", "const MAX = 1\nnew Foo()\n").expect("javascript is supported");
+        assert_eq!(class_of(&js, "MAX"), Some(Class::Constant));
+        assert_eq!(class_of(&js, "Foo"), Some(Class::Type));
+        let py = highlight("a.py", "MAX = 1\n").expect("python is supported");
+        assert_eq!(class_of(&py, "MAX"), Some(Class::Constant));
+        let rs = highlight("a.rs", "const N: u8 = 1;\n").expect("rust is supported");
+        assert_eq!(class_of(&rs, "1"), Some(Class::Constant));
+        assert_eq!(class_of(&rs, "u8"), Some(Class::Type));
     }
 
     #[test]
-    fn rust_self_macros_and_fields_get_their_own_colors() {
+    fn rust_self_macros_and_fields_get_their_own_classes() {
         let src = "struct A { n: u8 }\nimpl A { fn f(&self) -> u8 { debug!(\"x\"); self.n } }\n";
         let lines = highlight("a.rs", src).expect("rust is supported");
-        let rgb = |class: Class| Some(class.rgb());
-        assert_eq!(color_of(&lines, "debug!"), rgb(Class::Macro), "macro");
-        assert_eq!(color_of(&lines, "self"), rgb(Class::SelfValue), "self");
-        assert_eq!(color_of(&lines, "A"), rgb(Class::Type), "type");
+        assert_eq!(class_of(&lines, "debug!"), Some(Class::Macro), "macro");
+        assert_eq!(class_of(&lines, "self"), Some(Class::SelfValue), "self");
+        assert_eq!(class_of(&lines, "A"), Some(Class::Type), "type");
     }
 
     #[test]
@@ -268,8 +230,8 @@ mod tests {
         for (path, src) in samples {
             let lines = highlight(path, src).unwrap_or_else(|| panic!("{path} not highlighted"));
             assert!(
-                lines.iter().flatten().any(|(s, _)| s.foreground.r != 0xd4 || s.foreground.g != 0xd4),
-                "{path} has no colored span"
+                lines.iter().flatten().any(|(paint, _)| *paint != Paint::Class(Class::Text)),
+                "{path} has no classed span"
             );
         }
     }

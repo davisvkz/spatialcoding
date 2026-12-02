@@ -42,6 +42,13 @@ pub fn install(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Name(ICON_FAMILY.into()), vec!["lucide".into()]);
+    // The Classic canvas keeps egui's own monospace for its code, as the
+    // reference's `monospace` does: the list as egui ships it, under a name.
+    let builtin_mono = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    fonts.families.insert(
+        FontFamily::Name(crate::canvas::look::CLASSIC_CODE_FAMILY.into()),
+        builtin_mono,
+    );
     // JetBrains Mono (OFL) is the code face of the design; egui's built-in
     // monospace stays behind it for glyphs it lacks.
     fonts

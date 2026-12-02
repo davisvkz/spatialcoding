@@ -131,6 +131,12 @@ impl SpatialCodingApp {
     #[cfg(not(unix))]
     fn serve_agents(&mut self) {}
 
+    /// How many files were highlighted since the start: a test reads it to
+    /// see that a change of canvas mode highlights nothing again.
+    pub fn highlighted_files(&self) -> usize {
+        self.highlighter.highlighted_files()
+    }
+
     pub fn state(&self) -> &AppState {
         &self.state
     }
@@ -851,13 +857,14 @@ impl SpatialCodingApp {
             return None;
         }
         let font_size = self.state.settings.font_size;
+        let look = self.state.look();
         let rows = code_rows(&self.state, &self.semantic_blocks, node);
         let line = rows.line_at(screen)?;
         let code_x = rows.text_origin(rows.row(line)?).x;
         let spans = self.highlighter.highlight_file(&node.path, &node.content).get(line)?;
         for occurrence in self.state.deps.symbol_occurrences(&node.path, line) {
             let (_, start, end) = occurrence.name_span;
-            let Some((x0, x1)) = name_x_range(painter, lod, spans, start, end, font_size * zoom) else { continue };
+            let Some((x0, x1)) = name_x_range(painter, lod, spans, start, end, font_size * zoom, look) else { continue };
             if screen.x < code_x + x0 || screen.x >= code_x + x1 { continue }
             let definition = self.state.node_store.file_nodes.values()
                 .find(|n| n.path == occurrence.definition_path)?;
@@ -1542,7 +1549,7 @@ impl SpatialCodingApp {
                     });
                     let name_x = hl.name_span.filter(|ns| ns.line < node.visible_lines()).and_then(|ns| {
                         let spans = lines.get(ns.line)?;
-                        let x = name_x_range(&code_clip, lod, spans, ns.start_byte, ns.end_byte, font_size * zoom)?;
+                        let x = name_x_range(&code_clip, lod, spans, ns.start_byte, ns.end_byte, font_size * zoom, look)?;
                         Some((ns.line, x))
                     });
                     if let Some((line, (x0, x1))) = name_x
@@ -1570,7 +1577,7 @@ impl SpatialCodingApp {
                 // the side of, where the gold wire leaves.
                 let callout = trace.as_ref().and_then(|trace| {
                     let (start, end) = trace.site_name?;
-                    let (x0, x1) = name_x_range(&code_clip, lod, lines.get(line)?, start, end, font_size * zoom)?;
+                    let (x0, x1) = name_x_range(&code_clip, lod, lines.get(line)?, start, end, font_size * zoom, look)?;
                     let origin = rows.text_origin(rect);
                     let pad = 2.0 * zoom;
                     let name = egui::Rect::from_min_max(egui::pos2(origin.x + x0 - pad, rect.top() + zoom), egui::pos2(origin.x + x1 + pad, rect.bottom() - zoom));
@@ -1671,7 +1678,7 @@ impl SpatialCodingApp {
 
             match lod.render_mode() {
                 RenderMode::Text if rows.projected.is_some() => {
-                    paint_projected_code(&code_clip, lines, &rows, font_size * zoom, look.line_number);
+                    paint_projected_code(&code_clip, lines, &rows, font_size * zoom, look);
                 }
                 RenderMode::Text => {
                     draw_line_numbers(
@@ -1680,12 +1687,12 @@ impl SpatialCodingApp {
                         egui::pos2(screen_rect.left() + GUTTER_RIGHT * zoom, code_origin.y),
                         line_h,
                         font_size * zoom,
-                        look.line_number,
+                        look,
                     );
-                    draw_code_text(&code_clip, lines, code_origin, line_h, font_size * zoom)
+                    draw_code_text(&code_clip, lines, code_origin, line_h, font_size * zoom, look)
                 }
                 RenderMode::Minimap => {
-                    draw_code_bars(&code_clip, lines, code_origin, line_h, font_size * zoom)
+                    draw_code_bars(&code_clip, lines, code_origin, line_h, font_size * zoom, look)
                 }
                 RenderMode::None => (),
             }
@@ -1888,6 +1895,7 @@ impl SpatialCodingApp {
         let lod = LodLevel::from_zoom(zoom);
         let font_size = self.state.settings.font_size;
         let node_width = self.state.settings.node_width;
+        let look = self.state.look();
         let highlighter = &mut self.highlighter;
         let mut symbol_rect = |node: &crate::nodes::file_node::FileNode, name: crate::edges::edge_store::NameSpan| {
             if self.state.canvas_mode().is_overview() || !lod.draws_code()
@@ -1903,7 +1911,7 @@ impl SpatialCodingApp {
                 return None;
             }
             let spans = highlighter.highlight_file(&node.path, &node.content).get(name.line)?;
-            let (x0, x1) = name_x_range(painter, lod, spans, name.start_byte, name.end_byte, font_size * zoom)?;
+            let (x0, x1) = name_x_range(painter, lod, spans, name.start_byte, name.end_byte, font_size * zoom, look)?;
             let rows = code_rows(&self.state, &self.semantic_blocks, node);
             let row = rows.row(name.line)?;
             let origin = rows.text_origin(row);
@@ -1911,7 +1919,7 @@ impl SpatialCodingApp {
             let line_top = origin.y;
             let (top, height) = if lod.render_mode() == RenderMode::Text {
                 let text = node.content.lines().nth(name.line)?.get(name.start_byte..name.end_byte)?;
-                let height = painter.layout_no_wrap(text.to_string(), code_font(font_size * zoom), egui::Color32::PLACEHOLDER).size().y;
+                let height = painter.layout_no_wrap(text.to_string(), code_font(look, font_size * zoom), egui::Color32::PLACEHOLDER).size().y;
                 (line_top, height)
             } else {
                 let height = (line_h - 2.0).max(1.0);
@@ -2344,7 +2352,8 @@ fn example_workspace() -> Option<PathBuf> {
         .find(|dir| dir.is_dir())
 }
 
-type HighlightedLine = Vec<(syntect::highlighting::Style, String)>;
+use crate::canvas::look::CanvasLook;
+use crate::highlight::palette::HighlightedLine;
 
 /// Approximate advance of one monospace glyph, as a fraction of font size.
 const MONO_ADVANCE: f32 = 0.6;
@@ -2450,9 +2459,10 @@ fn draw_line_numbers(
     right_top: egui::Pos2,
     line_h: f32,
     font_px: f32,
-    color: egui::Color32,
+    look: &CanvasLook,
 ) {
-    let font = egui::FontId::monospace(font_px * 0.9);
+    let font = line_number_font(look, font_px);
+    let color = look.line_number;
     let rows = visible_code_rows(right_top.y, line_h, count, painter.clip_rect());
     for i in rows {
         painter.text(
@@ -2472,8 +2482,9 @@ fn draw_code_text(
     origin: egui::Pos2,
     line_h: f32,
     font_px: f32,
+    look: &CanvasLook,
 ) {
-    let font = code_font(font_px);
+    let font = code_font(look, font_px);
     let rows = visible_code_rows(origin.y, line_h, lines.len(), painter.clip_rect());
     for (i, spans) in lines.iter().enumerate().take(rows.end).skip(rows.start) {
         let y = origin.y + i as f32 * line_h;
@@ -2488,7 +2499,7 @@ fn draw_code_text(
                 egui::Align2::LEFT_TOP,
                 text,
                 font.clone(),
-                Highlighter::style_to_egui_color(style),
+                look.syntax.color(*style),
             );
             x += rect.width();
         }
@@ -2514,8 +2525,9 @@ fn code_rows<'a>(state: &AppState, cache: &'a SemanticCache, node: &crate::nodes
     }
 }
 
-fn paint_projected_code(painter: &egui::Painter, lines: &[HighlightedLine], rows: &CodeRows<'_>, font_px: f32, number_color: egui::Color32) {
-    let font = egui::FontId::monospace(font_px * 0.9);
+fn paint_projected_code(painter: &egui::Painter, lines: &[HighlightedLine], rows: &CodeRows<'_>, font_px: f32, look: &CanvasLook) {
+    let font = line_number_font(look, font_px);
+    let number_color = look.line_number;
     for (line, spans) in lines.iter().enumerate() {
         let Some(row) = rows.row(line).filter(|row| painter.clip_rect().intersects(*row)) else { continue };
         let mut origin = rows.text_origin(row);
@@ -2525,7 +2537,7 @@ fn paint_projected_code(painter: &egui::Painter, lines: &[HighlightedLine], rows
         for (style, token) in spans {
             let token = token.trim_end_matches(['\n', '\r']);
             if !token.is_empty() {
-                let rect = code.text(origin, egui::Align2::LEFT_TOP, token, code_font(font_px), Highlighter::style_to_egui_color(style));
+                let rect = code.text(origin, egui::Align2::LEFT_TOP, token, code_font(look, font_px), look.syntax.color(*style));
                 origin.x += rect.width();
             }
         }
@@ -2649,6 +2661,7 @@ fn draw_code_bars(
     origin: egui::Pos2,
     line_h: f32,
     font_px: f32,
+    look: &CanvasLook,
 ) {
     let char_w = code_char_width(font_px);
     let bar_h = (line_h - 2.0).max(1.0);
@@ -2668,8 +2681,7 @@ fn draw_code_bars(
             if end <= start {
                 continue;
             }
-            let color = Highlighter::style_to_egui_color(style)
-                .gamma_multiply(MINIMAP_ALPHA);
+            let color = look.syntax.color(*style).gamma_multiply(MINIMAP_ALPHA);
             if per_token {
                 bar(painter, origin.x, y, start, end, char_w, bar_h, color);
             } else {
@@ -2716,9 +2728,16 @@ fn visual_width(s: &str) -> usize {
     s.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum()
 }
 
-/// Font of the code text inside a file node, for a node font size of `font_px`.
-fn code_font(font_px: f32) -> egui::FontId {
-    egui::FontId::monospace(font_px)
+/// Font of the code text inside a file node, for a node font size of
+/// `font_px`. Everything that measures a glyph of the code asks for it here,
+/// so a mark lines up with the text in either canvas mode.
+fn code_font(look: &CanvasLook, font_px: f32) -> egui::FontId {
+    egui::FontId::new(font_px, look.code_family.clone())
+}
+
+/// Font of the line numbers beside that code.
+fn line_number_font(look: &CanvasLook, font_px: f32) -> egui::FontId {
+    egui::FontId::new(font_px * 0.9, look.code_family.clone())
 }
 
 /// Approximate column width of the code font, as the minified bars use it.
@@ -2737,6 +2756,7 @@ fn name_x_range(
     start: usize,
     end: usize,
     font_px: f32,
+    look: &CanvasLook,
 ) -> Option<(f32, f32)> {
     let char_w = code_char_width(font_px);
     let width = |s: &str| -> f32 {
@@ -2746,7 +2766,7 @@ fn name_x_range(
         }
         match lod.render_mode() {
             RenderMode::Text => painter
-                .layout_no_wrap(s.to_string(), code_font(font_px), egui::Color32::PLACEHOLDER)
+                .layout_no_wrap(s.to_string(), code_font(look, font_px), egui::Color32::PLACEHOLDER)
                 .size()
                 .x,
             _ => visual_width(s) as f32 * char_w,
@@ -2856,7 +2876,7 @@ mod tests {
 
     #[test]
     fn x_at_byte_sums_spans_before_the_byte_and_part_of_its_span() {
-        let style = syntect::highlighting::Style::default();
+        let style = crate::highlight::palette::Paint::Class(crate::highlight::palette::TokenClass::Text);
         let line: HighlightedLine = vec![
             (style, "pub ".into()),
             (style, "struct".into()),
@@ -2874,7 +2894,7 @@ mod tests {
 
     #[test]
     fn name_mark_lines_up_with_the_drawn_glyphs() {
-        let style = syntect::highlighting::Style::default();
+        let style = crate::highlight::palette::Paint::Class(crate::highlight::palette::TokenClass::Text);
         let text = "    pub struct SpatialCodingApp {\n";
         let line: HighlightedLine = ["    ", "pub", " ", "struct", " ", "SpatialCodingApp", " {\n"]
             .into_iter()
@@ -2885,8 +2905,10 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             let painter = egui::Painter::new(ctx.clone(), egui::LayerId::background(), egui::Rect::EVERYTHING);
-            let (x0, x1) = name_x_range(&painter, LodLevel::L1, &line, start, end, font_px).unwrap();
-            let galley = painter.layout_no_wrap(text.trim_end().to_string(), code_font(font_px), egui::Color32::WHITE);
+            // The look of the levels: a bare context has no font of the Classic family.
+            let look = CanvasLook::for_mode(CanvasMode::Code);
+            let (x0, x1) = name_x_range(&painter, LodLevel::L1, &line, start, end, font_px, look).unwrap();
+            let galley = painter.layout_no_wrap(text.trim_end().to_string(), code_font(look, font_px), egui::Color32::WHITE);
             // Whole-line glyphs snap to pixels while the drawn spans are
             // summed, so allow 1 px; the old 0.6-advance guess was ~40 px off.
             let glyph_x = |i| galley.pos_from_ccursor(egui::text::CCursor::new(i)).min.x;

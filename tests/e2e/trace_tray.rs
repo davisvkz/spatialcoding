@@ -936,3 +936,32 @@ fn the_answers_of_a_server_that_is_indexing_start_few_readings() {
     // What was read in the end is what the answers said.
     assert!(app.app_state().reach.reading().is_some());
 }
+
+/// The tray is chrome: at Classic, where the canvas paints code in GitHub
+/// Dark, the code of a tray card keeps the design's palette and monospace.
+#[test]
+fn the_trace_tray_keeps_its_palette_in_classic() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+    use spatialcoding::highlight::palette::{SyntaxPalette, TokenClass};
+    let mut w = world();
+    explore(&mut w.app, "src/parse.rs", "callers");
+    w.app.app_state_mut().settings.canvas_mode = CanvasMode::Classic;
+    w.app.run();
+    let canvas = w.app.app_state().canvas_rect;
+    let keyword = SyntaxPalette::Etchpad.class_color(TokenClass::Keyword);
+    let mut tray_keywords = 0;
+    for shape in frame_shapes(&w.app) {
+        let egui::Shape::Text(text) = shape else { continue };
+        if text.pos.y < canvas.bottom() {
+            continue;
+        }
+        for section in &text.galley.job.sections {
+            if text.galley.job.text.get(section.byte_range.clone()).map(str::trim) == Some("pub") {
+                assert_eq!(section.format.color, keyword, "a keyword of the tray is in the design's palette");
+                assert_eq!(section.format.font_id.family, egui::FontFamily::Monospace);
+                tray_keywords += 1;
+            }
+        }
+    }
+    assert!(tray_keywords > 0, "the tray shows code");
+}

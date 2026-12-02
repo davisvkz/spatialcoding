@@ -15,6 +15,8 @@ checklist "02 · Nós de arquivo e LOD" \
   "Com o topo de um nó fora da tela (pan para baixo)|o nome do arquivo fica como um pill no topo do canvas enquanto o nó ainda aparece" \
   "Em zoom 1x, passar o mouse sobre uma linha de código|uma faixa clara cobre a linha sob o cursor, incluindo a calha dos números" \
   "No modo clássico, olhar o fundo e um nó sem seleção|o fundo do canvas é quase preto (#090909) e o nó tem a mesma cor, visto só pela borda cinza de 1 px com cantos retos, como no Code Canvas" \
+  "No modo clássico a 60% de zoom, olhar o código de um arquivo TypeScript ou Rust|as cores são as do GitHub Dark (palavra-chave vermelha, nome de função e tipo lilás, string azul-clara, comentário cinza) e a fonte é a monoespaçada do egui (Hack), também nos números de linha" \
+  "Ligar Semantic blocks no nível Code com o mesmo arquivo; abrir a bandeja Trace e voltar ao clássico|nos níveis o código usa a paleta e a fonte do Etchpad (JetBrains Mono); a troca é imediata; o código dos cartões da bandeja Trace não muda de cor nem de fonte com o modo" \
   "Clicar num nó|a borda fica azul-clara e com 2 px, ainda de cantos retos; Shift+clique adiciona/remove outros nós" \
   "Com um nó selecionado, arrastar com o botão esquerdo|o nó selecionado acompanha o mouse" \
   "Abrir um arquivo Rust/TypeScript e habilitar Semantic blocks; girar Ctrl+roda para afastar e aproximar|o nível NÃO muda com o zoom: o botão ativo da barra continua o mesmo e só o tamanho do desenho muda" \
