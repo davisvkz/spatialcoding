@@ -229,6 +229,25 @@ mod tests {
         assert!(load(&path).unwrap().app.folders.open_collapsed_by_default);
     }
 
+    /// Folder frames are shown unless the user hid them: a file written
+    /// before the default changed keeps the value it stores, and only a file
+    /// that never stored one gets the new default. No migration touches it.
+    #[test]
+    fn folder_frames_show_by_default_and_a_stored_choice_is_kept() {
+        assert!(!PersistedSettings::default().app.folders.hide_folders, "shown by default");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"version": 3, "app": {"folders": {"merge_empty": false}}}"#).unwrap();
+        assert!(!load(&path).unwrap().app.folders.hide_folders, "a file without the field gets the default");
+        for stored in [true, false] {
+            std::fs::write(&path, format!(r#"{{"version": 3, "app": {{"folders": {{"hide_folders": {stored}}}}}}}"#)).unwrap();
+            assert_eq!(load(&path).unwrap().app.folders.hide_folders, stored, "a stored value is kept");
+        }
+        // An older file, which the migrations still run on, keeps it too.
+        std::fs::write(&path, r#"{"app": {"folders": {"hide_folders": true}}}"#).unwrap();
+        assert!(load(&path).unwrap().app.folders.hide_folders);
+    }
+
     #[test]
     fn corrupt_files_fall_back_to_defaults() {
         let dir = tempfile::tempdir().unwrap();

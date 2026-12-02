@@ -26,16 +26,24 @@ pub struct FileGhost {
     pub label: String,
 }
 
-/// One ghost per file, where the file is, clipped to the folder's `card`.
-/// Files outside the card or without area give no ghost. Both the files'
-/// rectangles and the card are in the same space; the order is by position
-/// (top to bottom, then left to right), so the result does not depend on the
-/// order the files come in.
-pub fn architecture_ghosts<'a>(files: impl IntoIterator<Item = (&'a str, Rect)>, card: Rect) -> Vec<FileGhost> {
+/// The height of a file's ghost at Architecture, in world units: enough for
+/// its name at the zoom the level is shown at.
+pub const FILE_GHOST_HEIGHT: f32 = 160.0;
+
+/// One ghost per file, at the top of the file and as wide as it, clipped to
+/// the folder's `card`. Every ghost is `height` tall, so files read as a row
+/// of equal tiles whatever their length; a file shorter than that keeps its
+/// own height, so its ghost never reaches the file under it. Files outside
+/// the card or without area give no ghost. The files' rectangles, the card
+/// and the height are in the same space; the order is by position (top to
+/// bottom, then left to right), so the result does not depend on the order
+/// the files come in.
+pub fn architecture_ghosts<'a>(files: impl IntoIterator<Item = (&'a str, Rect)>, card: Rect, height: f32) -> Vec<FileGhost> {
     let mut ghosts: Vec<FileGhost> = files
         .into_iter()
         .filter_map(|(name, rect)| {
-            let clipped = rect.intersect(card);
+            let tile = Rect::from_min_size(rect.min, vec2(rect.width(), rect.height().min(height)));
+            let clipped = tile.intersect(card);
             (clipped.is_positive() && clipped.width() > 0.0 && clipped.height() > 0.0)
                 .then(|| FileGhost { rect: clipped, label: ghost_label(name) })
         })
@@ -156,7 +164,7 @@ mod tests {
             ("outside.rs", rect(200.0, 0.0, 10.0, 10.0)),
             ("flat.rs", rect(10.0, 90.0, 10.0, 0.0)),
         ];
-        let ghosts = architecture_ghosts(files, card);
+        let ghosts = architecture_ghosts(files, card, 1000.0);
         assert_eq!(
             ghosts.iter().map(|g| g.label.as_str()).collect::<Vec<_>>(),
             ["a.rs", "b.rs", "wide.rs"]
@@ -164,7 +172,26 @@ mod tests {
         assert_eq!(ghosts[2].rect, rect(80.0, 60.0, 20.0, 20.0), "clipped to the card");
         let mut reversed = files;
         reversed.reverse();
-        assert_eq!(architecture_ghosts(reversed, card), ghosts, "the input order does not matter");
+        assert_eq!(architecture_ghosts(reversed, card, 1000.0), ghosts, "the input order does not matter");
+    }
+
+    #[test]
+    fn file_ghosts_have_one_height_at_the_top_of_their_files() {
+        let card = rect(0.0, 0.0, 2000.0, 5000.0);
+        // A long file, a medium one beside it and a file shorter than a ghost under it.
+        let files = [
+            ("long.rs", rect(100.0, 100.0, 700.0, 4000.0)),
+            ("medium.rs", rect(900.0, 100.0, 700.0, 600.0)),
+            ("tiny.rs", rect(900.0, 800.0, 700.0, 90.0)),
+        ];
+        let ghosts = architecture_ghosts(files, card, FILE_GHOST_HEIGHT);
+        let of = |name: &str| ghosts.iter().find(|ghost| ghost.label == ghost_label(name)).unwrap().rect;
+        assert_eq!(of("long.rs"), rect(100.0, 100.0, 700.0, FILE_GHOST_HEIGHT));
+        assert_eq!(of("medium.rs"), rect(900.0, 100.0, 700.0, FILE_GHOST_HEIGHT));
+        assert_eq!(of("long.rs").height(), of("medium.rs").height(), "a file's length does not show");
+        // A file shorter than a ghost keeps its height and stays clear of what is under it.
+        assert_eq!(of("tiny.rs"), rect(900.0, 800.0, 700.0, 90.0));
+        assert!(ghosts.windows(2).all(|pair| !pair[0].rect.intersects(pair[1].rect)));
     }
 
     fn card(x: f32, y: f32, w: f32, h: f32, hue: Hue, depth: usize) -> CardShape {

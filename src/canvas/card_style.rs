@@ -9,6 +9,7 @@ use crate::model::{Access, Construct, ConstructKind, Hue};
 use crate::ui::icons;
 
 use super::scope_palette::{ScopePalette, scope_palette};
+use super::semantic::MIN_LABEL_PX;
 use crate::ui::tokens::{
     FILE_FOLD, FOCUS_RING_GAP, FOCUS_RING_WIDTH, HATCH_ALPHA, HATCH_PERIOD, HATCH_STROKE, LevelGeometry, tokens,
 };
@@ -234,6 +235,32 @@ pub fn paint_header(
 pub fn paint_file_header(painter: &Painter, header: Rect, name_size: f32, zoom: f32, name: &str) {
     let label = HeaderLabel { icon: Some(icons::FILE), name, kind: "file", access: None, note: None, gate: None };
     paint_header(painter, header, name_size, zoom, false, label, scope_palette(Hue::File));
+}
+
+/// What joins the names of directories that share a title: `crates/ › ignore/`.
+pub const DIRECTORY_JOIN: &str = " › ";
+
+/// The title band of a directory box: a strip inside its top, as tall as
+/// the header a layout reserves there and never too short for a label.
+/// `None` for a box too small to carry a title.
+pub fn directory_band(rect: Rect, zoom: f32) -> Option<Rect> {
+    let height = (crate::nodes::folder_node::FOLDER_HEADER_HEIGHT * zoom).max(MIN_LABEL_PX + 1.0);
+    (rect.height() >= height * 1.5 && rect.width() >= 24.0)
+        .then(|| Rect::from_min_size(rect.min, egui::vec2(rect.width(), height)))
+}
+
+/// The title of a directory, in its band: the folder icon, the name ending
+/// in `/`, the word `directory` and, for a collapsed one, a note with its
+/// file count. The band is the fill of the directory recipe, lighter than
+/// the well the content is on.
+pub fn paint_directory_header(painter: &Painter, band: Rect, zoom: f32, name: &str, note: Option<&str>, fade: f32) {
+    let dir = scope_palette(Hue::Directory);
+    let clip = painter.with_clip_rect(band.intersect(painter.clip_rect()));
+    clip.rect_filled(band, 0.0, dir.bg.gamma_multiply(fade));
+    let name_size = (band.height() * 0.5).clamp(MIN_LABEL_PX, 14.0);
+    let label = HeaderLabel { icon: Some(icons::FOLDER), name, kind: "directory", access: None, note, gate: None };
+    let palette = ScopePalette { color: dir.color.gamma_multiply(fade), ..dir };
+    paint_header(&clip, band, name_size, zoom, false, label, palette);
 }
 
 /// The dot at the top right of a card that changed: green for a scope that

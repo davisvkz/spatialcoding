@@ -229,8 +229,9 @@ impl Default for FoldersSettings {
             auto_open: true,
             collapse_depth: 2,
             merge_collapsed_edges: true,
-            // v2 hides folder frames by default; collapsed cards still show.
-            hide_folders: true,
+            // Every capture of v2 shows the folder frames, and so do the
+            // frames of the Etchpad: one value for every canvas mode.
+            hide_folders: false,
             merge_empty: true,
             merge_overlapping_labels: true,
             show_folder_names: true,

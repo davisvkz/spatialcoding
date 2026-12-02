@@ -44,7 +44,10 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     app.run();
     // Architecture: the folder is a card and the file is a ghost with its name.
     assert!(texts(&app).iter().any(|s| s == "scopes.ts"), "the file's ghost is labelled");
-    assert!(texts(&app).iter().any(|s| s.contains("files") && s.contains("collapsed")));
+    // The folder is titled inside its box: its name, what it is and its file count.
+    let architecture = texts(&app);
+    assert!(architecture.iter().any(|s| s == "directory"), "{architecture:?}");
+    assert!(architecture.iter().any(|s| s == "1 file"), "{architecture:?}");
     assert!(!texts(&app).iter().any(|s| s.contains("Counter")));
     app.get_by_label("Package").click();
     app.run();
@@ -2459,4 +2462,134 @@ fn zoomed_out_code_bars_follow_the_cards() {
     let lowest = bars.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max);
     assert!(lowest > as_source + 4.0 * line_h, "the bars follow the cards: {lowest} vs {as_source}");
     assert!(lowest < file.bottom());
+}
+
+/// The folder of the fixture at `rel`, and where its box is on the screen.
+fn folder_box(app: &App, fx: &Fixture, rel: &str) -> (u64, egui::Rect) {
+    let path = fx.path(rel);
+    let state = app.app_state();
+    let folder = state.node_store.folder_nodes.values().find(|f| f.path == path).unwrap_or_else(|| panic!("the folder {rel}"));
+    (folder.id, state.viewport.world_to_screen_rect(folder.bounds))
+}
+
+/// Every text of the frame with the rectangle it is painted in.
+fn placed_texts(app: &App) -> Vec<(String, egui::Rect)> {
+    frame_shapes(app)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(text) => Some((text.galley.job.text.clone(), text.galley.rect.translate(text.pos.to_vec2()))),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_directory_has_its_name_and_kind_inside_its_box_at_the_levels() {
+    use spatialcoding::canvas::scope_palette::scope_palette;
+    use spatialcoding::canvas::semantic::CanvasMode;
+    use spatialcoding::model::Hue;
+
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    app.app_state_mut().left_panel = None;
+    app.open(&fx.path("src/main.rs"));
+    app.open(&fx.path("src/util.rs"));
+    let dir = scope_palette(Hue::Directory);
+    for level in [CanvasMode::Package, CanvasMode::Module, CanvasMode::Code] {
+        spatialcoding::workspace::set_detail_level(app.app_state_mut(), level, None);
+        app.settle_relations();
+        app.run();
+        let corner = app.app_state().node_store.folder_nodes.values().find(|f| f.path == fx.path("src")).unwrap().bounds.min;
+        app.show_at(corner, Pos2::new(420.0, 260.0));
+        let (_, rect) = folder_box(&app, &fx, "src");
+        let texts = placed_texts(&app);
+        // The name ends in a slash and the kind is written beside it, both inside the box.
+        for wanted in ["src/", "directory"] {
+            let at = texts.iter().find(|(text, _)| text == wanted).unwrap_or_else(|| panic!("{level:?}: `{wanted}` is written: {texts:?}")).1;
+            // (The line box of a text is a pixel or two taller than its letters.)
+            assert!(rect.expand(2.0).contains_rect(at), "{level:?}: `{wanted}` at {at:?} is inside the box {rect:?}");
+            assert!(at.top() < rect.top() + rect.height() * 0.5, "{level:?}: at the top of the box");
+        }
+        assert!(!texts.iter().any(|(text, at)| text == "src" && at.bottom() <= rect.top()), "{level:?}: no name above the box");
+        // The content is on the well of the directory recipe and the title on a band of its fill.
+        let shapes = frame_shapes(&app);
+        let near = |a: egui::Pos2, b: egui::Pos2| (a - b).length() < 0.5;
+        assert!(
+            shapes.iter().any(|shape| matches!(shape, egui::Shape::Rect(r) if r.fill == dir.well && near(r.rect.min, rect.min) && near(r.rect.max, rect.max))),
+            "{level:?}: the box is filled with the well"
+        );
+        let band = shapes.iter().find_map(|shape| match shape {
+            egui::Shape::Rect(r) if r.fill == dir.bg && near(r.rect.min, rect.min) => Some(r.rect),
+            _ => None,
+        });
+        let band = band.unwrap_or_else(|| panic!("{level:?}: a title band at the top of the box"));
+        assert!((band.width() - rect.width()).abs() < 0.5 && band.height() < rect.height() * 0.5, "{level:?}: {band:?} in {rect:?}");
+        assert!(band.height() >= 10.0, "{level:?}: tall enough for a label");
+    }
+}
+
+#[test]
+fn architecture_shows_nested_directories_and_uniform_file_ghosts() {
+    use spatialcoding::canvas::ghosts::FILE_GHOST_HEIGHT;
+    use spatialcoding::canvas::scope_palette::scope_palette;
+    use spatialcoding::canvas::semantic::CanvasMode;
+    use spatialcoding::model::Hue;
+
+    let fx = fixture();
+    let body = |lines: usize| (0..lines).map(|i| format!("pub fn f{i}() {{}}\n")).collect::<String>();
+    std::fs::create_dir_all(fx.path("nested/deep/inner")).unwrap();
+    std::fs::write(fx.path("nested/deep/inner/leaf.rs"), body(40)).unwrap();
+    std::fs::write(fx.path("nested/deep/long.rs"), body(400)).unwrap();
+    std::fs::write(fx.path("nested/top.rs"), body(12)).unwrap();
+    let mut app = app_with(&fx);
+    app.app_state_mut().left_panel = None;
+    for rel in ["nested/deep/inner/leaf.rs", "nested/deep/long.rs", "nested/top.rs"] {
+        app.open(&fx.path(rel));
+    }
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Architecture, None);
+    app.settle_relations();
+    app.run();
+    let corner = app.app_state().node_store.folder_nodes.values().find(|f| f.path == fx.path("nested")).unwrap().bounds.min;
+    app.show_at(corner, Pos2::new(300.0, 120.0));
+    let zoom = app.app_state().viewport.zoom;
+
+    // The top folder is a card titled inside, and so is each directory in it.
+    let texts = placed_texts(&app);
+    for (rel, title) in [("nested", "nested/"), ("nested/deep", "deep/"), ("nested/deep/inner", "inner/")] {
+        let (_, rect) = folder_box(&app, &fx, rel);
+        let at = texts.iter().find(|(text, _)| text == title).unwrap_or_else(|| panic!("`{title}` is written: {texts:?}")).1;
+        assert!(rect.expand(1.0).contains_rect(at), "`{title}` at {at:?} is inside {rect:?}");
+    }
+    assert!(texts.iter().any(|(text, _)| text == "3 files"), "the card counts its files: {texts:?}");
+    let (_, outer) = folder_box(&app, &fx, "nested");
+    let (_, deep) = folder_box(&app, &fx, "nested/deep");
+    let (_, inner) = folder_box(&app, &fx, "nested/deep/inner");
+    assert!(outer.contains_rect(deep) && deep.contains_rect(inner), "boxes nest: {outer:?} {deep:?} {inner:?}");
+    let dir = scope_palette(Hue::Directory);
+    let shapes = frame_shapes(&app);
+    let near = |a: egui::Pos2, b: egui::Pos2| (a - b).length() < 0.5;
+    for (name, rect) in [("deep", deep), ("inner", inner)] {
+        assert!(
+            shapes.iter().any(|shape| matches!(shape, egui::Shape::Rect(r) if r.stroke.color == dir.border && near(r.rect.min, rect.min) && near(r.rect.max, rect.max))),
+            "{name} is outlined at its own box"
+        );
+    }
+
+    // A ghost for each file, all of one height whatever the file's length.
+    let file = scope_palette(Hue::File);
+    let ghosts: Vec<egui::Rect> = shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(r) if r.fill == file.bg => Some(r.rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ghosts.len(), 3, "{ghosts:?}");
+    for ghost in &ghosts {
+        assert!((ghost.height() - FILE_GHOST_HEIGHT * zoom).abs() < 0.01, "{ghost:?} at zoom {zoom}");
+        assert!(outer.contains_rect(*ghost));
+    }
+    for name in ["leaf.rs", "long.rs", "top.rs"] {
+        assert!(texts.iter().any(|(text, at)| text == name && ghosts.iter().any(|ghost| ghost.expand(3.0).contains_rect(*at))), "`{name}` is written in its ghost");
+    }
 }

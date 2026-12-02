@@ -358,21 +358,24 @@ fn painted_texts(app: &App) -> Vec<String> {
 }
 
 #[test]
-fn hide_folders_is_on_by_default_and_folder_names_follow_the_display_switches() {
+fn folder_frames_show_by_default_and_names_follow_the_display_switches() {
     let fx = fixture();
     let mut app = display_app(&fx);
-    assert!(app.app_state().settings.folders.hide_folders, "v2 default");
-    assert!(
-        !painted_texts(&app).iter().any(|t| t == "src"),
-        "hidden folders draw no name"
-    );
-
-    app.get_by_label("Hide Folders").click();
-    app.run();
+    assert!(!app.app_state().settings.folders.hide_folders, "frames are shown by default");
     let texts = painted_texts(&app);
     assert!(texts.iter().any(|t| t == "src"), "{texts:?}");
     // nested/deep only holds inner: Merge Empty Folders names the chain once.
     assert!(texts.iter().any(|t| t.contains("deep/inner")), "{texts:?}");
+
+    // Hide Folders takes the frames and the names away, and brings them back.
+    app.get_by_label("Hide Folders").click();
+    app.run();
+    assert!(app.app_state().settings.folders.hide_folders);
+    assert!(!painted_texts(&app).iter().any(|t| t == "src"), "hidden folders draw no name");
+    assert!(frame_of(&app, &fx, "src").is_none(), "nor a frame");
+    app.get_by_label("Hide Folders").click();
+    app.run();
+    assert!(frame_of(&app, &fx, "src").is_some());
 
     app.get_by_label("Merge Empty Folders").click();
     app.run();
@@ -386,6 +389,120 @@ fn hide_folders_is_on_by_default_and_folder_names_follow_the_display_switches() 
         .click();
     app.run();
     assert!(!painted_texts(&app).iter().any(|t| t == "src"));
+    assert!(frame_of(&app, &fx, "src").is_some(), "the frame stays without its name");
+}
+
+/// The rectangle painted exactly on a folder's bounds, if one is.
+fn frame_of(app: &App, fx: &Fixture, rel: &str) -> Option<egui::epaint::RectShape> {
+    let id = folder(app, fx, rel);
+    let state = app.app_state();
+    let bounds = state.viewport.world_to_screen_rect(state.node_store.get_folder(id)?.bounds);
+    frame_shapes(app).into_iter().find_map(|shape| match shape {
+        egui::Shape::Rect(rect) if (rect.rect.min - bounds.min).length() < 0.5 && (rect.rect.max - bounds.max).length() < 0.5 => Some(rect),
+        _ => None,
+    })
+}
+
+#[test]
+fn classic_folder_frames_are_unfilled_one_pixel_outlines_at_every_depth() {
+    use spatialcoding::canvas::classic::FOLDER_FRAME;
+
+    let fx = fixture();
+    let mut app = display_app(&fx);
+    // Every folder has a frame of its own, so the depth can be compared.
+    app.app_state_mut().settings.folders.merge_empty = false;
+    app.run();
+    for rel in ["src", "nested", "nested/deep", "nested/deep/inner"] {
+        let frame = frame_of(&app, &fx, rel).unwrap_or_else(|| panic!("{rel} has a frame"));
+        assert_eq!(frame.fill, egui::Color32::TRANSPARENT, "{rel}: not filled");
+        assert_eq!(frame.stroke.width, 1.0, "{rel}");
+        assert_eq!(frame.stroke.color, FOLDER_FRAME, "{rel}: the same grey at every depth");
+        assert_eq!(frame.corner_radius, egui::CornerRadius::ZERO, "{rel}: square");
+    }
+    // Nothing of the directory recipe of the levels is painted at Classic.
+    let dir = spatialcoding::canvas::scope_palette::scope_palette(spatialcoding::model::Hue::Directory);
+    assert!(
+        !frame_shapes(&app).iter().any(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.fill == dir.bg || rect.fill == dir.well || rect.stroke.color == dir.border)),
+        "no khaki at Classic"
+    );
+    // A selected folder has the pale blue outline of a selected node, 2 px wide.
+    let src = folder(&app, &fx, "src");
+    app.app_state_mut().selection.select(src);
+    app.run();
+    let frame = frame_of(&app, &fx, "src").unwrap();
+    assert_eq!(frame.stroke.width, 2.0);
+    assert_eq!(frame.stroke.color, app.app_state().look().selected_border);
+}
+
+#[test]
+fn classic_folder_names_stay_readable_at_minimum_zoom() {
+    use spatialcoding::canvas::classic::FOLDER_NAME;
+
+    let fx = fixture();
+    let mut app = display_app(&fx);
+    let name_of = |app: &App| {
+        frame_shapes(app).into_iter().find_map(|shape| match shape {
+            egui::Shape::Text(text) if text.galley.job.text == "src" => {
+                let format = &text.galley.job.sections[0].format;
+                Some((format.font_id.clone(), text.fallback_color, format.color))
+            }
+            _ => None,
+        })
+    };
+    // At the zoom of the fixture the name is its world size.
+    let (font, fallback, color) = name_of(&app).expect("the name of src");
+    assert_eq!(font.family, egui::FontFamily::Proportional);
+    assert_eq!(font.size, 16.0, "36 world px at zoom 0.5, capped at 16");
+    assert!(fallback == FOLDER_NAME || color == FOLDER_NAME, "dim grey: {fallback:?} {color:?}");
+    // Zoomed out as far as the canvas goes, with Min Size at its lowest and at its highest.
+    // (Names that overlap would join into one text; each is read apart here.)
+    let src = folder(&app, &fx, "src");
+    let corner = app.app_state().node_store.get_folder(src).unwrap().bounds.min;
+    for (min_size, expected) in [(0.0, 10.0), (0.6, 13.6), (1.0, 16.0)] {
+        {
+            let s = app.app_state_mut();
+            s.settings.folders.min_size_pct = min_size;
+            s.settings.folders.merge_overlapping_labels = false;
+            s.viewport.zoom = spatialcoding::nodes::lod::MIN_ZOOM;
+            s.viewport.target_zoom = spatialcoding::nodes::lod::MIN_ZOOM;
+        }
+        app.show_at(corner, CANVAS_SPOT);
+        let (font, ..) = name_of(&app).unwrap_or_else(|| panic!("the name is drawn with Min Size at {min_size}"));
+        assert!((font.size - expected).abs() < 1e-3, "Min Size {min_size}: {}", font.size);
+    }
+}
+
+#[test]
+fn a_collapsed_folder_at_classic_is_a_neutral_card() {
+    use spatialcoding::canvas::classic::{CARD_FILL, CARD_NAME, card_border};
+
+    let fx = fixture();
+    let mut app = display_app(&fx);
+    let src = folder(&app, &fx, "src");
+    spatialcoding::folder_actions::set_collapsed(app.app_state_mut(), src, true);
+    app.run();
+    let state = app.app_state();
+    let card = state.viewport.world_to_screen_rect(state.node_store.get_folder(src).unwrap().collapsed_rect().unwrap());
+    let shapes = frame_shapes(&app);
+    let fill = shapes.iter().find_map(|shape| match shape {
+        egui::Shape::Rect(rect) if (rect.rect.min - card.min).length() < 0.5 && rect.fill != egui::Color32::TRANSPARENT => Some(rect.fill),
+        _ => None,
+    });
+    assert_eq!(fill, Some(CARD_FILL), "the card is the neutral near-black");
+    assert!(
+        shapes.iter().any(|shape| matches!(shape, egui::Shape::Rect(rect) if (rect.rect.min - card.min).length() < 0.5 && rect.stroke.color == card_border() && rect.stroke.width == 1.0)),
+        "with a grey 1 px outline"
+    );
+    let name = shapes.iter().find_map(|shape| match shape {
+        egui::Shape::Text(text) if text.galley.job.text == "src" => Some((text.fallback_color, text.galley.job.sections[0].format.clone())),
+        _ => None,
+    });
+    let (fallback, format) = name.expect("the card is named");
+    assert_eq!(format.font_id.family, egui::FontFamily::Proportional);
+    assert!(fallback == CARD_NAME || format.color == CARD_NAME);
+    let dir = spatialcoding::canvas::scope_palette::scope_palette(spatialcoding::model::Hue::Directory);
+    assert!(!shapes.iter().any(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.fill == dir.bg || rect.fill == dir.well)), "no khaki at Classic");
+    assert!(painted_texts(&app).iter().any(|t| t.contains("files · collapsed")));
 }
 
 #[test]

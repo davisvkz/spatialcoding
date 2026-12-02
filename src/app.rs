@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use crate::canvas::minimap::Minimap;
 use crate::cli::StartupOptions;
 use crate::canvas::renderer::CanvasRenderer;
-use crate::canvas::ghosts::{architecture_ghosts, package_ghosts};
+use crate::canvas::ghosts::{FILE_GHOST_HEIGHT, architecture_ghosts, package_ghosts};
+use crate::canvas::{card_style, classic};
 use crate::canvas::scope_palette::scope_palette;
 use crate::canvas::semantic::{CanvasMode, CardArea, CodeRows, MIN_LABEL_PX, SemanticCache};
 use crate::model::Hue;
@@ -993,7 +994,11 @@ impl SpatialCodingApp {
         let mut by_depth: Vec<(usize, u64)> = store.folder_nodes.keys().map(|&id| (store.folder_depth(id, &root), id)).collect();
         by_depth.sort_unstable();
         let ids: Vec<u64> = by_depth.iter().map(|&(_, id)| id).collect();
+        let look = self.state.look();
+        let mode = self.state.canvas_mode();
+        // Names are painted after every frame, so a nested frame never covers one.
         let mut labels: Vec<(egui::Rect, String, f32, egui::Color32)> = Vec::new();
+        let mut titles: Vec<DirectoryTitle> = Vec::new();
         // The files under each folder drawn as a card, found once per frame
         // by walking up from each file, not by asking every file per card.
         let cards: std::collections::HashSet<u64> = ids
@@ -1003,6 +1008,23 @@ impl SpatialCodingApp {
             .collect();
         let files_in = files_under_cards(store, &cards);
         let files_of = |id: u64| files_in.get(&id).map_or(&[][..], Vec::as_slice);
+        // Architecture draws the directories inside a card too: outer first.
+        let mut nested_in: std::collections::HashMap<u64, Vec<&crate::nodes::folder_node::FolderNode>> = Default::default();
+        if mode == CanvasMode::Architecture {
+            for &id in &ids {
+                let mut above = store.folder_parent(id);
+                while let Some(parent) = above {
+                    if cards.contains(&parent) {
+                        if let Some(folder) = store.get_folder(id) {
+                            nested_in.entry(parent).or_default().push(folder);
+                        }
+                        break;
+                    }
+                    above = store.folder_parent(parent);
+                }
+            }
+        }
+        let nested_of = |id: u64| nested_in.get(&id).map_or(&[][..], Vec::as_slice);
         for (depth, id) in by_depth {
             if hidden.contains(&id) {
                 continue;
@@ -1022,7 +1044,7 @@ impl SpatialCodingApp {
             };
             if store.layout_collapsed(id) {
                 if let Some(card) = folder.collapsed_rect() {
-                    self.draw_folder_card(painter, folder, card, files_of(id), changed, diff_color, fog);
+                    self.draw_folder_card(painter, folder, card, files_of(id), nested_of(id), changed, diff_color, fog);
                 }
                 continue;
             }
@@ -1031,7 +1053,7 @@ impl SpatialCodingApp {
                 continue;
             }
             if store.view.zoom_collapsed.contains(&id) {
-                self.draw_folder_card(painter, folder, folder.bounds, files_of(id), changed, diff_color, fog);
+                self.draw_folder_card(painter, folder, folder.bounds, files_of(id), nested_of(id), changed, diff_color, fog);
                 continue;
             }
             // Merge Empty Folders: a folder holding only one folder and no
@@ -1041,46 +1063,48 @@ impl SpatialCodingApp {
                 && (settings.hide_folders || (settings.merge_empty && is_pass_through(store, id))) {
                 continue;
             }
-            // Directory: the h90 recipe, a tinted fill with a 2 px outline
-            // and its name in mono just above it.
-            let dir = scope_palette(Hue::Directory);
-            let selected = self.state.selection.is_selected(id);
-            let border = if selected { self.state.look().selected_border } else if changed { diff_color } else { dir.border };
-            let width = (2.0 * zoom).clamp(1.0, 2.0);
-            painter.rect_filled(screen_rect, 0.0, dir.bg.gamma_multiply(fog.max(0.35)));
-            painter.rect_stroke(
-                screen_rect,
-                0.0,
-                egui::Stroke::new(if selected { width + 1.0 } else { width }, border.gamma_multiply(if selected { 1.0 } else { fog.max(0.35) })),
-                egui::StrokeKind::Outside,
-            );
+            let accent = changed.then_some(diff_color);
+            let selected = self.state.selection.is_selected(id).then_some(look.selected_border);
+            if look.classic {
+                classic::folder_frame(painter, screen_rect, accent, selected, fog.max(0.35));
+            } else {
+                paint_directory_box(painter, screen_rect, zoom, accent, selected, fog.max(0.35));
+            }
             if !settings.show_folder_names {
                 continue;
             }
-            // Sized in world units so a nested folder's label never runs
-            // into its parent's at overview zoom; hidden below Min Size.
-            let mut label_px = (FOLDER_LABEL_WORLD_PX * zoom).min(16.0);
-            if self.state.canvas_mode() != CanvasMode::Classic {
-                // The levels keep a directory's name readable at any zoom.
-                label_px = label_px.max(MIN_LABEL_PX);
-            }
-            if label_px < min_label_px(settings.min_size_pct).max(1.0) {
-                continue;
-            }
-            let base = if settings.merge_empty {
-                merged_label(store, id)
-            } else {
-                folder.label.clone()
-            };
+            let parts = if settings.merge_empty { merged_parts(store, id) } else { vec![folder.label.clone()] };
             let namespace = (settings.namespace_view != crate::namespaces::NamespaceView::Folders)
                 .then(|| crate::namespaces::folder_namespace(store, id))
                 .flatten();
-            let Some(text) = crate::namespaces::folder_text(settings.namespace_view, &base, namespace.as_deref()) else {
+            if !look.classic {
+                // A level: the name is in a band inside the top of the box.
+                let Some(band) = card_style::directory_band(screen_rect, zoom) else { continue };
+                let Some(text) = crate::namespaces::folder_text(settings.namespace_view, &directory_path(&parts), namespace.as_deref()) else {
+                    continue;
+                };
+                // Merge Overlapping Labels: a title that would cover an
+                // earlier one joins it, as `crates/ › ignore/`.
+                let reach = egui::Rect::from_min_size(band.min, egui::vec2(band.width().min(text.chars().count() as f32 * band.height() * 0.5 + 90.0), band.height()));
+                if settings.merge_overlapping_labels
+                    && let Some(existing) = titles.iter_mut().find(|title| title.reach.intersects(reach))
+                {
+                    existing.text.push_str(card_style::DIRECTORY_JOIN);
+                    existing.text.push_str(&text);
+                    continue;
+                }
+                titles.push(DirectoryTitle { band, reach, text, fade: fog });
+                continue;
+            }
+            // Classic: the name is above the frame, in a size of the screen
+            // that Min Size only raises (decision-91).
+            let label_px = classic::folder_label_px(zoom, settings.min_size_pct);
+            let Some(text) = crate::namespaces::folder_text(settings.namespace_view, &parts.join("/"), namespace.as_deref()) else {
                 continue;
             };
-            let color = if changed { diff_color } else { dir.text }.gamma_multiply(fog);
+            let color = accent.unwrap_or(classic::FOLDER_NAME).gamma_multiply(fog);
             let galley_width = painter
-                .layout_no_wrap(text.clone(), egui::FontId::monospace(label_px), color)
+                .layout_no_wrap(text.clone(), egui::FontId::proportional(label_px), color)
                 .size()
                 .x;
             let anchor = screen_rect.left_top() - egui::vec2(0.0, 3.0);
@@ -1104,13 +1128,18 @@ impl SpatialCodingApp {
                 rect.left_bottom(),
                 egui::Align2::LEFT_BOTTOM,
                 text,
-                egui::FontId::monospace(px),
+                egui::FontId::proportional(px),
                 color,
             );
         }
+        for title in titles {
+            card_style::paint_directory_header(painter, title.band, zoom, &title.text, None, title.fade);
+        }
     }
 
-    /// A collapsed folder: a filled card with its name and file count.
+    /// A collapsed folder. At Classic a neutral card with its name and file
+    /// count. At a level a directory box titled inside; at Architecture it
+    /// also shows the directories inside it and a ghost for each file.
     #[allow(clippy::too_many_arguments)]
     fn draw_folder_card(
         &self,
@@ -1118,35 +1147,48 @@ impl SpatialCodingApp {
         folder: &crate::nodes::folder_node::FolderNode,
         world: egui::Rect,
         files: &[&crate::nodes::file_node::FileNode],
+        nested: &[&crate::nodes::folder_node::FolderNode],
         changed: bool,
         diff_color: egui::Color32,
         fog: f32,
     ) {
-        let theme = &self.state.theme;
+        let look = self.state.look();
         let zoom = self.state.viewport.zoom;
         let screen_rect = self.state.viewport.world_to_screen_rect(world);
         if !painter.clip_rect().intersects(screen_rect) {
             return;
         }
-        let rounding = (6.0 * zoom).clamp(1.0, 6.0);
-        let selected = self.state.selection.is_selected(folder.id);
-        let dir = scope_palette(Hue::Directory);
-        let border = if selected { self.state.look().selected_border } else if changed { diff_color } else { dir.border };
-        painter.rect_filled(screen_rect, rounding, dir.bg.gamma_multiply(fog.max(0.5)));
-        painter.rect_stroke(
-            screen_rect,
-            rounding,
-            egui::Stroke::new(if selected { 3.0_f32 } else { (2.0 * zoom).clamp(1.0, 2.0) }, border.gamma_multiply(if selected { 1.0 } else { fog })),
-            egui::StrokeKind::Outside,
-        );
-        let inside = files.len();
-        // Architecture: a ghost for each file, where the file is.
-        let ghosts = if self.state.canvas_mode() == CanvasMode::Architecture {
-            let (width, font) = (self.state.settings.node_width, self.state.settings.font_size);
-            architecture_ghosts(files.iter().map(|n| (n.file_name(), n.world_rect(width, font))), world)
-        } else {
-            Vec::new()
-        };
+        let accent = changed.then_some(diff_color);
+        let selected = self.state.selection.is_selected(folder.id).then_some(look.selected_border);
+        if look.classic {
+            classic::folder_card(painter, screen_rect, zoom, classic::FolderCard { name: &folder.label, files: files.len(), accent, selected, fade: fog });
+            return;
+        }
+        paint_directory_box(painter, screen_rect, zoom, accent, selected, fog.max(0.5));
+        let collapsed = self.state.node_store.layout_collapsed(folder.id);
+        let count = if files.len() == 1 { "1 file".to_owned() } else { format!("{} files", files.len()) };
+        let note = if collapsed { format!("{count} · collapsed") } else { count };
+        if let Some(band) = card_style::directory_band(screen_rect, zoom) {
+            card_style::paint_directory_header(painter, band, zoom, &format!("{}/", folder.label), Some(&note), fog);
+        }
+        if self.state.canvas_mode() != CanvasMode::Architecture {
+            return;
+        }
+        // Architecture: the directories inside the card, at their own boxes.
+        let inside = painter.with_clip_rect(screen_rect.intersect(painter.clip_rect()));
+        for dir in nested.iter().filter(|dir| dir.bounds.is_positive()) {
+            let rect = self.state.viewport.world_to_screen_rect(dir.bounds);
+            if rect.width() < 2.0 || rect.height() < 2.0 || !inside.clip_rect().intersects(rect) {
+                continue;
+            }
+            paint_directory_box(&inside, rect, zoom, None, None, fog.max(0.5));
+            if let Some(band) = card_style::directory_band(rect, zoom) {
+                card_style::paint_directory_header(&inside, band, zoom, &format!("{}/", dir.label), None, fog);
+            }
+        }
+        // A ghost for each file, where the file is, all of one height.
+        let (width, font) = (self.state.settings.node_width, self.state.settings.font_size);
+        let ghosts = architecture_ghosts(files.iter().map(|n| (n.file_name(), n.world_rect(width, font))), world, FILE_GHOST_HEIGHT);
         let file_colors = scope_palette(Hue::File);
         for ghost in &ghosts {
             let rect = self.state.viewport.world_to_screen_rect(ghost.rect);
@@ -1171,53 +1213,6 @@ impl SpatialCodingApp {
                     file_colors.color.gamma_multiply(fog.max(0.5)),
                 );
             }
-        }
-        // Sized by the card, so the name stays readable in the overview: about
-        // a third of its height, shrunk to fit its width, at most 16 px.
-        let mut name_px = (screen_rect.height() * 0.34).min(16.0);
-        let name_color = dir.text.gamma_multiply(fog);
-        let name_width = painter
-            .layout_no_wrap(folder.label.clone(), egui::FontId::monospace(name_px), name_color)
-            .size()
-            .x;
-        let room = screen_rect.width() - 24.0 * zoom.min(1.0);
-        if name_width > room && room > 0.0 {
-            name_px *= room / name_width;
-        }
-        if !ghosts.is_empty() {
-            // With ghosts the name is above the card, as on an open folder,
-            // so it never covers the files it names.
-            let name_px = (FOLDER_LABEL_WORLD_PX * zoom).clamp(MIN_LABEL_PX, 16.0);
-            painter.text(
-                screen_rect.left_top() - egui::vec2(0.0, 3.0),
-                egui::Align2::LEFT_BOTTOM,
-                format!("{}  ·  {inside} files · collapsed", folder.label),
-                egui::FontId::monospace(name_px),
-                name_color,
-            );
-            return;
-        }
-        if name_px < 5.0 {
-            return;
-        }
-        let has_detail = name_px * 2.4 <= screen_rect.height();
-        let text_x = screen_rect.left() + (12.0 * zoom).clamp(3.0, 12.0);
-        let center_y = screen_rect.center().y;
-        painter.text(
-            egui::pos2(text_x, center_y - if has_detail { 1.0 } else { -name_px * 0.5 }),
-            egui::Align2::LEFT_BOTTOM,
-            &folder.label,
-            egui::FontId::monospace(name_px),
-            name_color,
-        );
-        if has_detail {
-            painter.text(
-                egui::pos2(text_x, center_y + 2.0),
-                egui::Align2::LEFT_TOP,
-                format!("{inside} files · collapsed"),
-                egui::FontId::proportional(name_px * 0.75),
-                theme.text_muted.gamma_multiply(fog),
-            );
         }
     }
 
@@ -2347,11 +2342,6 @@ use crate::highlight::palette::HighlightedLine;
 /// Approximate advance of one monospace glyph, as a fraction of font size.
 const MONO_ADVANCE: f32 = 0.6;
 
-/// Draws `text` with a font no larger than `max_px`, shrunk to fit `max_width`.
-/// Skips drawing when it would be too small to read.
-/// Folder label height in world units: fits in the parent folder's padding.
-const FOLDER_LABEL_WORLD_PX: f32 = 36.0;
-
 /// Outline of the CST node at a selected edge's end (CST panel).
 const CST_EDGE_NODE_COLOR: egui::Color32 = egui::Color32::from_rgb(0x8b, 0xd5, 0xa6);
 
@@ -2365,8 +2355,36 @@ fn is_pass_through(store: &crate::nodes::node_store::NodeStore, id: u64) -> bool
     store.nested_folders(id) == 1
 }
 
-/// A folder's label with the pass-through folders above it: `a/b/c`.
-fn merged_label(store: &crate::nodes::node_store::NodeStore, id: u64) -> String {
+/// The title of a directory waiting to be painted over the frames.
+struct DirectoryTitle {
+    band: egui::Rect,
+    /// How far the text goes: what a later title must not cover.
+    reach: egui::Rect,
+    text: String,
+    fade: f32,
+}
+
+/// A directory's names as a level writes them: `crates/ › ignore/`.
+fn directory_path(parts: &[String]) -> String {
+    parts.iter().map(|part| format!("{part}/")).collect::<Vec<_>>().join(card_style::DIRECTORY_JOIN)
+}
+
+/// A directory at a semantic level: its content on the well of the
+/// directory recipe, inside a square outline. `accent` colors the outline of
+/// a directory with changes and `selected` that of a selected one.
+fn paint_directory_box(painter: &egui::Painter, rect: egui::Rect, zoom: f32, accent: Option<egui::Color32>, selected: Option<egui::Color32>, fade: f32) {
+    let dir = scope_palette(Hue::Directory);
+    let width = (2.0 * zoom).clamp(1.0, 2.0);
+    painter.rect_filled(rect, 0.0, dir.well.gamma_multiply(fade));
+    let stroke = match selected {
+        Some(color) => egui::Stroke::new(width + 1.0, color),
+        None => egui::Stroke::new(width, accent.unwrap_or(dir.border).gamma_multiply(fade)),
+    };
+    painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Outside);
+}
+
+/// A folder's label and the pass-through folders above it, outermost first.
+fn merged_parts(store: &crate::nodes::node_store::NodeStore, id: u64) -> Vec<String> {
     let mut parts = vec![store.get_folder(id).map(|f| f.label.clone()).unwrap_or_default()];
     let mut parent = store.folder_parent(id);
     while let Some(p) = parent {
@@ -2379,7 +2397,7 @@ fn merged_label(store: &crate::nodes::node_store::NodeStore, id: u64) -> String 
         parent = store.folder_parent(p);
     }
     parts.reverse();
-    parts.join("/")
+    parts
 }
 
 /// Smallest font size, in screen pixels, at which a name label is drawn:
@@ -2420,6 +2438,8 @@ fn files_under_cards<'a>(
     map
 }
 
+/// Draws `text` with a font no larger than `max_px`, shrunk to fit `max_width`.
+/// Skips drawing when it would be too small to read.
 #[allow(clippy::too_many_arguments)]
 fn draw_fitted_label(
     painter: &egui::Painter,
