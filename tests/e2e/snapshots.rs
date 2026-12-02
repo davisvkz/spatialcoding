@@ -118,6 +118,105 @@ fn code() {
     at_level(CanvasMode::Code).snapshot("etchpad_code");
 }
 
+const STORE: &str = "\
+import { compose } from './compose';
+import { isPlainObject } from './utils/isPlainObject';
+
+export interface Store<S> {
+  getState(): S;
+  dispatch(action: Action): Action;
+}
+
+/**
+ * Creates a store that holds the state tree.
+ */
+export function createStore<S>(reducer: Reducer<S>, preloaded?: S): Store<S> {
+  let state = preloaded as S;
+  const listeners: Array<() => void> = [];
+
+  function getState(): S {
+    return state;
+  }
+
+  function dispatch(action: Action): Action {
+    if (!isPlainObject(action)) {
+      throw new Error('Actions must be plain objects.');
+    }
+    state = reducer(state, action);
+    listeners.forEach(listener => listener());
+    return action;
+  }
+
+  return { getState, dispatch };
+}
+
+export const enhance = compose(createStore);
+";
+
+const COMPOSE: &str = "\
+export function compose(...funcs: Function[]) {
+  if (funcs.length === 0) {
+    return <T>(arg: T) => arg;
+  }
+  return funcs.reduce((a, b) => (...args: any) => a(b(...args)));
+}
+";
+
+const PLAIN: &str = "\
+export function isPlainObject(obj: any): boolean {
+  if (typeof obj !== 'object' || obj === null) return false;
+  let proto = obj;
+  while (Object.getPrototypeOf(proto) !== null) {
+    proto = Object.getPrototypeOf(proto);
+  }
+  return Object.getPrototypeOf(obj) === proto;
+}
+";
+
+/// A TypeScript project with a nested folder, for the Classic pictures: the
+/// reference captures in `docs/codecanvas/img` are of such a project.
+fn classic_project() -> PathBuf {
+    let root = std::env::temp_dir().join("classic-snap");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src/utils")).unwrap();
+    std::fs::write(root.join("src/createStore.ts"), STORE).unwrap();
+    std::fs::write(root.join("src/compose.ts"), COMPOSE).unwrap();
+    std::fs::write(root.join("src/utils/isPlainObject.ts"), PLAIN).unwrap();
+    std::fs::canonicalize(root).unwrap()
+}
+
+/// The Classic project laid out, its store file near the top left at `zoom`.
+fn classic_at(zoom: f32) -> App {
+    let root = classic_project();
+    let mut app = rendered(Vec2::new(1400.0, 900.0));
+    app.state_mut().open_folder(root.clone());
+    app.run();
+    let id = app.open(&root.join("src/createStore.ts"));
+    app.open(&root.join("src/compose.ts"));
+    app.open(&root.join("src/utils/isPlainObject.ts"));
+    app.settle_edges();
+    spatialcoding::workspace::apply_layout_keeping_selection(app.app_state_mut());
+    app.run();
+    let viewport = &mut app.app_state_mut().viewport;
+    (viewport.zoom, viewport.target_zoom) = (zoom, zoom);
+    app.show_at(app.node_position(id), Pos2::new(440.0, 140.0));
+    app
+}
+
+/// Classic with the code readable, as `docs/codecanvas/img/19-zoom-0.6-text.png`.
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn classic_text() {
+    classic_at(0.6).snapshot("classic_text");
+}
+
+/// Classic from far away, as `docs/codecanvas/img/12-zoom-0.13.png`.
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn classic_overview() {
+    classic_at(0.13).snapshot("classic_overview");
+}
+
 /// Where a card's title `name` is painted.
 fn title_at(app: &App, name: &str) -> Pos2 {
     frame_shapes(app)

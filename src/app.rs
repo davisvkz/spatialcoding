@@ -518,7 +518,7 @@ impl SpatialCodingApp {
             &painter,
             &self.state.viewport,
             canvas_rect,
-            &self.state.theme,
+            self.state.look(),
             self.state.settings.show_grid || self.state.canvas_mode() != CanvasMode::Classic,
         );
 
@@ -974,7 +974,6 @@ impl SpatialCodingApp {
     }
 
     fn draw_folder_nodes(&self, painter: &egui::Painter) {
-        let theme = &self.state.theme;
         let store = &self.state.node_store;
         let settings = &self.state.settings.folders;
         let hidden = &store.view.hidden_folders;
@@ -1039,7 +1038,7 @@ impl SpatialCodingApp {
             // and its name in mono just above it.
             let dir = scope_palette(Hue::Directory);
             let selected = self.state.selection.is_selected(id);
-            let border = if selected { theme.selected_border } else if changed { diff_color } else { dir.border };
+            let border = if selected { self.state.look().selected_border } else if changed { diff_color } else { dir.border };
             let width = (2.0 * zoom).clamp(1.0, 2.0);
             painter.rect_filled(screen_rect, 0.0, dir.bg.gamma_multiply(fog.max(0.35)));
             painter.rect_stroke(
@@ -1125,7 +1124,7 @@ impl SpatialCodingApp {
         let rounding = (6.0 * zoom).clamp(1.0, 6.0);
         let selected = self.state.selection.is_selected(folder.id);
         let dir = scope_palette(Hue::Directory);
-        let border = if selected { theme.selected_border } else if changed { diff_color } else { dir.border };
+        let border = if selected { self.state.look().selected_border } else if changed { diff_color } else { dir.border };
         painter.rect_filled(screen_rect, rounding, dir.bg.gamma_multiply(fog.max(0.5)));
         painter.rect_stroke(
             screen_rect,
@@ -1279,7 +1278,7 @@ impl SpatialCodingApp {
                     center,
                     radius,
                     port_color(&self.state.edge_style, port),
-                    egui::Stroke::new(1.5_f32, self.state.theme.node_bg),
+                    egui::Stroke::new(1.5_f32, self.state.look().node_bg),
                 );
             }
         }
@@ -1296,6 +1295,7 @@ impl SpatialCodingApp {
         let zoom = self.state.viewport.zoom;
         let lod = LodLevel::from_zoom(zoom);
         let theme = &self.state.theme;
+        let look = self.state.look();
         let node_width = self.state.settings.node_width;
         let font_size = self.state.settings.font_size;
         let visible_world = self.state.viewport.visible_world_rect(canvas_rect);
@@ -1335,9 +1335,9 @@ impl SpatialCodingApp {
             let module_cards = self.module_cards(node.id);
             let cards = matches!(mode, CanvasMode::Code | CanvasMode::Module) && self.semantic_blocks.has_blocks(node.id);
             let selected = self.state.selection.is_selected(node.id);
-            let border_color = if selected { theme.selected_border } else { theme.node_border };
-            let border_width: f32 = (1.5 * zoom).clamp(1.0, 1.5);
-            let rounding = (4.0 * zoom).clamp(1.0, 4.0);
+            let border_color = if selected { look.selected_border } else { look.node_border };
+            let border_width: f32 = if selected { look.selected_stroke } else { look.node_stroke }.px(zoom);
+            let rounding = look.node_rounding.px(zoom);
 
             // v2 Code Canvas style: no interior header bar; the file name
             // floats above the rectangle as a secondary label.
@@ -1391,13 +1391,13 @@ impl SpatialCodingApp {
                 // name. L5 fills the whole node with the semantic color:
                 // selection or diff.
                 let fill = if !lod.semantic_fill() {
-                    theme.node_bg
+                    look.node_bg
                 } else if selected {
                     semantic_selected()
                 } else if self.state.changes.is_changed(&node.path) {
                     semantic_diff()
                 } else {
-                    theme.node_bg
+                    look.node_bg
                 };
                 painter.rect_filled(screen_rect, rounding, fill);
                 painter.rect_stroke(
@@ -1423,7 +1423,7 @@ impl SpatialCodingApp {
                 continue;
             }
 
-            painter.rect_filled(screen_rect, rounding, theme.node_bg);
+            painter.rect_filled(screen_rect, rounding, look.node_bg);
             painter.rect_stroke(
                 screen_rect,
                 rounding,
@@ -1671,7 +1671,7 @@ impl SpatialCodingApp {
 
             match lod.render_mode() {
                 RenderMode::Text if rows.projected.is_some() => {
-                    paint_projected_code(&code_clip, lines, &rows, font_size * zoom, theme.line_number);
+                    paint_projected_code(&code_clip, lines, &rows, font_size * zoom, look.line_number);
                 }
                 RenderMode::Text => {
                     draw_line_numbers(
@@ -1680,7 +1680,7 @@ impl SpatialCodingApp {
                         egui::pos2(screen_rect.left() + GUTTER_RIGHT * zoom, code_origin.y),
                         line_h,
                         font_size * zoom,
-                        theme.line_number,
+                        look.line_number,
                     );
                     draw_code_text(&code_clip, lines, code_origin, line_h, font_size * zoom)
                 }
@@ -1701,7 +1701,7 @@ impl SpatialCodingApp {
 
     fn draw_semantic_file_card(&self, painter: &egui::Painter, node: &crate::nodes::file_node::FileNode, rect: egui::Rect, border: egui::Color32, zoom: f32) {
         let theme = &self.state.theme;
-        painter.rect(rect, 2.0, theme.node_bg, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+        painter.rect(rect, 2.0, self.state.look().node_bg, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
         let label_size = (13.0 * zoom).clamp(MIN_LABEL_PX, 14.0);
         if rect.height() >= label_size * 1.4 {
             draw_fitted_label(painter, &format!("{}  ·  file", node.file_name()),

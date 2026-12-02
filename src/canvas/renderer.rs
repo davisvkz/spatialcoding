@@ -1,7 +1,7 @@
 use egui::{Color32, Painter, Pos2, Rect};
 
 use super::viewport::Viewport;
-use crate::ui::theme::Theme;
+use super::look::CanvasLook;
 
 const GRID_SPACING: f32 = 50.0;
 
@@ -12,10 +12,10 @@ impl CanvasRenderer {
         painter: &Painter,
         viewport: &Viewport,
         rect: Rect,
-        theme: &Theme,
+        look: &CanvasLook,
         show_grid: bool,
     ) {
-        painter.rect_filled(rect, 10.0, theme.canvas_bg);
+        painter.rect_filled(rect, 10.0, look.canvas_bg);
         if !show_grid {
             return;
         }
@@ -27,9 +27,9 @@ impl CanvasRenderer {
 
         let dot_base_alpha = (40.0 * alpha) as u8;
         let dot_color = Color32::from_rgba_premultiplied(
-            theme.grid_dot.r(),
-            theme.grid_dot.g(),
-            theme.grid_dot.b(),
+            look.grid_dot.r(),
+            look.grid_dot.g(),
+            look.grid_dot.b(),
             dot_base_alpha,
         );
 

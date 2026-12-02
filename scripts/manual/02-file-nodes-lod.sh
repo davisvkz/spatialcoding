@@ -14,7 +14,8 @@ checklist "02 · Nós de arquivo e LOD" \
   "Em zoom intermediário, olhar o título|se o título no header ficar ilegível, aparece um rótulo flutuando acima do nó" \
   "Com o topo de um nó fora da tela (pan para baixo)|o nome do arquivo fica como um pill no topo do canvas enquanto o nó ainda aparece" \
   "Em zoom 1x, passar o mouse sobre uma linha de código|uma faixa clara cobre a linha sob o cursor, incluindo a calha dos números" \
-  "Clicar num nó|borda de seleção destacada; Shift+clique adiciona/remove outros nós" \
+  "No modo clássico, olhar o fundo e um nó sem seleção|o fundo do canvas é quase preto (#090909) e o nó tem a mesma cor, visto só pela borda cinza de 1 px com cantos retos, como no Code Canvas" \
+  "Clicar num nó|a borda fica azul-clara e com 2 px, ainda de cantos retos; Shift+clique adiciona/remove outros nós" \
   "Com um nó selecionado, arrastar com o botão esquerdo|o nó selecionado acompanha o mouse" \
   "Abrir um arquivo Rust/TypeScript e habilitar Semantic blocks; girar Ctrl+roda para afastar e aproximar|o nível NÃO muda com o zoom: o botão ativo da barra continua o mesmo e só o tamanho do desenho muda" \
   "Clicar em Architecture, Package, Module e Code na barra|cada botão aplica o zoom do nível ao redor do centro (ou do símbolo selecionado, se visível); um bloco selecionado fica no mesmo lugar da tela" \
@@ -27,7 +28,7 @@ checklist "02 · Nós de arquivo e LOD" \
   "Na barra do método, clicar em Callers e depois em Dependencies|o método fica selecionado e a bandeja Trace abre embaixo do canvas lendo quem o usa e depois o que ele usa; Explore também abre a bandeja, sem mudar o zoom (veja 17-trace-tray.sh)" \
   "Em Module, seguir uma referência (clicar num link do painel LSP ou do Trace)|o canvas vai ao nível Code, com zoom 100%, e leva ao cartão certo" \
   "Em Code, abrir um arquivo com dois métodos curtos na mesma classe ou impl|os dois corpos aparecem dentro de cartões irmãos; o número de linha mantém a posição original no arquivo" \
-  "Desligar Semantic blocks|volta ao modo clássico sem mexer na câmera" \
+  "Ligar e desligar Semantic blocks olhando o fundo e a borda dos arquivos|nos níveis o fundo é cinza-escuro e o arquivo é um cartão de cantos arredondados; ao desligar volta o visual do modo clássico, sem mexer na câmera; barra, trilhos e painéis não mudam" \
   "Painel File nodes → passar o mouse nos ícones de Actions sem seleção|ações que dependem de seleção ou de Git ficam cinza com tooltip explicando o motivo" \
   "Select all nodes, Unselect all, Remove selected nodes, Fit to nodes, Clear all nodes|cada ação faz o que diz; Fit enquadra todos os nós" \
   "Selecionar um arquivo e clicar Highlight top-level symbols|faixas amarelas marcam as declarações de topo; clicar de novo limpa; Skip imports tira os imports" \

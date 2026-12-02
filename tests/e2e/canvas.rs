@@ -2109,3 +2109,71 @@ fn constructs_in_a_ring_are_all_cycles_even_where_the_wire_goes_forward() {
     assert_eq!(loops.len(), 3, "all three wires are loops, though two of them go forward: {} curves", curves.len());
     assert!(curves.is_empty());
 }
+
+/// The fill and the stroke of the node box painted at `rect`.
+fn node_box(app: &App, rect: egui::Rect) -> (egui::Color32, egui::Stroke, f32) {
+    let shapes = frame_shapes(app);
+    let near = |r: &egui::Rect| (r.min - rect.min).length() < 0.5 && (r.max - rect.max).length() < 0.5;
+    let fill = shapes
+        .iter()
+        .find_map(|s| match s {
+            egui::Shape::Rect(r) if near(&r.rect) && r.fill.a() > 0 => Some(r.fill),
+            _ => None,
+        })
+        .expect("the node is filled");
+    let (stroke, rounding) = shapes
+        .iter()
+        .find_map(|s| match s {
+            egui::Shape::Rect(r) if near(&r.rect) && r.stroke.width > 0.0 => Some((r.stroke, f32::from(r.corner_radius.nw))),
+            _ => None,
+        })
+        .expect("the node has a border");
+    (fill, stroke, rounding)
+}
+
+#[test]
+fn classic_nodes_are_square_one_pixel_boxes_on_the_reference_background() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    let id = app.open(&fx.path("src/util.rs"));
+    app.show_at(app.node_position(id), Pos2::new(500.0, 300.0));
+    let screen = |app: &App| {
+        let s = app.app_state();
+        s.viewport.world_to_screen_rect(s.node_store.get_file(id).unwrap().world_rect(s.settings.node_width, s.settings.font_size))
+    };
+    let background = |app: &App| {
+        let canvas = app.app_state().canvas_rect;
+        frame_shapes(app)
+            .iter()
+            .find_map(|s| match s {
+                egui::Shape::Rect(r) if r.rect == canvas => Some(r.fill),
+                _ => None,
+            })
+            .expect("the canvas has a background")
+    };
+    let reference = egui::Color32::from_rgb(9, 9, 9);
+    assert_eq!(background(&app), reference, "the background of v2");
+    let (fill, stroke, rounding) = node_box(&app, screen(&app));
+    assert_eq!(fill, reference, "a node is the color of the canvas");
+    assert_eq!((stroke.width, stroke.color), (1.0, egui::Color32::from_rgb(0x36, 0x36, 0x36)));
+    assert_eq!(rounding, 0.0, "square corners");
+
+    // Selected: a wider pale blue border, still square.
+    app.app_state_mut().selection.select(id);
+    app.run();
+    let (_, stroke, rounding) = node_box(&app, screen(&app));
+    assert_eq!((stroke.width, stroke.color), (2.0, egui::Color32::from_rgba_unmultiplied(0xAE, 0xD6, 0xFF, 128)));
+    assert_eq!(rounding, 0.0);
+    app.app_state_mut().selection.clear();
+
+    // The levels keep the card look of their own.
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Code, None);
+    app.run();
+    let theme = spatialcoding::ui::theme::Theme::dark();
+    assert_eq!(background(&app), theme.canvas_bg);
+    let (fill, stroke, rounding) = node_box(&app, screen(&app));
+    assert_eq!(fill, theme.node_bg);
+    assert_eq!(stroke.color, theme.node_border);
+    assert!(rounding > 0.0, "a file card has round corners");
+}

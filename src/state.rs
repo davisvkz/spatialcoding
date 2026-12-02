@@ -508,6 +508,12 @@ impl AppState {
         self.settings.canvas_mode
     }
 
+    /// What the canvas looks like in the current mode. The chrome reads
+    /// `theme` instead, which is the same in every mode.
+    pub fn look(&self) -> &'static crate::canvas::look::CanvasLook {
+        crate::canvas::look::CanvasLook::for_mode(self.canvas_mode())
+    }
+
     /// The ignore patterns of the loaded repository.
     pub fn ignore_patterns(&self) -> Vec<String> {
         self.loaded_dir
