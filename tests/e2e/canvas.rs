@@ -2358,3 +2358,59 @@ fn a_card_name_is_near_white_and_its_kind_keeps_the_hue() {
     assert_eq!(color_of("method", egui::FontFamily::Monospace), Some(scope_palette(Hue::Method).color));
     assert_eq!(color_of("struct", egui::FontFamily::Monospace), Some(scope_palette(Hue::Type).color));
 }
+
+#[test]
+fn code_at_a_semantic_level_has_no_line_numbers() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+    let fx = fixture();
+    let (mut app, file) = anatomy_app(&fx);
+    let numbers = |app: &App| {
+        frame_shapes(app)
+            .iter()
+            .filter(|shape| matches!(shape, egui::Shape::Text(t)
+                if file.expand(40.0).contains(t.pos)
+                    && !t.galley.job.text.is_empty()
+                    && t.galley.job.text.chars().all(|c| c.is_ascii_digit())
+                    && is_code_family(&t.galley.job.sections[0].format.font_id.family)))
+            .count()
+    };
+    assert_eq!(numbers(&app), 0, "the Code level draws no line numbers");
+    // The code starts a little inside its well, where the gutter was.
+    let keyword = painted_token_rect(&app, "pub", file);
+    assert!(keyword.left() - file.left() < 40.0, "{keyword:?} in {file:?}");
+    // Classic keeps its numbers.
+    app.app_state_mut().settings.canvas_mode = CanvasMode::Classic;
+    app.run();
+    assert!(numbers(&app) >= 10, "Classic numbers its lines: {}", numbers(&app));
+}
+
+/// Below 30% zoom the Code level drew the Classic token bars at the Classic
+/// rows, over the cards. The bars are in the rows the cards give the lines.
+#[test]
+fn zoomed_out_code_bars_follow_the_cards() {
+    use spatialcoding::highlight::palette::{SyntaxPalette, TokenClass};
+    let fx = fixture();
+    let (mut app, _) = anatomy_app(&fx);
+    let id = *app.app_state().node_store.file_nodes.keys().next().unwrap();
+    app.app_state_mut().viewport.zoom = 0.25;
+    app.app_state_mut().viewport.target_zoom = 0.25;
+    app.show_at(app.node_position(id), Pos2::new(420.0, 60.0));
+    let file = screen_rect(&app, id);
+    let keyword = SyntaxPalette::Etchpad.class_color(TokenClass::Keyword).gamma_multiply(0.4);
+    let bars: Vec<egui::Rect> = frame_shapes(&app)
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(r) if r.fill == keyword && file.contains(r.rect.center()) => Some(r.rect),
+            _ => None,
+        })
+        .collect();
+    assert!(bars.len() >= 6, "keywords are drawn as bars: {}", bars.len());
+    // The file has 19 lines; drawn as source its last bar would end by then.
+    // The titles of its cards push the last lines further down.
+    let state = app.app_state();
+    let line_h = spatialcoding::nodes::file_node::line_height(state.settings.font_size) * 0.25;
+    let as_source = file.top() + (spatialcoding::nodes::file_node::HEADER_HEIGHT * 0.25) + 19.0 * line_h;
+    let lowest = bars.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max);
+    assert!(lowest > as_source + 4.0 * line_h, "the bars follow the cards: {lowest} vs {as_source}");
+    assert!(lowest < file.bottom());
+}

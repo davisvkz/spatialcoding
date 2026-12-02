@@ -15,7 +15,7 @@ use crate::edges::edge_store::NameSpan;
 use crate::model::{Construct, ConstructKind, Hue};
 
 use super::card_style;
-use super::scope_palette::scope_palette;
+use super::scope_palette::{ScopePalette, scope_palette};
 use crate::ui::tokens::LevelGeometry;
 use crate::nodes::file_node::FileNode;
 use crate::nodes::selection::SelectedSymbol;
@@ -127,8 +127,10 @@ fn block_hue(kind: BlockKind) -> Hue {
 
 /// Rows a card's title takes above its code at the Code level.
 pub const TITLE_ROWS: f32 = 2.0;
-/// Rows left under a card's last line, inside its border.
+/// Rows left under a card's last well or card, inside its border.
 const CARD_PAD_ROWS: f32 = 0.5;
+/// Rows of padding above the first and under the last line of a well.
+const WELL_PAD_ROWS: f32 = 0.25;
 /// Rows between a card and what follows it.
 const CARD_GAP_ROWS: f32 = 0.25;
 /// World pixels from a card's border to its rows and to the cards inside it.
@@ -141,9 +143,15 @@ struct Block {
     label: &'static str,
     name: String,
     name_span: Option<NameSpan>,
+    /// The line of the declaration: what a card is known by.
     start: usize,
     end: usize,
     depth: usize,
+    /// The first line of the doc comments and attributes above `start`, or
+    /// `start`: where the card begins at the Code level.
+    lead: usize,
+    /// A `const` or a `static`: a well of code without a title.
+    anon: bool,
 }
 
 impl Block {
@@ -183,6 +191,8 @@ impl Block {
             name_span,
             start,
             depth,
+            lead: start,
+            anon: label == "value",
             end: if end.column == 0 {
                 end.row.saturating_sub(1).max(start)
             } else {
@@ -249,7 +259,14 @@ impl Tiles {
 /// coordinates count source-height rows (but two columns may share a row).
 struct CodeLayout {
     cards: Vec<Rect>,
+    /// One per source line. A blank line of the file or of a container has
+    /// no height.
     rows: Vec<Rect>,
+    /// The wells of each card and, last, of the file: every run of lines
+    /// that are the card's own, between the cards inside it. The first of a
+    /// container holds its doc comments, attributes and opening line, the
+    /// last its closing line.
+    wells: Vec<Vec<Rect>>,
     /// Rows from the first to the end of the last: the source rows plus the
     /// titles and the padding of the cards.
     height: f32,
@@ -290,6 +307,7 @@ impl CodeLayout {
         let mut layout = Self {
             cards: vec![Rect::NOTHING; blocks.len()],
             rows: vec![Rect::NOTHING; n],
+            wells: vec![Vec::new(); blocks.len() + 1],
             height: 0.0,
         };
         layout.height = packing.place(&mut layout, blocks.len(), 0..n, 0.0..1.0, 0.0);
@@ -297,9 +315,21 @@ impl CodeLayout {
     }
 }
 
+/// Where the next thing of a card goes while it is filled.
+struct Flow {
+    /// The card being filled; the file is the index after the last block.
+    owner: usize,
+    x: std::ops::Range<f32>,
+    y: f32,
+    /// Something is already placed: what comes next leaves a gap.
+    placed: bool,
+    /// Blank lines take no room and end a well: the file and its containers.
+    collapse: bool,
+}
+
 impl CodePacking<'_> {
     /// Fill a parent in source order. A card has its title on top and its
-    /// rows and children inset; only complete neighboring declarations can
+    /// wells and children inset; only complete neighboring declarations can
     /// share a row. Statements are plain rows: they are not cards here.
     fn place(
         &self,
@@ -309,14 +339,27 @@ impl CodePacking<'_> {
         x: std::ops::Range<f32>,
         top: f32,
     ) -> f32 {
-        let is_card = parent < self.blocks.len();
+        let block = self.blocks.get(parent);
+        let anon = block.is_some_and(|block| block.anon);
         let width = x.end - x.start;
-        let (inner, mut y) = if is_card {
-            let pad = (CARD_INSET / self.file_width).min(width * 0.04);
-            (x.start + pad..x.end - pad, top + TITLE_ROWS)
-        } else {
-            let pad = (CARD_INSET * 0.75 / self.file_width).min(width * 0.03);
-            (x.start + pad..x.end - pad, top)
+        let (inner, y) = match block {
+            // A const is its well: no title and no inset.
+            Some(_) if anon => (x.clone(), top),
+            Some(_) => {
+                let pad = (CARD_INSET / self.file_width).min(width * 0.04);
+                (x.start + pad..x.end - pad, top + TITLE_ROWS)
+            }
+            None => {
+                let pad = (CARD_INSET * 0.75 / self.file_width).min(width * 0.03);
+                (x.start + pad..x.end - pad, top)
+            }
+        };
+        let mut flow = Flow {
+            owner: parent,
+            x: inner.clone(),
+            y,
+            placed: false,
+            collapse: block.is_none_or(|block| block.kind == BlockKind::Type),
         };
         let gap = (3.0 / self.file_width).min((inner.end - inner.start) * 0.03);
         let mut source = lines.start;
@@ -324,82 +367,119 @@ impl CodePacking<'_> {
         // touched by two same-line declarations.
         let children = self.complete_children(parent, lines.clone());
         let mut next = 0;
-        while let Some(&child) = children.get(next) {
+        while let Some(&(child, lead)) = children.get(next) {
             let block = &self.blocks[child];
-            y = place_code_rows(layout, source..block.start, &inner, y);
+            self.place_rows(layout, &mut flow, source..lead);
+            if flow.placed {
+                flow.y += CARD_GAP_ROWS;
+            }
             let end = (block.end + 1).min(lines.end);
             let half = (inner.start + inner.end) * 0.5;
-            if let Some(&sibling) = children.get(next + 1)
+            if let Some(&(sibling, sibling_lead)) = children.get(next + 1)
                 && self.can_pair(
-                    child,
-                    sibling,
-                    end,
-                    lines.end,
+                    lead..end,
+                    sibling_lead..(self.blocks[sibling].end + 1).min(lines.end),
                     (half - inner.start - gap) * self.file_width - CARD_INSET * 2.0,
                 )
             {
-                let sibling_start = self.blocks[sibling].start;
                 let sibling_end = (self.blocks[sibling].end + 1).min(lines.end);
-                let left_y = self.place(layout, child, block.start..end, inner.start..half - gap, y);
-                let right_y = self.place(layout, sibling, sibling_start..sibling_end, half + gap..inner.end, y);
-                y = place_code_rows(layout, end..sibling_start, &inner, left_y.max(right_y) + CARD_GAP_ROWS);
+                let left_y = self.place(layout, child, lead..end, inner.start..half - gap, flow.y);
+                let right_y = self.place(layout, sibling, sibling_lead..sibling_end, half + gap..inner.end, flow.y);
+                flow.y = left_y.max(right_y);
+                flow.placed = true;
+                // The blank lines between the two, which share the row.
+                self.place_rows(layout, &mut flow, end..sibling_lead);
                 source = sibling_end;
                 next += 2;
             } else {
-                y = self.place(layout, child, block.start..end, inner.clone(), y) + CARD_GAP_ROWS;
+                flow.y = self.place(layout, child, lead..end, inner.clone(), flow.y);
+                flow.placed = true;
                 source = end;
                 next += 1;
             }
         }
-        y = place_code_rows(layout, source..lines.end, &inner, y);
-        if is_card {
-            y += CARD_PAD_ROWS;
+        self.place_rows(layout, &mut flow, source..lines.end);
+        let mut y = flow.y;
+        if block.is_some() {
+            if !anon {
+                y += CARD_PAD_ROWS;
+            }
             layout.cards[parent] = Rect::from_min_max(Pos2::new(x.start, top), Pos2::new(x.end, y));
         }
         y
     }
 
-    fn complete_children(&self, parent: usize, lines: std::ops::Range<usize>) -> Vec<usize> {
-        let mut after = lines.start + usize::from(parent < self.blocks.len());
+    /// Gives `lines` their rows in the card being filled and records the
+    /// wells they make. Blank lines at either end of the run take no room;
+    /// between lines of code they do the same in the file and in a container,
+    /// where they also end a well, and keep their row inside a function.
+    fn place_rows(&self, layout: &mut CodeLayout, flow: &mut Flow, lines: std::ops::Range<usize>) {
+        let is_blank = |line: usize| self.blank.get(line).copied().unwrap_or(true);
+        let first = lines.clone().find(|&line| !is_blank(line));
+        let last = lines.clone().rev().find(|&line| !is_blank(line));
+        let mut well_top: Option<f32> = None;
+        for line in lines {
+            let inside = first.is_some_and(|first| line >= first) && last.is_some_and(|last| line <= last);
+            if !inside || (flow.collapse && is_blank(line)) {
+                if let Some(top) = well_top.take() {
+                    flow.close_well(layout, top);
+                }
+                layout.rows[line] = Rect::from_min_max(Pos2::new(flow.x.start, flow.y), Pos2::new(flow.x.end, flow.y));
+                continue;
+            }
+            if well_top.is_none() {
+                if flow.placed {
+                    flow.y += CARD_GAP_ROWS;
+                }
+                well_top = Some(flow.y);
+                flow.y += WELL_PAD_ROWS;
+            }
+            layout.rows[line] = Rect::from_min_max(Pos2::new(flow.x.start, flow.y), Pos2::new(flow.x.end, flow.y + 1.0));
+            flow.y += 1.0;
+        }
+        if let Some(top) = well_top {
+            flow.close_well(layout, top);
+        }
+    }
+
+    /// The children of `parent` that get a card, each with the line its card
+    /// starts on: its doc comments and attributes when they are its own.
+    fn complete_children(&self, parent: usize, lines: std::ops::Range<usize>) -> Vec<(usize, usize)> {
+        let mut after = match self.blocks.get(parent) {
+            Some(block) => block.start + 1,
+            None => lines.start,
+        };
         self.children[parent]
             .iter()
             .copied()
-            .filter(|&child| {
+            .filter_map(|child| {
                 let b = &self.blocks[child];
                 if b.kind == BlockKind::Statement || b.start < after || b.start >= lines.end {
-                    return false;
+                    return None;
                 }
+                let lead = b.lead.clamp(after, b.start);
                 after = b.end + 1;
-                true
+                Some((child, lead))
             })
             .collect()
     }
 
-    fn can_pair(&self, a: usize, b: usize, end: usize, visible_end: usize, available: f32) -> bool {
-        let (a, b) = (&self.blocks[a], &self.blocks[b]);
+    /// Whether two neighboring cards, given by their lines, fit side by side
+    /// in columns `available` world pixels wide.
+    fn can_pair(&self, a: std::ops::Range<usize>, b: std::ops::Range<usize>, available: f32) -> bool {
         available >= MIN_CODE_COLUMN
-            && a.kind != BlockKind::Statement
-            && b.kind != BlockKind::Statement
-            && self.blank[end..b.start].iter().all(|&blank| blank)
-            && [a, b].iter().all(|block| {
-                self.widths[block.start..(block.end + 1).min(visible_end)]
-                    .iter()
-                    .all(|&width| width + 48.0 <= available)
-            })
+            && self.blank[a.end.min(b.start)..b.start].iter().all(|&blank| blank)
+            && [a, b].into_iter().all(|lines| self.widths[lines].iter().all(|&width| width + 32.0 <= available))
     }
 }
 
-fn place_code_rows(
-    layout: &mut CodeLayout,
-    lines: std::ops::Range<usize>,
-    x: &std::ops::Range<f32>,
-    mut y: f32,
-) -> f32 {
-    for line in lines {
-        layout.rows[line] = Rect::from_min_max(Pos2::new(x.start, y), Pos2::new(x.end, y + 1.0));
-        y += 1.0;
+impl Flow {
+    /// Ends the well that started at `top`, under its last line.
+    fn close_well(&mut self, layout: &mut CodeLayout, top: f32) {
+        self.y += WELL_PAD_ROWS;
+        layout.wells[self.owner].push(Rect::from_min_max(Pos2::new(self.x.start, top), Pos2::new(self.x.end, self.y)));
+        self.placed = true;
     }
-    y
 }
 
 fn arrange_tiles(
@@ -576,8 +656,22 @@ impl CachedFile {
             .map(|(at, _)| at)
             .collect();
         let notes = crate::model::groups::type_groups(&constructs).into_iter().map(|group| (group.ty, group.note())).collect();
+        let owners = link_blocks(&blocks.0, &constructs);
+        let mut blocks = blocks;
+        // A card begins at the doc comments and attributes of its construct,
+        // as far up as no blank line comes between them and the declaration.
+        let blank: Vec<bool> = node.content.lines().map(|line| line.trim().is_empty()).collect();
+        for (block, owner) in blocks.0.iter_mut().zip(&owners) {
+            if let Some(construct) = owner.and_then(|at| constructs.get(at)) {
+                let first = construct.lines.start.min(block.start);
+                block.lead = (first..block.start)
+                    .rev()
+                    .find(|&line| blank.get(line).copied().unwrap_or(true))
+                    .map_or(first, |line| line + 1);
+            }
+        }
         Self {
-            owners: link_blocks(&blocks.0, &constructs),
+            owners,
             notes,
             top_level,
             constructs,
@@ -645,8 +739,13 @@ impl SemanticCache {
     }
 
     /// Rows a prepared file is taller by at the semantic levels than its
-    /// source lines: what the titles and the padding of its cards add.
+    /// source lines: what the titles and the padding of its cards and wells
+    /// add, less the blank lines that take no room. Never negative, and
+    /// nothing for a file without cards, which is drawn as its source.
     pub fn extra_rows(&self, id: u64) -> f32 {
+        if !self.has_blocks(id) {
+            return 0.0;
+        }
         self.0.get(&id).map_or(0.0, |file| (file.code.height - file.lines as f32).max(0.0))
     }
 
@@ -722,7 +821,7 @@ impl SemanticCache {
             .iter()
             .zip(&file.tiles.0)
             .rev()
-            .filter(|(block, _)| (block.start..=block.end).contains(&line))
+            .filter(|(block, _)| (block.lead..=block.end).contains(&line))
             .find_map(|(_, tile)| area.tile(*tile))
     }
 
@@ -749,8 +848,17 @@ impl SemanticCache {
                 block.kind != BlockKind::Statement && area.project_card(*tile).is_some_and(|rect| rect.contains(at))
             })
         });
+        let code = area.mode == CanvasMode::Code;
+        // The lines of the file that are in no card: its own wells.
+        if code {
+            let neutral = scope_palette(Hue::File);
+            for well in file.code.wells.last().into_iter().flatten() {
+                paint_well(painter, area.code_rect(*well), neutral);
+            }
+        }
         for (index, (block, tile)) in file.blocks.0.iter().zip(positions).enumerate() {
             let construct = file.owners.get(index).copied().flatten().and_then(|at| file.constructs.get(at));
+            let wells: &[Rect] = if code { file.code.wells.get(index).map_or(&[], Vec::as_slice) } else { &[] };
             let rect = area.project_card(*tile);
             let Some(rect) = rect else {
                 continue;
@@ -779,7 +887,7 @@ impl SemanticCache {
             };
             // A type's card says how many impls of the file go with it.
             let note = file.owners.get(index).copied().flatten().and_then(|at| file.notes.get(&at)).map(String::as_str);
-            paint_card(painter, &area, block, construct, rect, header_height, state, note);
+            paint_card(painter, &area, block, construct, rect, header_height, state, note, wells);
         }
     }
 }
@@ -869,12 +977,10 @@ impl CodeRows<'_> {
     }
 
     pub fn text_origin(&self, row: Rect) -> Pos2 {
-        let gutter = if self.projected.is_some() {
-            42.0
-        } else {
-            crate::nodes::file_node::CODE_PAD_X
-        };
-        row.left_top() + egui::vec2(gutter * self.area.zoom, 0.0)
+        // In a card the code starts a little inside its well; there is no
+        // gutter of line numbers.
+        let pad = if self.projected.is_some() { CARD_INSET } else { crate::nodes::file_node::CODE_PAD_X };
+        row.left_top() + egui::vec2(pad * self.area.zoom, 0.0)
     }
 
     pub fn line_at(&self, point: Pos2) -> Option<usize> {
@@ -908,6 +1014,14 @@ impl CodeRows<'_> {
             }
         }
     }
+}
+
+/// A well: the darker ground a run of code lines is on, with a faint outline.
+fn paint_well(painter: &egui::Painter, rect: Rect, palette: ScopePalette) {
+    if rect.height() < 1.0 || !painter.clip_rect().intersects(rect) {
+        return;
+    }
+    painter.rect(rect, 2.0, palette.well, egui::Stroke::new(1.0_f32, palette.border.gamma_multiply(0.45)), egui::StrokeKind::Inside);
 }
 
 /// What the selection or the trace says of the cards of one file.
@@ -952,6 +1066,7 @@ fn paint_card(
     header_height: f32,
     state: CardState,
     note: Option<&str>,
+    wells: &[Rect],
 ) {
     if !rect.is_positive() || !painter.clip_rect().intersects(rect) || rect.height() < 2.0 {
         return;
@@ -980,6 +1095,23 @@ fn paint_card(
         return;
     }
     let outline = egui::Stroke::new(outline_width, if state.hovered { palette.color } else { palette.border });
+    if code && block.anon {
+        // A const or a static is a well of code without a title.
+        paint_well(painter, rect, scope_palette(Hue::File));
+        if state.hovered {
+            painter.rect_stroke(rect, 2.0, outline, egui::StrokeKind::Inside);
+        }
+        if state.dimmed {
+            card_style::paint_veil(painter, rect);
+        }
+        if let Some(change) = state.change {
+            card_style::paint_diff_dot(painter, rect, geometry.px(geometry.diff_dot, area.zoom), change);
+        }
+        if state.traced {
+            card_style::paint_ring(painter, rect, area.zoom, crate::ui::tokens::tokens().trace_gold);
+        }
+        return;
+    }
     if state.inferred {
         painter.rect_filled(rect, 2.0, palette.bg);
         card_style::paint_dashed_rect(painter, rect.shrink(outline_width * 0.5), outline);
@@ -1003,16 +1135,10 @@ fn paint_card(
     if construct.is_some_and(card_style::is_constructor) {
         card_style::paint_hatch(painter, rect.shrink(outline_width), area.zoom, card_style::hatch_color(palette));
     }
-    // The code sits in a darker well under the title.
-    if code && rect.height() > header_height * 1.25 {
-        let inset = geometry.px(geometry.inset, area.zoom) * 0.5;
-        let well = Rect::from_min_max(
-            Pos2::new(rect.left() + stripe_left.max(outline_width) + inset, header.bottom()),
-            Pos2::new(rect.right() - stripe_right.max(outline_width) - inset, rect.bottom() - inset),
-        );
-        if well.is_positive() {
-            painter.rect_filled(well, 2.0, palette.well);
-        }
+    // The card's own lines sit in darker wells; the cards inside it are on
+    // its fill, between them.
+    for well in wells {
+        paint_well(painter, area.code_rect(*well), palette);
     }
     card_style::paint_stripe(painter, rect, stripe, sides, palette.border);
     if readable {
@@ -1035,7 +1161,7 @@ fn paint_card(
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockKind, CanvasMode, CodeLayout, ConstructKind, FileBlocks, SemanticCache, TITLE_ROWS, Tiles, link_blocks};
+    use super::{BlockKind, CanvasMode, CodeLayout, ConstructKind, FileBlocks, SemanticCache, TITLE_ROWS, Tiles, WELL_PAD_ROWS, link_blocks};
     use std::path::Path;
 
     fn rust_node(source: &str) -> crate::nodes::file_node::FileNode {
@@ -1074,9 +1200,11 @@ mod tests {
         let blocks = FileBlocks::parse(&node.path, &node.content);
         let layout = CodeLayout::new(&blocks.0, &node, 700.0, 7.0);
         let (outer, inner) = (layout.cards[0], layout.cards[1]);
-        // The title is the room between the top of a card and its first row.
-        assert_eq!(layout.rows[0].top() - outer.top(), TITLE_ROWS);
-        assert_eq!(layout.rows[1].top() - inner.top(), TITLE_ROWS);
+        // The title is the room between the top of a card and its first
+        // well, and a row is a little inside its well.
+        assert_eq!(layout.wells[0][0].top() - outer.top(), TITLE_ROWS);
+        assert_eq!(layout.rows[0].top() - outer.top(), TITLE_ROWS + WELL_PAD_ROWS);
+        assert_eq!(layout.rows[1].top() - inner.top(), TITLE_ROWS + WELL_PAD_ROWS);
         assert!(outer.contains_rect(inner), "{outer:?} holds {inner:?}");
         assert!(inner.left() > outer.left() && inner.right() < outer.right(), "the card inside is inset");
         // Rows stay in source order and never share a place.
@@ -1135,11 +1263,124 @@ mod tests {
         let wide = CodeLayout::new(&blocks.0, &node, 700.0, 7.0);
         let narrow = CodeLayout::new(&blocks.0, &node, 400.0, 7.0);
         assert_eq!(wide.rows.len(), node.line_count);
-        assert!(wide.rows.iter().all(|row| row.is_positive()));
+        // Every line has a row; the blank line between the two methods has no height.
+        assert!(wide.rows.iter().enumerate().all(|(line, row)| row.is_positive() == (line != 4)), "{:?}", wide.rows);
         assert!(wide.rows[2].right() < wide.rows[6].left());
         assert_eq!(wide.rows[2].top(), wide.rows[6].top());
         assert_eq!(narrow.rows[2].left(), narrow.rows[6].left());
         assert!(narrow.rows[2].top() < narrow.rows[6].top());
+    }
+
+    /// The Code layout of a Rust file as the cache builds it, with the
+    /// blocks it is for.
+    fn prepared(source: &str) -> (SemanticCache, crate::nodes::file_node::FileNode) {
+        prepared_at(source, 700.0)
+    }
+
+    fn prepared_at(source: &str, width: f32) -> (SemanticCache, crate::nodes::file_node::FileNode) {
+        let node = rust_node(source);
+        let mut cache = SemanticCache::default();
+        cache.prepare(&node, width, 7.0);
+        (cache, node)
+    }
+
+    #[test]
+    fn a_card_starts_at_its_doc_comments_and_attributes() {
+        let source = "use std::fmt;\n\n/// A set.\n#[derive(Debug)]\npub struct Set {\n    n: u8,\n}\n";
+        let (cache, _) = prepared(source);
+        let file = &cache.0[&1];
+        let (blocks, layout) = (&file.blocks.0, &file.code);
+        assert_eq!((blocks[0].label, blocks[0].start, blocks[0].lead), ("struct", 4, 2), "the card is known by line 4 and begins at line 2");
+        let card = layout.cards[0];
+        // The doc comment and the attribute are rows inside the card, in its first well.
+        for line in [2, 3, 4] {
+            assert!(card.contains_rect(layout.rows[line]), "line {line} is in the card");
+            assert!(layout.wells[0][0].contains_rect(layout.rows[line]), "line {line} is in the header well");
+        }
+        // The `use` line is above the card, in a well of the file.
+        assert!(layout.rows[0].bottom() <= card.top());
+        let of_file = layout.wells.last().unwrap();
+        assert_eq!(of_file.len(), 1);
+        assert!(of_file[0].contains_rect(layout.rows[0]));
+        // A comment above a blank line is not the card's.
+        let (loose, _) = prepared("/// Loose.\n\npub struct Set;\n");
+        assert_eq!(loose.0[&1].blocks.0[0].lead, 2);
+    }
+
+    #[test]
+    fn a_container_has_a_header_well_and_a_footer_well_with_its_cards_between() {
+        let source = "impl Set {\n    /// One.\n    fn one(&self) {}\n\n    fn two(&self) {}\n}\n";
+        let (cache, _) = prepared(source);
+        let layout = &cache.0[&1].code;
+        let (outer, one, two) = (layout.cards[0], layout.cards[1], layout.cards[2]);
+        let wells = &layout.wells[0];
+        assert_eq!(wells.len(), 2, "the opening line and the closing brace: {wells:?}");
+        let (header, footer) = (wells[0], wells[1]);
+        assert!(header.contains_rect(layout.rows[0]) && footer.contains_rect(layout.rows[5]));
+        // The cards are between the two wells, on the fill of the impl, not over a well.
+        assert!(header.bottom() <= one.top() && one.bottom() <= footer.top() && two.bottom() <= footer.top());
+        assert!(outer.contains_rect(header) && outer.contains_rect(footer));
+        for card in [one, two] {
+            assert!(!card.intersects(header) && !card.intersects(footer));
+        }
+        // A method is one well: its doc comment, its signature and its body.
+        assert_eq!(layout.wells[1].len(), 1);
+        assert!(layout.wells[1][0].contains_rect(layout.rows[1]) && layout.wells[1][0].contains_rect(layout.rows[2]));
+    }
+
+    #[test]
+    fn blank_lines_between_cards_take_no_room_and_stay_inside_a_body() {
+        let source = "fn one() {\n    let a = 1;\n\n    let b = 2;\n}\n\n\nfn two() {}\n\nuse std::fmt;\n";
+        // Narrow, so the two functions are one under the other.
+        let (cache, _) = prepared_at(source, 400.0);
+        let layout = &cache.0[&1].code;
+        // Inside the function the blank line keeps its row.
+        assert_eq!(layout.rows[2].height(), 1.0);
+        // Between the cards, and between a card and a line of the file, it has none.
+        for line in [5, 6, 8] {
+            assert_eq!(layout.rows[line].height(), 0.0, "line {line}");
+        }
+        // Every line still has a row, in source order.
+        assert_eq!(layout.rows.len(), 10);
+        assert!(layout.rows.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()));
+        assert!(layout.rows.iter().all(|row| row.bottom() <= layout.height));
+    }
+
+    #[test]
+    fn a_const_is_a_well_without_a_title_and_use_lines_are_a_well_of_the_file() {
+        let source = "use std::fmt;\nuse std::io;\n\nconst MAX: usize = 4;\n\nfn one() {}\n";
+        let (cache, _) = prepared(source);
+        let file = &cache.0[&1];
+        let (blocks, layout) = (&file.blocks.0, &file.code);
+        let constant = blocks.iter().position(|block| block.label == "value").expect("the const is a block");
+        assert!(blocks[constant].anon);
+        // Its card is its well: the row starts where the card does, with no title above.
+        let card = layout.cards[constant];
+        assert_eq!(layout.wells[constant], vec![card]);
+        assert_eq!(layout.rows[3].top() - card.top(), WELL_PAD_ROWS);
+        // A function has a title above its well.
+        let function = blocks.iter().position(|block| block.label == "function").unwrap();
+        assert!(!blocks[function].anon);
+        assert_eq!(layout.rows[5].top() - layout.cards[function].top(), TITLE_ROWS + WELL_PAD_ROWS);
+        // The two `use` lines are one well of the file.
+        let of_file = layout.wells.last().unwrap();
+        assert_eq!(of_file.len(), 1);
+        assert!(of_file[0].contains_rect(layout.rows[0]) && of_file[0].contains_rect(layout.rows[1]));
+    }
+
+    #[test]
+    fn a_line_of_a_card_reaches_its_tile_from_the_doc_comment_on() {
+        let (cache, node) = prepared("/// Doc.\nfn one() {\n}\n");
+        let area = super::CardArea {
+            file: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 200.0)),
+            first_line_y: 20.0,
+            line_h: 16.0,
+            body_rows: node.line_count as f32 + cache.extra_rows(1),
+            zoom: 1.0,
+            mode: CanvasMode::Module,
+        };
+        assert!(cache.tile_for_line(1, 1, &area).is_some());
+        assert_eq!(cache.tile_for_line(1, 0, &area), cache.tile_for_line(1, 1, &area), "the doc comment is part of the card");
     }
 
     #[test]

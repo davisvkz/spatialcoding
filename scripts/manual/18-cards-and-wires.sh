@@ -5,7 +5,11 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 
 dir=$(fixture rust)
 checklist "18 · Cartões e fios dos níveis semânticos" \
-  "Ligar Semantic blocks e ir ao nível Code|cada struct, impl, função, campo e variante é um cartão na cor do seu tipo, com título (ícone, nome, tipo, PUBLIC) acima do código e o código num poço escuro; os cartões de dentro ficam dentro do poço do de fora" \
+  "Ligar Semantic blocks e ir ao nível Code|cada struct, impl, função, campo e variante é um cartão na cor do seu tipo, com título (ícone, nome, tipo, PUBLIC) acima do código; não há números de linha" \
+  "Olhar um struct ou impl com membros|em cima há um poço escuro com os doc comments, os atributos e a linha de abertura; os cartões dos membros ficam sobre o fundo do cartão, não sobre um poço; embaixo há outro poço com a chave que fecha" \
+  "Olhar uma função com /// e #[...] acima dela|os comentários e os atributos estão dentro do cartão, no mesmo poço da assinatura e do corpo; uma linha em branco dentro do corpo continua lá" \
+  "Olhar as linhas use, um const e um static no topo do arquivo|as linhas use formam um poço cinza do arquivo; const e static são poços sem título; passar o mouse num const acende o contorno e mostra a barra de ações" \
+  "Olhar o espaço entre dois cartões separados por linhas em branco no fonte|as linhas em branco não ocupam espaço: os cartões ficam a um quarto de linha um do outro" \
   "Olhar o título de qualquer cartão|o nome é quase branco; o ícone e a palavra do tipo (struct, method…) têm a cor do tipo" \
   "Comparar as bordas de uma função ou método, de um campo e de um struct ou impl|função e método têm listra dos dois lados; campo e variante só à esquerda, mais larga; struct, impl, trait e módulo não têm listra" \
   "Olhar uma função chamada new|o cartão inteiro é hachurado em diagonal, bem de leve, com o poço do código por cima (o código não fica coberto); o título diz 'constructor' e o ícone é um martelo" \

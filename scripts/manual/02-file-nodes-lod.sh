@@ -13,7 +13,7 @@ checklist "02 · Nós de arquivo e LOD" \
   "Abrir um nó com mais de 50 linhas (ex.: m002.rs) e navegar até o final|o bloco inclui todas as linhas do arquivo; pan/zoom apenas recorta o que está fora da tela, sem truncar o conteúdo" \
   "Em zoom intermediário, olhar o título|se o título no header ficar ilegível, aparece um rótulo flutuando acima do nó" \
   "Com o topo de um nó fora da tela (pan para baixo)|o nome do arquivo fica como um pill no topo do canvas enquanto o nó ainda aparece" \
-  "Em zoom 1x, passar o mouse sobre uma linha de código|uma faixa clara cobre a linha sob o cursor, incluindo a calha dos números" \
+  "Em zoom 1x, passar o mouse sobre uma linha de código|uma faixa clara cobre a linha sob o cursor, incluindo a calha dos números (no clássico); nos níveis a faixa cobre a linha dentro do poço do cartão" \
   "No modo clássico, olhar o fundo e um nó sem seleção|o fundo do canvas é quase preto (#090909) e o nó tem a mesma cor, visto só pela borda cinza de 1 px com cantos retos, como no Code Canvas" \
   "No modo clássico a 60% de zoom, olhar o código de um arquivo TypeScript ou Rust|as cores são as do GitHub Dark (palavra-chave vermelha, nome de função e tipo lilás, string azul-clara, comentário cinza) e a fonte é a monoespaçada do egui (Hack), também nos números de linha" \
   "Ligar Semantic blocks no nível Code com o mesmo arquivo; abrir a bandeja Trace e voltar ao clássico|nos níveis o código usa a paleta e a fonte do Etchpad (JetBrains Mono); a troca é imediata; o código dos cartões da bandeja Trace não muda de cor nem de fonte com o modo" \
@@ -30,7 +30,8 @@ checklist "02 · Nós de arquivo e LOD" \
   "Em Module ou Code, parar o mouse ~0,4 s sobre um método|aparece uma barra acima do cartão com Explore, Callers e Dependencies; ela some ao tirar o mouse e continua ao ir até ela" \
   "Na barra do método, clicar em Callers e depois em Dependencies|o método fica selecionado e a bandeja Trace abre embaixo do canvas lendo quem o usa e depois o que ele usa; Explore também abre a bandeja, sem mudar o zoom (veja 17-trace-tray.sh)" \
   "Em Module, seguir uma referência (clicar num link do painel LSP ou do Trace)|o canvas vai ao nível Code, com zoom 100%, e leva ao cartão certo" \
-  "Em Code, abrir um arquivo com dois métodos curtos na mesma classe ou impl|os dois corpos aparecem dentro de cartões irmãos; o número de linha mantém a posição original no arquivo" \
+  "Em Code, abrir um arquivo com dois métodos curtos na mesma classe ou impl|os dois corpos aparecem dentro de cartões irmãos; não há números de linha nem linha em branco entre os cartões" \
+  "Em Code, afastar o zoom abaixo de 30%|cada linha vira barras coloridas dentro do seu cartão (não em cima dos títulos nem fora dos cartões)" \
   "Ligar e desligar Semantic blocks olhando o fundo e a borda dos arquivos|nos níveis o fundo é cinza-escuro e o arquivo é um cartão de cantos arredondados; ao desligar volta o visual do modo clássico, sem mexer na câmera; barra, trilhos e painéis não mudam" \
   "Painel File nodes → passar o mouse nos ícones de Actions sem seleção|ações que dependem de seleção ou de Git ficam cinza com tooltip explicando o motivo" \
   "Select all nodes, Unselect all, Remove selected nodes, Fit to nodes, Clear all nodes|cada ação faz o que diz; Fit enquadra todos os nós" \

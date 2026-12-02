@@ -1666,7 +1666,7 @@ impl SpatialCodingApp {
                 );
             }
 
-            // The line under the pointer gets a band across the gutter and code.
+            // The line under the pointer gets a band across its row.
             if lod.render_mode() == RenderMode::Text
                 && let Some(pointer) = self.state.hover_screen
                 && screen_rect.contains(pointer)
@@ -1689,6 +1689,9 @@ impl SpatialCodingApp {
                         look,
                     );
                     draw_code_text(&code_clip, lines, code_origin, line_h, font_size * zoom, look)
+                }
+                RenderMode::Minimap if rows.projected.is_some() => {
+                    paint_projected_bars(&code_clip, lines, &rows, font_size * zoom, look);
                 }
                 RenderMode::Minimap => {
                     draw_code_bars(&code_clip, lines, code_origin, line_h, font_size * zoom, look)
@@ -2524,15 +2527,14 @@ fn code_rows<'a>(state: &AppState, cache: &'a SemanticCache, node: &crate::nodes
     }
 }
 
+/// The code of a file drawn as cards: each line in the row its card gives
+/// it, with no line numbers. A blank line between cards has a row of no
+/// height and is not drawn.
 fn paint_projected_code(painter: &egui::Painter, lines: &[HighlightedLine], rows: &CodeRows<'_>, font_px: f32, look: &CanvasLook) {
-    let font = line_number_font(look, font_px);
-    let number_color = look.line_number;
     for (line, spans) in lines.iter().enumerate() {
-        let Some(row) = rows.row(line).filter(|row| painter.clip_rect().intersects(*row)) else { continue };
+        let Some(row) = rows.row(line).filter(|row| row.height() >= 1.0 && painter.clip_rect().intersects(*row)) else { continue };
         let mut origin = rows.text_origin(row);
-        let clipped = painter.with_clip_rect(painter.clip_rect().intersect(row));
-        clipped.text(origin - egui::vec2(7.0 * rows.area.zoom, 0.0), egui::Align2::RIGHT_TOP, (line + 1).to_string(), font.clone(), number_color);
-        let code = clipped.with_clip_rect(egui::Rect::from_min_max(origin, row.max).intersect(clipped.clip_rect()));
+        let code = painter.with_clip_rect(egui::Rect::from_min_max(origin, row.max).intersect(painter.clip_rect()));
         for (style, token) in spans {
             let token = token.trim_end_matches(['\n', '\r']);
             if !token.is_empty() {
@@ -2540,6 +2542,19 @@ fn paint_projected_code(painter: &egui::Painter, lines: &[HighlightedLine], rows
                 origin.x += rect.width();
             }
         }
+    }
+}
+
+/// The token bars of a file drawn as cards, zoomed out: the bars of each
+/// line in the row its card gives it.
+fn paint_projected_bars(painter: &egui::Painter, lines: &[HighlightedLine], rows: &CodeRows<'_>, font_px: f32, look: &CanvasLook) {
+    let char_w = code_char_width(font_px);
+    for (line, spans) in lines.iter().enumerate() {
+        let Some(row) = rows.row(line).filter(|row| row.height() >= 1.0 && painter.clip_rect().intersects(*row)) else { continue };
+        let origin = rows.text_origin(row);
+        let bar_h = (row.height() - 2.0).max(1.0);
+        let clipped = painter.with_clip_rect(row.intersect(painter.clip_rect()));
+        line_bars(&clipped, spans, origin.x, origin.y + (row.height() - bar_h) * 0.5, char_w, bar_h, row.height() >= 4.0, look);
     }
 }
 
@@ -2668,6 +2683,15 @@ fn draw_code_bars(
     let rows = visible_code_rows(origin.y, line_h, lines.len(), painter.clip_rect());
     for (i, spans) in lines.iter().enumerate().take(rows.end).skip(rows.start) {
         let y = origin.y + i as f32 * line_h + (line_h - bar_h) * 0.5;
+        line_bars(painter, spans, origin.x, y, char_w, bar_h, per_token, look);
+    }
+}
+
+/// The bars of one line at `(x, y)`: one per token, or one for the whole
+/// line when the line is too thin to tell tokens apart.
+#[allow(clippy::too_many_arguments)]
+fn line_bars(painter: &egui::Painter, spans: &HighlightedLine, x: f32, y: f32, char_w: f32, bar_h: f32, per_token: bool, look: &CanvasLook) {
+    {
         let mut col = 0usize;
         let mut line_span: Option<(usize, usize, egui::Color32)> = None;
         for (style, text) in spans {
@@ -2682,7 +2706,7 @@ fn draw_code_bars(
             }
             let color = look.syntax.color(*style).gamma_multiply(MINIMAP_ALPHA);
             if per_token {
-                bar(painter, origin.x, y, start, end, char_w, bar_h, color);
+                bar(painter, x, y, start, end, char_w, bar_h, color);
             } else {
                 line_span = Some(match line_span {
                     Some((s, _, c)) => (s, end, c),
@@ -2691,7 +2715,7 @@ fn draw_code_bars(
             }
         }
         if let Some((s, e, c)) = line_span {
-            bar(painter, origin.x, y, s, e, char_w, bar_h, c);
+            bar(painter, x, y, s, e, char_w, bar_h, c);
         }
     }
 }
