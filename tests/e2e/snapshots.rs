@@ -217,6 +217,29 @@ fn classic_overview() {
     classic_at(0.13).snapshot("classic_overview");
 }
 
+/// Classic with the pointer on a word: the row's blue band and the word's
+/// rectangle, as `docs/codecanvas/img/21-lsp-hover.png`.
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn classic_hover_token() {
+    let mut app = classic_at(1.0);
+    app.input_mut().events.push(egui::Event::PointerMoved(Pos2::new(640.0, 407.0)));
+    app.run();
+    app.snapshot("classic_hover_token");
+}
+
+/// Classic zoomed out with the pointer on a tinted region: its outline and
+/// name, as `docs/codecanvas/img/24-lsp-zoom-0.26-labels.png`.
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn classic_hover_region() {
+    let mut app = classic_at(0.26);
+    app.settle_syntax_trees();
+    app.input_mut().events.push(egui::Event::PointerMoved(Pos2::new(500.0, 250.0)));
+    app.run();
+    app.snapshot("classic_hover_region");
+}
+
 /// Where a card's title `name` is painted.
 fn title_at(app: &App, name: &str) -> Pos2 {
     frame_shapes(app)

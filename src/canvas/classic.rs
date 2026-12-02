@@ -1,10 +1,12 @@
 //! What the Classic canvas draws its own way, after Code Canvas v2: the
-//! frame, the name and the collapsed card of a folder, and the name and the
-//! sticky pill of a file. The colors and sizes were measured on the captures
-//! in `docs/codecanvas/img`.
+//! frame, the name and the collapsed card of a folder, the name and the
+//! sticky pill of a file, and what the pointer marks: the word under it and,
+//! zoomed out, the tinted region under it. The colors and sizes were
+//! measured on the captures in `docs/codecanvas/img`.
 
-use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind};
+use egui::{Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind};
 
+use super::look::css_rgba;
 use crate::nodes::file_node::HEADER_HEIGHT;
 
 /// Outline of a folder frame.
@@ -142,9 +144,75 @@ pub fn sticky_pill(painter: &Painter, center_x: f32, top: f32, name: &str, alpha
     pill
 }
 
+/// The band across the line under the pointer: `#3B82F6` at 5%.
+pub fn hover_band() -> Color32 {
+    css_rgba(0x3B, 0x82, 0xF6, 13)
+}
+
+/// The rectangle on the word under the pointer: `#3B82F6` at 30%.
+pub fn hover_token() -> Color32 {
+    css_rgba(0x3B, 0x82, 0xF6, 77)
+}
+
+/// The outline of the tinted region under the pointer, zoomed out.
+pub fn region_outline() -> Color32 {
+    css_rgba(255, 255, 255, 230)
+}
+
+pub const REGION_NAME_PX: f32 = 12.0;
+/// The name pill of a hovered region: a dark box with a white border.
+pub const REGION_PILL_FILL: Color32 = Color32::from_rgb(0x0C, 0x0C, 0x0E);
+
+/// Outlines the tinted region under the pointer and, when it has a name,
+/// writes it in a pill across the region's top edge, inside `within`.
+/// Returns the pill.
+pub fn region_hover(painter: &Painter, region: Rect, name: Option<&str>, within: Rect) -> Option<Rect> {
+    let outline = Stroke::new(1.0_f32, region_outline());
+    painter.rect_stroke(region, 0.0, outline, StrokeKind::Outside);
+    let name = name.filter(|name| !name.is_empty())?;
+    let galley = painter.layout_no_wrap(name.to_owned(), FontId::proportional(REGION_NAME_PX), Color32::WHITE);
+    let size = galley.size() + egui::vec2(12.0, 6.0);
+    let pill = region_pill(region, size, within);
+    painter.rect_filled(pill, 5.0, REGION_PILL_FILL);
+    painter.rect_stroke(pill, 5.0, outline, StrokeKind::Inside);
+    painter.galley(pill.min + egui::vec2(6.0, 3.0), galley, Color32::WHITE);
+    Some(pill)
+}
+
+/// Where the name pill of `region` goes: centered on its top edge, a little
+/// in from its left, and moved to stay inside `within`.
+pub fn region_pill(region: Rect, size: egui::Vec2, within: Rect) -> Rect {
+    let wanted = Pos2::new(region.left() + 8.0, region.top() - size.y * 0.5);
+    let max = (within.max - size).max(within.min);
+    Rect::from_min_size(wanted.clamp(within.min, max), size)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hover_colors_are_the_reference_blue_at_five_and_thirty_percent() {
+        assert_eq!(hover_band().to_array(), [3, 7, 13, 13]);
+        assert_eq!(hover_token().to_array(), [18, 39, 74, 77]);
+    }
+
+    #[test]
+    fn a_region_pill_sits_across_the_top_edge_and_stays_in_view() {
+        let within = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 600.0));
+        let size = egui::vec2(90.0, 20.0);
+        let region = Rect::from_min_max(Pos2::new(300.0, 200.0), Pos2::new(500.0, 400.0));
+        let pill = region_pill(region, size, within);
+        assert_eq!(pill.size(), size);
+        assert_eq!(pill.center().y, region.top(), "half above and half below the edge");
+        assert_eq!(pill.left(), region.left() + 8.0);
+        // A region that starts above or left of the view keeps its pill on screen.
+        let cut = Rect::from_min_max(Pos2::new(-50.0, -120.0), Pos2::new(200.0, 300.0));
+        assert_eq!(region_pill(cut, size, within).min, Pos2::new(0.0, 0.0));
+        // And one at the right edge does not push it out.
+        let right = Rect::from_min_max(Pos2::new(780.0, 100.0), Pos2::new(900.0, 300.0));
+        assert_eq!(region_pill(right, size, within).right(), 800.0);
+    }
 
     #[test]
     fn a_file_name_ends_at_the_bottom_of_the_top_strip() {

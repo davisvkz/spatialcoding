@@ -1,4 +1,4 @@
-use egui::Modifiers;
+use egui::{Modifiers, Pos2};
 use egui_kittest::kittest::Queryable;
 use spatialcoding::nodes::file_node::line_height;
 use spatialcoding::state::RightPanel;
@@ -552,4 +552,80 @@ fn a_type_style_editor_sets_visibility_fill_and_borders_and_resets() {
     app.get_by_label("Reset to Default").click();
     app.run();
     assert!(app.app_state().settings.cst.type_styles.is_empty());
+}
+
+/// The rectangle outlined as the hovered region, if any: square, where the
+/// name pill, outlined in the same white, is rounded.
+fn region_outlines(app: &App) -> Vec<egui::Rect> {
+    let outline = spatialcoding::canvas::classic::region_outline();
+    frame_shapes(app)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(rect)
+                if rect.stroke.color == outline && rect.fill == egui::Color32::TRANSPARENT && rect.corner_radius == egui::CornerRadius::ZERO =>
+            {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn hover(app: &mut App, at: Pos2) {
+    app.input_mut().events.push(egui::Event::PointerMoved(at));
+    app.run();
+}
+
+#[test]
+fn hovering_a_tinted_region_zoomed_out_outlines_it_and_names_its_symbol() {
+    use spatialcoding::canvas::classic::REGION_PILL_FILL;
+
+    let fx = fixture();
+    let mut app = tint_app(&fx);
+    // The minimap outlines the view in the same white.
+    app.app_state_mut().settings.show_minimap = false;
+    app.run();
+    let rects = tint_rects(&app);
+    let (outer, inner) = if rects[0].height() > rects[1].height() { (rects[0], rects[1]) } else { (rects[1], rects[0]) };
+    assert!(region_outlines(&app).is_empty(), "nothing is outlined until the pointer is on a region");
+    let named = |app: &App, name: &str| texts_equal(&frame_shapes(app), name);
+    let pills = |app: &App| frame_shapes(app).iter().filter(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.fill == REGION_PILL_FILL)).count();
+
+    // On the function, outside its `let`: the function is outlined and named.
+    let on_function = Pos2::new(outer.left() + 1.0, outer.bottom() - 1.0);
+    assert!(!inner.contains(on_function));
+    hover(&mut app, on_function);
+    let outlines = region_outlines(&app);
+    assert_eq!(outlines.len(), 1, "{outlines:?}");
+    assert!((outlines[0].min - outer.min).length() < 0.5 && (outlines[0].max - outer.max).length() < 0.5, "{:?} around {outer:?}", outlines[0]);
+    assert_eq!((named(&app, "area"), pills(&app)), (1, 1), "the name of the function in a pill");
+    assert_eq!(app.app_state().cst.region_lookups(), 1);
+    // The name is worked out once: more frames and a move inside the region ask nothing.
+    for _ in 0..5 {
+        app.step();
+    }
+    hover(&mut app, Pos2::new(outer.left() + 2.0, outer.bottom() - 1.5));
+    assert_eq!(app.app_state().cst.region_lookups(), 1, "the file is not parsed again for the same region");
+    assert_eq!(named(&app, "area"), 1);
+
+    // On the `let`: the innermost region is the one outlined, with its own name.
+    hover(&mut app, inner.center());
+    let outlines = region_outlines(&app);
+    assert_eq!(outlines.len(), 1);
+    assert!((outlines[0].min - inner.min).length() < 0.5 && (outlines[0].max - inner.max).length() < 0.5, "{:?} around {inner:?}", outlines[0]);
+    assert_eq!((named(&app, "pi"), named(&app, "area")), (1, 0));
+    assert_eq!(app.app_state().cst.region_lookups(), 2);
+    // Back on the function: its name is still known.
+    hover(&mut app, on_function);
+    assert_eq!(named(&app, "area"), 1);
+    assert_eq!(app.app_state().cst.region_lookups(), 2);
+
+    // Off every region there is no outline; nor with the tint switched off.
+    let canvas = app.app_state().canvas_rect;
+    hover(&mut app, Pos2::new(canvas.left() + 5.0, canvas.bottom() - 5.0));
+    assert!(region_outlines(&app).is_empty() && pills(&app) == 0);
+    hover(&mut app, on_function);
+    app.app_state_mut().settings.cst.show_canvas = false;
+    app.run();
+    assert!(region_outlines(&app).is_empty(), "no tint, no hovered region");
 }

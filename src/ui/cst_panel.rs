@@ -63,7 +63,21 @@ pub struct CstPanelState {
     tints: HashMap<u64, TintCache>,
     /// How many parses were started (cache misses).
     parses: usize,
+    /// The name of each region the pointer was over on the canvas, by node
+    /// and start, with the content and kind it was worked out for.
+    region_names: HashMap<(u64, usize, usize), RegionName>,
+    /// How many of those names were worked out (cache misses).
+    region_lookups: usize,
 }
+
+struct RegionName {
+    source_hash: u64,
+    kind: String,
+    name: Option<String>,
+}
+
+/// Most region names kept: past it the cache starts over.
+const MAX_REGION_NAMES: usize = 512;
 
 /// One CST node as the canvas tints it: where it sits in the file.
 #[derive(Debug, Clone)]
@@ -72,6 +86,9 @@ pub struct TintItem {
     pub depth: usize,
     pub start_line: usize,
     pub end_line: usize,
+    /// Where the node starts on `start_line`, in bytes: with the line and
+    /// the kind it says which node of the tree this is.
+    pub col: usize,
     /// Left and right edge of the node's bounding box, in columns.
     pub x0: usize,
     pub x1: usize,
@@ -301,6 +318,31 @@ impl CstPanelState {
         self.tints.get(&node_id).map_or(&[], |c| c.items.as_slice())
     }
 
+    /// The name of the symbol the tinted region `item` of `node` stands for
+    /// (see `symbol_mapping::region_name`), worked out once per region: the
+    /// file is parsed for it, and the canvas asks every frame the pointer is
+    /// over the region.
+    pub fn region_name(&mut self, node: &crate::nodes::file_node::FileNode, item: &TintItem) -> Option<&str> {
+        let key = (node.id, item.start_line, item.col);
+        let hash = source_hash(node);
+        let fresh = self.region_names.get(&key).is_some_and(|known| known.source_hash == hash && known.kind == item.kind);
+        if !fresh {
+            if self.region_names.len() >= MAX_REGION_NAMES {
+                self.region_names.clear();
+            }
+            self.region_lookups += 1;
+            let name = crate::analysis::symbol_mapping::region_name(&node.path, &node.content, item.start_line, item.col, &item.kind)
+                .and_then(|token| node.content.lines().nth(token.line)?.get(token.start..token.end).map(str::to_owned));
+            self.region_names.insert(key, RegionName { source_hash: hash, kind: item.kind.clone(), name });
+        }
+        self.region_names.get(&key)?.name.as_deref()
+    }
+
+    /// How many region names were worked out, not read from the cache.
+    pub fn region_lookups(&self) -> usize {
+        self.region_lookups
+    }
+
     /// Clears what the canvas paints for this panel.
     pub fn clear_highlights(&mut self) {
         self.hovered = None;
@@ -421,6 +463,7 @@ fn collect_tint(root: &CstNode, content: &str, limit_depth: bool, max_depth: usi
                 depth,
                 start_line: node.start_line,
                 end_line: node.end_line,
+                col: node.start_col,
                 x0,
                 x1: x1.max(x0 + 1),
                 semantic: is_mapped_semantic(&node.kind) || node.is_error,

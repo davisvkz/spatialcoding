@@ -99,8 +99,17 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
         state.viewport.world_to_screen(Pos2::new(rect.center().x, y))
     };
     let selected_before = selected_at(&app);
+    // The click on the method asked a language server about it: its answer
+    // and its toast ask for repaints, so the frames are stepped, not run to
+    // rest (under load `run()` gave up here now and then).
+    let rest = |app: &mut App| {
+        app.settle_relations();
+        for _ in 0..6 {
+            app.step();
+        }
+    };
     app.get_by_label("Code").click();
-    app.run();
+    rest(&mut app);
     assert!(
         (selected_at(&app) - selected_before).length() < 0.5,
         "the selected method stays where it is on screen when the level changes"
@@ -130,7 +139,7 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
         "jump targets the projected code row"
     );
     app.get_by_label("Semantic blocks").click();
-    app.run();
+    rest(&mut app);
     assert!(app.query_by_label("Architecture").is_none());
     assert!(texts(&app).iter().any(|s| s.trim() == "return"));
 }
@@ -1277,14 +1286,14 @@ fn the_file_name_sticks_to_the_top_when_the_node_top_scrolls_off_and_the_hovered
         "the name sits at the top of the canvas as a pill: {pills:?} in {canvas:?}"
     );
 
-    // The pointer over a code line paints a faint white band on it.
+    // The pointer over a code line paints a faint band on it: blue at Classic.
     let at = Pos2::new(canvas.center().x, canvas.center().y - 60.0);
     app.input_mut().events.push(egui::Event::PointerMoved(at));
     app.step();
     let bands = frame_shapes(&app)
         .iter()
         .filter(
-            |s| matches!(s, egui::Shape::Rect(r) if r.fill == egui::Color32::from_white_alpha(10)),
+            |s| matches!(s, egui::Shape::Rect(r) if r.fill == spatialcoding::canvas::classic::hover_band()),
         )
         .count();
     assert_eq!(
@@ -2726,4 +2735,79 @@ fn the_classic_sticky_pill_is_a_small_dark_box() {
     );
     let names = file_name_text(&app, "long.rs");
     assert!(names.iter().any(|(rect, _, color)| pill.rect.contains_rect(*rect) && *color == FILE_NAME), "{names:?}");
+}
+
+/// The rectangles of the frame filled with `fill`.
+fn filled_with(app: &App, fill: egui::Color32) -> Vec<egui::Rect> {
+    frame_shapes(app)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect),
+            _ => None,
+        })
+        .collect()
+}
+
+fn move_pointer(app: &mut App, to: Pos2) {
+    app.input_mut().events.push(egui::Event::PointerMoved(to));
+    app.run();
+}
+
+#[test]
+fn hovering_an_identifier_marks_the_token_without_asking_the_server() {
+    use spatialcoding::canvas::classic::{hover_band, hover_token};
+
+    let fx = fixture();
+    // A line long enough for a guessed column width to drift by its end.
+    let line = "    let total = alpha_value + beta_value * gamma_value - delta_value + zeta_value;";
+    std::fs::write(fx.path("src/hover.rs"), format!("pub fn sum(alpha_value: u32) -> u32 {{\n{line}\n    total\n}}\n")).unwrap();
+    let mut app = app_with(&fx);
+    let id = app.open(&fx.path("src/hover.rs"));
+    {
+        let s = app.app_state_mut();
+        s.right_panel = None;
+        s.left_panel = None;
+    }
+    assert!(!app.app_state().settings.lsp.query_on_hover, "Query On Hover is off by default");
+    for zoom in [1.0, 0.73, 0.41] {
+        {
+            let s = app.app_state_mut();
+            s.viewport.zoom = zoom;
+            s.viewport.target_zoom = zoom;
+        }
+        let position = app.node_position(id);
+        app.show_at(position, Pos2::new(260.0, 200.0));
+        let canvas = app.app_state().canvas_rect;
+        for token in ["total", "gamma_value", "zeta_value"] {
+            let painted = painted_token_rect(&app, token, canvas);
+            move_pointer(&mut app, painted.center());
+            let marks = filled_with(&app, hover_token());
+            assert_eq!(marks.len(), 1, "zoom {zoom}, {token}: {marks:?}");
+            let mark = marks[0];
+            // The mark is on the letters as painted, not a column away.
+            assert!((mark.left() - painted.left()).abs() < 0.6 && (mark.right() - painted.right()).abs() < 0.6, "zoom {zoom}, {token}: {mark:?} over {painted:?}");
+            let bands = filled_with(&app, hover_band());
+            assert_eq!(bands.len(), 1, "one band: {bands:?}");
+            assert!(bands[0].contains(painted.center()) && bands[0].width() > mark.width() * 3.0, "the band is the whole row: {:?}", bands[0]);
+            assert!((bands[0].top() - mark.top()).abs() < 0.01 && (bands[0].bottom() - mark.bottom()).abs() < 0.01, "the mark is as tall as the row");
+        }
+        // Between two words the row keeps its band and no word is marked.
+        let total = painted_token_rect(&app, "total", canvas);
+        move_pointer(&mut app, Pos2::new(total.left() - total.width() / 5.0 * 0.5, total.center().y));
+        assert!(filled_with(&app, hover_token()).is_empty(), "zoom {zoom}: a space is not a token");
+        assert_eq!(filled_with(&app, hover_band()).len(), 1);
+    }
+    // Nothing was asked of a language server: no pin and no preview.
+    assert!(app.app_state().lsp.pins.pins().is_empty());
+    assert_eq!(app.app_state().lsp.pins.len(), 0);
+
+    // At a semantic level the row keeps its own band and no word is marked.
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), spatialcoding::canvas::semantic::CanvasMode::Code, None);
+    app.settle_relations();
+    app.run();
+    let position = app.node_position(id);
+    app.show_at(position, Pos2::new(260.0, 200.0));
+    let painted = painted_token_rect(&app, "gamma_value", app.app_state().canvas_rect);
+    move_pointer(&mut app, painted.center());
+    assert!(filled_with(&app, hover_token()).is_empty() && filled_with(&app, hover_band()).is_empty());
 }

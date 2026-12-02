@@ -138,6 +138,27 @@ fn declared_name(node: Node, source: &[u8], depth: usize) -> Option<Token> {
     node.named_children(&mut cursor).find_map(|child| declared_name(child, source, depth - 1))
 }
 
+/// The token that names the region of kind `kind` starting at `line` and
+/// `column` (bytes): the name of the declaration the region is, or of the
+/// first one it wraps. `None` when no such region starts there or nothing
+/// names it. The region is found by its start, so a name always belongs to
+/// the region asked for, never to what encloses it.
+pub fn region_name(path: &Path, content: &str, line: usize, column: usize, kind: &str) -> Option<Token> {
+    let (_, tree) = parse_tree(path, content)?;
+    let point = tree_sitter::Point { row: line, column };
+    let mut node = tree.root_node().descendant_for_point_range(point, point)?;
+    loop {
+        if node.start_position() != point {
+            return None;
+        }
+        if node.kind() == kind {
+            break;
+        }
+        node = node.parent()?;
+    }
+    declared_name(node, content.as_bytes(), 2)
+}
+
 /// The 0-based UTF-16 column of byte `byte` of `line`, as LSP wants it.
 pub fn utf16_column(line: &str, byte: usize) -> usize {
     line.get(..byte.min(line.len())).map_or(byte, |head| head.encode_utf16().count())
@@ -153,6 +174,25 @@ mod tests {
 
     fn map(path: &str, src: &str, line: usize, col: usize) -> Option<String> {
         map_click(Path::new(path), src, line, col).map(|t| text_of(src, t))
+    }
+
+    #[test]
+    fn a_region_is_named_by_what_it_declares_and_never_by_what_encloses_it() {
+        let name = |path: &str, src: &str, line: usize, col: usize, kind: &str| {
+            region_name(Path::new(path), src, line, col, kind).map(|t| text_of(src, t))
+        };
+        let ts = "export function area(w: number) {\n  const k = 2;\n  return w * k;\n}\n";
+        assert_eq!(name("a.ts", ts, 0, 0, "export_statement").as_deref(), Some("area"), "a wrapper is looked through");
+        assert_eq!(name("a.ts", ts, 0, 7, "function_declaration").as_deref(), Some("area"));
+        assert_eq!(name("a.ts", ts, 1, 2, "lexical_declaration").as_deref(), Some("k"), "its own name, not the function's");
+        // No region of that kind starts there.
+        assert_eq!(name("a.ts", ts, 1, 2, "function_declaration"), None);
+        assert_eq!(name("a.ts", ts, 2, 4, "return_statement"), None);
+        let rs = "impl Shape for Circle {\n    fn area(&self) -> f32 {\n        let r = self.r;\n        r * r\n    }\n}\n";
+        assert_eq!(name("a.rs", rs, 0, 0, "impl_item").as_deref(), Some("Circle"));
+        assert_eq!(name("a.rs", rs, 1, 4, "function_item").as_deref(), Some("area"));
+        assert_eq!(name("a.rs", rs, 2, 8, "let_declaration").as_deref(), Some("r"));
+        assert_eq!(name("notes.txt", "hello", 0, 0, "word"), None, "no grammar");
     }
 
     #[test]

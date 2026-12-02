@@ -1299,6 +1299,8 @@ impl SpatialCodingApp {
         // Classic file names and sticky pills, painted over the nodes.
         let mut classic_names: Vec<(egui::Rect, String, f32)> = Vec::new();
         let mut classic_pills: Vec<(f32, String, f32)> = Vec::new();
+        // The tinted region under the pointer, zoomed out at Classic.
+        let mut classic_region: Option<(u64, crate::ui::cst_panel::TintItem, egui::Rect)> = None;
         let zoom = self.state.viewport.zoom;
         let lod = LodLevel::from_zoom(zoom);
         let theme = &self.state.theme;
@@ -1435,7 +1437,10 @@ impl SpatialCodingApp {
                     let clip = painter.with_clip_rect(screen_rect.intersect(painter.clip_rect()));
                     let items = self.state.cst.tint_items(&self.state.node_store, node.id, &self.state.settings.cst);
                     let (line_h, char_w) = (line_height(font_size) * zoom, code_char_width(font_size * zoom));
-                    paint_cst_tint(&clip, items, &self.state.settings.cst, lod, origin, line_h, char_w);
+                    let pointer = self.state.hover_screen.filter(|_| look.classic);
+                    if let Some((index, rect)) = paint_cst_tint(&clip, items, &self.state.settings.cst, lod, origin, line_h, char_w, pointer) {
+                        classic_region = Some((node.id, items[index].clone(), rect.intersect(screen_rect)));
+                    }
                 }
                 continue;
             }
@@ -1514,7 +1519,10 @@ impl SpatialCodingApp {
             if !cards && self.state.settings.cst.show_canvas && lod.cst_base_alpha() > 0.0 {
                 let char_w = code_char_width(font_size * zoom);
                 let items = self.state.cst.tint_items(&self.state.node_store, node.id, &self.state.settings.cst);
-                paint_cst_tint(&code_clip, items, &self.state.settings.cst, lod, code_origin, line_h, char_w);
+                let pointer = self.state.hover_screen.filter(|_| look.classic);
+                if let Some((index, rect)) = paint_cst_tint(&code_clip, items, &self.state.settings.cst, lod, code_origin, line_h, char_w, pointer) {
+                    classic_region = Some((node.id, items[index].clone(), rect.intersect(screen_rect)));
+                }
             }
 
             // Under the code text: the statements joined by the edges of the
@@ -1667,13 +1675,29 @@ impl SpatialCodingApp {
                 );
             }
 
-            // The line under the pointer gets a band across its row.
+            // The line under the pointer gets a band across its row. At
+            // Classic the band is blue and the word under the pointer is
+            // marked too, with Query On Hover on or off: nothing is asked of
+            // a language server for it.
             if lod.render_mode() == RenderMode::Text
                 && let Some(pointer) = self.state.hover_screen
                 && screen_rect.contains(pointer)
-                && let Some(band) = rows.line_at(pointer).and_then(|line| rows.row(line))
+                && let Some(line) = rows.line_at(pointer)
+                && let Some(band) = rows.row(line)
             {
-                code_clip.rect_filled(band, 0.0, egui::Color32::from_white_alpha(10));
+                if look.classic {
+                    code_clip.rect_filled(band, 0.0, classic::hover_band());
+                    let left = rows.text_origin(band).x;
+                    if let Some(spans) = lines.get(line)
+                        && let Some(text) = node.content.lines().nth(line)
+                        && let Some((_, _, x0, x1)) = word_under(&code_clip, lod, spans, text, pointer.x - left, font_size * zoom, look)
+                    {
+                        let word = egui::Rect::from_min_max(egui::pos2(left + x0, band.top()), egui::pos2(left + x1, band.bottom()));
+                        code_clip.rect_filled(word, 2.0, classic::hover_token());
+                    }
+                } else {
+                    code_clip.rect_filled(band, 0.0, egui::Color32::from_white_alpha(10));
+                }
             }
 
             match lod.render_mode() {
@@ -1711,6 +1735,12 @@ impl SpatialCodingApp {
         }
         for (x, name, alpha) in &classic_pills {
             classic::sticky_pill(painter, *x, canvas_rect.top() + 6.0, name, *alpha);
+        }
+        if let Some((id, item, rect)) = classic_region
+            && let Some(node) = self.state.node_store.get_file(id)
+        {
+            let name = self.state.cst.region_name(node, &item);
+            classic::region_hover(painter, rect, name, canvas_rect);
         }
         self.pin_marks = pin_marks;
     }
@@ -2655,10 +2685,14 @@ fn paint_cst_tint(
     origin: egui::Pos2,
     line_h: f32,
     char_w: f32,
-) {
+    pointer: Option<egui::Pos2>,
+) -> Option<(usize, egui::Rect)> {
     let clip = painter.clip_rect();
     let mut styles: HashMap<&str, crate::analysis::cst_style::CstTypeStyle> = HashMap::new();
-    for item in items {
+    // The painted region under the pointer: the last one is the innermost,
+    // because a node comes after the nodes that hold it.
+    let mut hovered = None;
+    for (index, item) in items.iter().enumerate() {
         if settings.semantic_only && !item.semantic {
             continue;
         }
@@ -2676,6 +2710,9 @@ fn paint_cst_tint(
         let style = styles.entry(item.kind.as_str()).or_insert_with(|| settings.style_for(&item.kind));
         if !style.visible {
             continue;
+        }
+        if pointer.is_some_and(|at| rect.contains(at) && clip.contains(at)) {
+            hovered = Some((index, rect));
         }
         let [r, g, b] = style.color;
         let alpha = (lod.cst_base_alpha() * style.fill_alpha).clamp(0.0, 1.0);
@@ -2716,6 +2753,42 @@ fn paint_cst_tint(
             if s.left { painter.line_segment([rect.left_top(), rect.left_bottom()], stroke); }
         }
     }
+    hovered
+}
+
+/// The word of a line under `x` (from the start of the line's text): its
+/// bytes and where it is painted. A word is a run of letters, digits, `_`
+/// and `$`. The place is measured on the painted spans, not worked out from
+/// a column width, so it is the word the pointer is on at any zoom.
+fn word_under(
+    painter: &egui::Painter,
+    lod: LodLevel,
+    spans: &HighlightedLine,
+    text: &str,
+    x: f32,
+    font_px: f32,
+    look: &CanvasLook,
+) -> Option<(usize, usize, f32, f32)> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut start = None;
+    for (at, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+        match (start, is_word(c)) {
+            (None, true) => start = Some(at),
+            (Some(from), false) => {
+                start = None;
+                let Some((x0, x1)) = name_x_range(painter, lod, spans, from, at, font_px, look) else { continue };
+                // Words are in order: one that starts past `x` ends the search.
+                if x < x0 {
+                    return None;
+                }
+                if x < x1 {
+                    return Some((from, at, x0, x1));
+                }
+            }
+            _ => (),
+        }
+    }
+    None
 }
 
 /// Alpha of the minimap rectangles (`globalAlpha .4` in the reference).
