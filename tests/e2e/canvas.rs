@@ -38,9 +38,13 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     let world_center = app.app_state().viewport.screen_to_world(center);
     assert!(texts(&app).iter().any(|s| s.trim() == "return"));
 
+    // The relations of a level are worked out on a worker that asks for
+    // repaints: wait for them before running to rest.
     app.get_by_label("Semantic blocks").click();
+    app.settle_relations();
     app.run();
     app.get_by_label("Architecture").click();
+    app.settle_relations();
     app.run();
     // Architecture: the folder is a card and the file is a ghost with its name.
     assert!(texts(&app).iter().any(|s| s == "scopes.ts"), "the file's ghost is labelled");
@@ -50,6 +54,7 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     assert!(architecture.iter().any(|s| s == "1 file"), "{architecture:?}");
     assert!(!texts(&app).iter().any(|s| s.contains("Counter")));
     app.get_by_label("Package").click();
+    app.settle_relations();
     app.run();
     // Package: the file is a card titled with its name and the word `file`,
     // and its constructs are ghosts with no text.
@@ -58,6 +63,7 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     assert!(package.iter().any(|s| s == "file"), "the file card says what it is: {package:?}");
     assert!(!package.iter().any(|s| s == "Counter" || s == "CLASS" || s == "read"), "a ghost has no name: {package:?}");
     app.get_by_label("Module").click();
+    app.settle_relations();
     app.run();
     let module = texts(&app);
     // A card shows the name and, apart, the kind in capitals.

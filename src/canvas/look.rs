@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use egui::Color32;
 
+use super::minimap::MinimapStyle;
 use super::semantic::CanvasMode;
 use crate::highlight::palette::SyntaxPalette;
 use crate::ui::theme::Theme;
@@ -14,6 +15,16 @@ use crate::ui::theme::Theme;
 /// The font family of Classic code: egui's own monospace (Hack), which the
 /// reference's `monospace` falls back to. `ui::icons::install` registers it.
 pub const CLASSIC_CODE_FAMILY: &str = "classic-code";
+
+/// A color at an opacity as a browser composites it: each channel times the
+/// opacity, with no gamma. The reference is a web page, so a color measured
+/// on it as "white at 7%" needs this; `Color32::from_rgba_unmultiplied` and
+/// `from_white_alpha` premultiply in linear space and a faint color over a
+/// dark canvas comes out several times brighter.
+pub fn css_rgba(r: u8, g: u8, b: u8, alpha: u8) -> Color32 {
+    let scaled = |channel: u8| ((channel as u16 * alpha as u16 + 127) / 255) as u8;
+    Color32::from_rgba_premultiplied(scaled(r), scaled(g), scaled(b), alpha)
+}
 
 /// A length given in world units and kept inside a range of screen pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,6 +65,7 @@ pub struct CanvasLook {
     pub syntax: SyntaxPalette,
     /// The font of the code and of its line numbers.
     pub code_family: egui::FontFamily,
+    pub minimap: MinimapStyle,
 }
 
 impl CanvasLook {
@@ -84,6 +96,7 @@ impl CanvasLook {
             line_number: theme.line_number,
             syntax: SyntaxPalette::Etchpad,
             code_family: egui::FontFamily::Monospace,
+            minimap: MinimapStyle::levels(),
         }
     }
 
@@ -104,6 +117,7 @@ impl CanvasLook {
             line_number: Color32::from_rgb(0x3f, 0x3f, 0x46),
             syntax: SyntaxPalette::GithubDark,
             code_family: egui::FontFamily::Name(CLASSIC_CODE_FAMILY.into()),
+            minimap: MinimapStyle::classic(),
         }
     }
 }
@@ -111,6 +125,15 @@ impl CanvasLook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_css_color_is_premultiplied_without_gamma() {
+        assert_eq!(css_rgba(255, 255, 255, 18).to_array(), [18, 18, 18, 18]);
+        assert_eq!(css_rgba(0x3B, 0x82, 0xF6, 77).to_array(), [18, 39, 74, 77]);
+        assert_eq!(css_rgba(10, 20, 30, 255), Color32::from_rgb(10, 20, 30));
+        // egui's own constructor is far brighter at a low opacity.
+        assert!(Color32::from_rgba_unmultiplied(255, 255, 255, 18).r() > 60);
+    }
 
     #[test]
     fn the_levels_look_is_the_theme_as_it_was() {

@@ -41,7 +41,7 @@ pub(crate) fn shown_node_rects(state: &AppState) -> Vec<egui::Rect> {
 
 /// Like [`shown_node_rects`], with the hidden sets of the frame in
 /// `node_store.view` instead of computing them again.
-pub(crate) fn frame_node_rects(state: &AppState) -> Vec<egui::Rect> {
+pub fn frame_node_rects(state: &AppState) -> Vec<egui::Rect> {
     let view = &state.node_store.view;
     shown_node_rects_with(state, &view.hidden_folders, &view.hidden_files)
 }

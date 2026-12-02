@@ -602,7 +602,9 @@ impl SpatialCodingApp {
         let _part = crate::probe::scope("canvas: minimap and overlays");
         if self.state.settings.show_minimap {
             let node_rects = self.collect_node_rects();
-            if let Some(world) = self.minimap.draw(ui, &self.state.viewport, &node_rects, canvas_rect) {
+            let frames = self.minimap_folder_frames();
+            let style = &self.state.look().minimap;
+            if let Some(world) = self.minimap.draw(ui, &self.state.viewport, style, &node_rects, &frames, canvas_rect) {
                 let vp = &mut self.state.viewport;
                 vp.offset = canvas_rect.center().to_vec2() / vp.zoom - world.to_vec2();
                 vp.pan_target = None;
@@ -2009,6 +2011,37 @@ impl SpatialCodingApp {
 
     fn collect_node_rects(&self) -> Vec<egui::Rect> {
         input::frame_node_rects(&self.state)
+    }
+
+    /// The folder frames the minimap outlines: the ones the canvas shows as
+    /// frames, outer first. None while Hide Folders is on.
+    fn minimap_folder_frames(&self) -> Vec<egui::Rect> {
+        let store = &self.state.node_store;
+        if self.state.settings.folders.hide_folders || self.state.look().minimap.frame.is_none() {
+            return Vec::new();
+        }
+        let root = self.state.loaded_dir.clone().unwrap_or_default();
+        let mut frames: Vec<(usize, egui::Rect)> = store
+            .folder_nodes
+            .iter()
+            .filter(|(id, folder)| {
+                !store.view.hidden_folders.contains(id) && folder.bounds.is_positive() && !store.layout_collapsed(**id)
+            })
+            .map(|(&id, folder)| (store.folder_depth(id, &root), folder.bounds))
+            .collect();
+        frames.sort_by_key(|&(depth, _)| depth);
+        frames.into_iter().map(|(_, rect)| rect).collect()
+    }
+
+    /// The minimap of this frame: its card and where the world is on it.
+    pub fn minimap_geometry(&self) -> Option<(egui::Rect, crate::canvas::minimap::MapTransform)> {
+        if !self.state.settings.show_minimap {
+            return None;
+        }
+        let style = &self.state.look().minimap;
+        let canvas = self.state.canvas_rect;
+        let map = self.minimap.transform(style, &self.collect_node_rects(), &self.minimap_folder_frames(), canvas)?;
+        Some((self.minimap.card_rect(style, canvas), map))
     }
 }
 
