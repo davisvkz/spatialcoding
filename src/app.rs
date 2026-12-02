@@ -1294,6 +1294,9 @@ impl SpatialCodingApp {
     ) {
         profiling::function_scope!();
         let mut pin_marks: Vec<ui::pin_overlay::PinMark> = Vec::new();
+        // Classic file names and sticky pills, painted over the nodes.
+        let mut classic_names: Vec<(egui::Rect, String, f32)> = Vec::new();
+        let mut classic_pills: Vec<(f32, String, f32)> = Vec::new();
         let zoom = self.state.viewport.zoom;
         let lod = LodLevel::from_zoom(zoom);
         let theme = &self.state.theme;
@@ -1352,7 +1355,13 @@ impl SpatialCodingApp {
                 self.draw_semantic_file_card(painter, node, screen_rect, border_color, zoom);
                 continue;
             }
-            if !cards && names.show_names && label_alpha > 0.0 {
+            if look.classic {
+                // One size at every zoom, at the bottom of the top strip:
+                // inside the node zoomed in, so it is painted after the nodes.
+                if names.show_names && label_alpha > 0.0 {
+                    classic_names.push((screen_rect, node.file_name().to_owned(), label_alpha));
+                }
+            } else if !cards && names.show_names && label_alpha > 0.0 {
                 draw_fitted_label(
                     painter,
                     node.file_name(),
@@ -1376,16 +1385,20 @@ impl SpatialCodingApp {
             {
                 let x = clamp_or_mid(screen_rect.center().x, canvas_rect.left() + 60.0, canvas_rect.right() - 60.0);
                 let x = clamp_or_mid(x, screen_rect.left() + 30.0, screen_rect.right() - 30.0);
-                let galley = painter.layout_no_wrap(
-                    node.file_name().to_string(),
-                    egui::FontId::proportional(12.0),
-                    theme.text_primary.gamma_multiply(label_alpha),
-                );
-                let size = galley.size() + egui::vec2(16.0, 6.0);
-                let pill = egui::Rect::from_center_size(egui::pos2(x, canvas_rect.top() + 6.0 + size.y * 0.5), size);
-                painter.rect_filled(pill, size.y * 0.5, theme.control_bg.gamma_multiply(label_alpha));
-                painter.rect_stroke(pill, size.y * 0.5, egui::Stroke::new(1.0_f32, theme.node_border), egui::StrokeKind::Inside);
-                painter.galley(pill.min + egui::vec2(8.0, 3.0), galley, theme.text_primary);
+                if look.classic {
+                    classic_pills.push((x, node.file_name().to_owned(), label_alpha));
+                } else {
+                    let galley = painter.layout_no_wrap(
+                        node.file_name().to_string(),
+                        egui::FontId::proportional(12.0),
+                        theme.text_primary.gamma_multiply(label_alpha),
+                    );
+                    let size = galley.size() + egui::vec2(16.0, 6.0);
+                    let pill = egui::Rect::from_center_size(egui::pos2(x, canvas_rect.top() + 6.0 + size.y * 0.5), size);
+                    painter.rect_filled(pill, size.y * 0.5, theme.control_bg.gamma_multiply(label_alpha));
+                    painter.rect_stroke(pill, size.y * 0.5, egui::Stroke::new(1.0_f32, theme.node_border), egui::StrokeKind::Inside);
+                    painter.galley(pill.min + egui::vec2(8.0, 3.0), galley, theme.text_primary);
+                }
             }
 
             if !lod.draws_code() && !cards {
@@ -1690,6 +1703,12 @@ impl SpatialCodingApp {
             if node.marker_row().is_some() {
                 paint_long_file_marker(&code_clip, node, screen_rect, code_origin.y + node.marker_offset() * line_h, line_h, font_size * zoom, theme);
             }
+        }
+        for (rect, name, alpha) in &classic_names {
+            classic::file_label(painter, *rect, zoom, name, *alpha);
+        }
+        for (x, name, alpha) in &classic_pills {
+            classic::sticky_pill(painter, *x, canvas_rect.top() + 6.0, name, *alpha);
         }
         self.pin_marks = pin_marks;
     }

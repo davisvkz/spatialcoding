@@ -12,7 +12,8 @@ checklist "02 · Nós de arquivo e LOD" \
   "Entre os níveis, observar a borda e posição dos nós|a geometria não muda: só o conteúdo desenhado troca" \
   "Abrir um nó com mais de 50 linhas (ex.: m002.rs) e navegar até o final|o bloco inclui todas as linhas do arquivo; pan/zoom apenas recorta o que está fora da tela, sem truncar o conteúdo" \
   "Em zoom intermediário, olhar o título|se o título no header ficar ilegível, aparece um rótulo flutuando acima do nó" \
-  "Com o topo de um nó fora da tela (pan para baixo)|o nome do arquivo fica como um pill no topo do canvas enquanto o nó ainda aparece" \
+  "No Classic, comparar o nome de um arquivo em zoom 100%, 60% e 13%|o nome tem sempre 12 px, cinza e centralizado: em 100% e 60% fica dentro do nó, na faixa acima do código; em 13% fica sobre a borda de cima do nó e pode ser mais largo que o nó, sem encolher" \
+  "Com o topo de um nó fora da tela (pan para baixo)|o nome do arquivo fica no topo do canvas enquanto o nó ainda aparece: no Classic, numa caixinha quase preta de cantos pouco arredondados e borda escura; nos níveis, numa pílula" \
   "Em zoom 1x, passar o mouse sobre uma linha de código|uma faixa clara cobre a linha sob o cursor, incluindo a calha dos números (no clássico); nos níveis a faixa cobre a linha dentro do poço do cartão" \
   "No modo clássico, olhar o fundo e um nó sem seleção|o fundo do canvas é quase preto (#090909) e o nó tem a mesma cor, visto só pela borda cinza de 1 px com cantos retos, como no Code Canvas" \
   "No modo clássico a 60% de zoom, olhar o código de um arquivo TypeScript ou Rust|as cores são as do GitHub Dark (palavra-chave vermelha, nome de função e tipo lilás, string azul-clara, comentário cinza) e a fonte é a monoespaçada do egui (Hack), também nos números de linha" \
@@ -43,6 +44,6 @@ checklist "02 · Nós de arquivo e LOD" \
   "Selecionar um arquivo e clicar Highlight top-level symbols|faixas amarelas marcam as declarações de topo; clicar de novo limpa; Skip imports tira os imports" \
   "Long Files: Max lines 20, abrir um arquivo maior pela árvore|abre mostrando as 20 primeiras linhas e uma linha 'Long file · N more lines · click to expand'; clicar nela expande só esse arquivo; Expand all 1 collapsed files expande todos" \
   "Com arquivos longos abertos, baixar Max lines ou ligar Collapse long files|os arquivos abertos maiores que Max lines encolhem na hora para as primeiras linhas e a linha 'Long file'; subir Max lines ou desligar a chave expande os que deixaram de exceder" \
-  "File Names desligado; depois Min Size 100% com zoom baixo|os nomes acima dos nós somem; com Min Size alto somem mais cedo ao afastar o zoom" \
+  "File Names desligado; depois Min Size 100% com zoom baixo|os nomes dos nós somem com File Names desligado; no Classic o Min Size não muda o nome (tamanho único de 12 px)" \
   "Numa pasta com git: editar um arquivo e esperar ~10 s; Open all changed files / Close files without changes|abre os arquivos alterados; fecha os que não mudaram; Details mostra Changed (Git)"
 launch "$dir" --open-all --layout

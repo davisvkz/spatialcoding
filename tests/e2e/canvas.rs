@@ -2593,3 +2593,131 @@ fn architecture_shows_nested_directories_and_uniform_file_ghosts() {
         assert!(texts.iter().any(|(text, at)| text == name && ghosts.iter().any(|ghost| ghost.expand(3.0).contains_rect(*at))), "`{name}` is written in its ghost");
     }
 }
+
+/// Where a file node is on the screen.
+fn file_rect(app: &App, id: u64) -> egui::Rect {
+    let s = app.app_state();
+    s.viewport.world_to_screen_rect(s.node_store.get_file(id).unwrap().world_rect(s.settings.node_width, s.settings.font_size))
+}
+
+/// Where the name of a file is painted, with its font.
+fn file_name_text(app: &App, name: &str) -> Vec<(egui::Rect, egui::FontId, egui::Color32)> {
+    frame_shapes(app)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(text) if text.galley.job.text == name => {
+                let format = &text.galley.job.sections[0].format;
+                let color = if format.color == egui::Color32::PLACEHOLDER { text.fallback_color } else { format.color };
+                Some((text.visual_bounding_rect(), format.font_id.clone(), color))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_classic_file_name_sits_in_the_top_strip_zoomed_in_and_above_the_border_zoomed_out() {
+    use spatialcoding::canvas::classic::{FILE_NAME, FILE_NAME_PX};
+
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    app.app_state_mut().left_panel = None;
+    let id = app.open(&fx.path("src/main.rs"));
+    let top_at = |app: &mut App, zoom: f32| {
+        {
+            let s = app.app_state_mut();
+            s.viewport.zoom = zoom;
+            s.viewport.target_zoom = zoom;
+        }
+        let position = app.node_position(id);
+        app.show_at(position, Pos2::new(500.0, 300.0));
+        let names = file_name_text(app, "main.rs");
+        assert_eq!(names.len(), 1, "one name at zoom {zoom}: {names:?}");
+        let (rect, font, color) = names[0].clone();
+        assert_eq!(font, egui::FontId::proportional(FILE_NAME_PX), "the same size at zoom {zoom}");
+        assert_eq!(color, FILE_NAME, "zoom {zoom}");
+        (rect, file_rect(app, id))
+    };
+    // Zoomed in, the letters are inside the strip the node keeps free above its code.
+    for zoom in [1.0, 0.6] {
+        let (name, node) = top_at(&mut app, zoom);
+        let strip = egui::Rect::from_min_max(node.min, egui::pos2(node.right(), node.top() + 20.0 * zoom));
+        assert!(strip.expand(0.5).contains_rect(name), "zoom {zoom}: {name:?} in {strip:?}");
+        assert!((name.center().x - node.center().x).abs() < 1.0, "centered");
+    }
+    // Zoomed out, the strip is thinner than the letters: the name rises above the border.
+    let (name, node) = top_at(&mut app, 0.13);
+    assert!(name.top() < node.top() && name.center().y < node.top(), "{name:?} over {node:?}");
+    assert!(name.bottom() <= node.top() + 20.0 * 0.13 + 0.5, "it still ends at the bottom of the strip");
+}
+
+#[test]
+fn the_classic_file_name_is_not_shrunk_to_the_node() {
+    use spatialcoding::canvas::classic::FILE_NAME_PX;
+
+    let fx = fixture();
+    let long = "a_file_with_a_rather_long_name_for_its_node.rs";
+    std::fs::write(fx.path("src").join(long), "pub fn f() {}\n").unwrap();
+    let mut app = app_with(&fx);
+    app.app_state_mut().left_panel = None;
+    let id = app.open(&fx.path("src").join(long));
+    {
+        let s = app.app_state_mut();
+        s.viewport.zoom = 0.13;
+        s.viewport.target_zoom = 0.13;
+    }
+    let position = app.node_position(id);
+    app.show_at(position, Pos2::new(500.0, 300.0));
+    let node = file_rect(&app, id);
+    let names = file_name_text(&app, long);
+    assert_eq!(names.len(), 1, "the name is drawn in the overview: {names:?}");
+    let (rect, font, _) = &names[0];
+    assert_eq!(font.size, FILE_NAME_PX);
+    assert!(rect.width() > node.width(), "wider than its node and not shrunk: {rect:?} over {node:?}");
+    // The levels keep their header: at Code the name is in the file's title band.
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), spatialcoding::canvas::semantic::CanvasMode::Code, None);
+    app.run();
+    let position = app.node_position(id);
+    app.show_at(position, Pos2::new(300.0, 300.0));
+    let node = file_rect(&app, id);
+    let names = file_name_text(&app, long);
+    assert!(names.iter().any(|(rect, ..)| node.expand(2.0).contains_rect(*rect)), "inside the card: {names:?} in {node:?}");
+    assert!(frame_shapes(&app).iter().any(|shape| matches!(shape, egui::Shape::Text(text) if text.galley.job.text == "file")), "titled with the word file");
+}
+
+#[test]
+fn the_classic_sticky_pill_is_a_small_dark_box() {
+    use spatialcoding::canvas::classic::{FILE_NAME, PILL_BORDER, PILL_FILL, PILL_ROUNDING};
+
+    let fx = fixture();
+    let body: String = (1..=30).map(|i| format!("let line{i} = {i};\n")).collect();
+    std::fs::write(fx.path("src/long.rs"), body).unwrap();
+    let mut app = app_with(&fx);
+    let id = app.open(&fx.path("src/long.rs"));
+    {
+        let s = app.app_state_mut();
+        s.viewport.zoom = 1.0;
+        s.viewport.target_zoom = 1.0;
+        s.right_panel = None;
+        s.left_panel = None;
+    }
+    let center = app.node_center(id);
+    app.show_at(center, CANVAS_SPOT);
+    app.app_state_mut().viewport.offset.y -= 300.0;
+    app.run();
+    let canvas = app.app_state().canvas_rect;
+    let shapes = frame_shapes(&app);
+    let pill = shapes.iter().find_map(|shape| match shape {
+        egui::Shape::Rect(rect) if rect.fill == PILL_FILL => Some(rect.clone()),
+        _ => None,
+    });
+    let pill = pill.expect("a pill with the near-black fill");
+    assert!(pill.rect.top() >= canvas.top() && pill.rect.bottom() < canvas.top() + 40.0, "at the top of the canvas: {:?}", pill.rect);
+    assert_eq!(pill.corner_radius, egui::CornerRadius::same(PILL_ROUNDING as u8), "a small radius, not a capsule");
+    assert!(
+        shapes.iter().any(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.rect == pill.rect && rect.stroke.color == PILL_BORDER && rect.stroke.width == 1.0)),
+        "with a dark 1 px border"
+    );
+    let names = file_name_text(&app, "long.rs");
+    assert!(names.iter().any(|(rect, _, color)| pill.rect.contains_rect(*rect) && *color == FILE_NAME), "{names:?}");
+}

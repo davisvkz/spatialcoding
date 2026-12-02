@@ -1,8 +1,11 @@
 //! What the Classic canvas draws its own way, after Code Canvas v2: the
-//! frame, the name and the collapsed card of a folder. The colors and sizes
-//! were measured on the captures in `docs/codecanvas/img`.
+//! frame, the name and the collapsed card of a folder, and the name and the
+//! sticky pill of a file. The colors and sizes were measured on the captures
+//! in `docs/codecanvas/img`.
 
-use egui::{Color32, Painter, Rect, Stroke, StrokeKind};
+use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind};
+
+use crate::nodes::file_node::HEADER_HEIGHT;
 
 /// Outline of a folder frame.
 pub const FOLDER_FRAME: Color32 = Color32::from_rgb(0x3F, 0x3F, 0x3F);
@@ -94,9 +97,67 @@ pub fn folder_card(painter: &Painter, rect: Rect, zoom: f32, card: FolderCard<'_
     }
 }
 
+/// A file's name and the text of its sticky pill.
+pub const FILE_NAME: Color32 = Color32::from_rgb(0x9B, 0x9B, 0x9B);
+/// The size of a file's name, the same at every zoom.
+pub const FILE_NAME_PX: f32 = 12.0;
+/// The pill a file's name is in while the top of its node is off screen.
+pub const PILL_FILL: Color32 = Color32::from_rgb(0x07, 0x07, 0x07);
+pub const PILL_BORDER: Color32 = Color32::from_rgb(0x2B, 0x2B, 0x2B);
+pub const PILL_ROUNDING: f32 = 4.0;
+
+/// Room under the letters of a name in its line of text, for descenders.
+const FILE_NAME_DESCENT: f32 = 2.0;
+
+/// Where the bottom middle of a file's line of text is, so that its letters
+/// stand on the bottom of the strip a node keeps free above its code (20
+/// world px; measured at zoom 0.6, 0.45 and 0.13). The strip scales with
+/// the zoom and the name does not, so the name is inside the strip zoomed
+/// in and rises above the node's border as the view zooms out.
+pub fn file_label_anchor(node: Rect, zoom: f32) -> Pos2 {
+    Pos2::new(node.center().x, node.top() + HEADER_HEIGHT * zoom + FILE_NAME_DESCENT)
+}
+
+/// A file's name: one size at every zoom and never shrunk to its node, so
+/// it can be read in the overview, where it is wider than the node.
+pub fn file_label(painter: &Painter, node: Rect, zoom: f32, name: &str, alpha: f32) {
+    painter.text(
+        file_label_anchor(node, zoom),
+        egui::Align2::CENTER_BOTTOM,
+        name,
+        egui::FontId::proportional(FILE_NAME_PX),
+        FILE_NAME.gamma_multiply(alpha),
+    );
+}
+
+/// The name of a file whose top scrolled off, in a small dark box at
+/// `top`, centered on `center_x`. Returns the box.
+pub fn sticky_pill(painter: &Painter, center_x: f32, top: f32, name: &str, alpha: f32) -> Rect {
+    let galley = painter.layout_no_wrap(name.to_owned(), egui::FontId::proportional(FILE_NAME_PX), FILE_NAME.gamma_multiply(alpha));
+    let size = galley.size() + egui::vec2(16.0, 6.0);
+    let pill = Rect::from_center_size(Pos2::new(center_x, top + size.y * 0.5), size);
+    painter.rect_filled(pill, PILL_ROUNDING, PILL_FILL.gamma_multiply(alpha));
+    painter.rect_stroke(pill, PILL_ROUNDING, Stroke::new(1.0_f32, PILL_BORDER), StrokeKind::Inside);
+    painter.galley(pill.min + egui::vec2(8.0, 3.0), galley, FILE_NAME);
+    pill
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_name_ends_at_the_bottom_of_the_top_strip() {
+        let node = Rect::from_min_size(Pos2::new(100.0, 200.0), egui::vec2(420.0, 600.0));
+        // Zoomed in the strip is taller than the name: the name is inside the node.
+        // (The anchor is the bottom of the line; the letters end 2 px above it.)
+        assert_eq!(file_label_anchor(node, 1.0), Pos2::new(310.0, 222.0));
+        assert_eq!(file_label_anchor(node, 0.6), Pos2::new(310.0, 214.0));
+        // Zoomed out the strip is 2.6 px and the 12 px name is mostly above the border.
+        let far = file_label_anchor(node, 0.13);
+        assert!((far.y - 204.6).abs() < 1e-3);
+        assert!(far.y - FILE_NAME_PX < node.top());
+    }
 
     #[test]
     fn a_folder_name_follows_the_zoom_between_a_floor_and_sixteen_pixels() {
