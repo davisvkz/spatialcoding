@@ -21,6 +21,7 @@ checklist "02 · Nós de arquivo e LOD" \
   "Com um nó selecionado, arrastar com o botão esquerdo|o nó selecionado acompanha o mouse" \
   "Abrir um arquivo Rust/TypeScript e habilitar Semantic blocks; girar Ctrl+roda para afastar e aproximar|o nível NÃO muda com o zoom: o botão ativo da barra continua o mesmo e só o tamanho do desenho muda" \
   "Clicar em Architecture, Package, Module e Code na barra|cada botão aplica o zoom do nível ao redor do centro (ou do símbolo selecionado, se visível); um bloco selecionado fica no mesmo lugar da tela" \
+  "Com Semantic blocks ligado, olhar as duas pontas da barra de níveis|à esquerda há uma tecla pequena '‹ Shift+G' e à direita 'G ›'; são as teclas que mudam o nível (F continua sendo o zoom de 60% no mouse)" \
   "Pressionar G e depois Shift+G (também na paleta: viewport:detailMore / detailLess)|G vai ao nível com mais detalhe e Shift+G ao com menos; em Classic, G só liga os níveis no nível do zoom atual" \
   "Em Architecture, olhar uma pasta|a pasta é um cartão com o nome no topo e, dentro, um retângulo por arquivo na posição dele, com o nome cortado em 10 caracteres + …" \
   "Em Package, olhar um arquivo Rust|abaixo do nome há um retângulo por construto de topo (struct, impl, função, trait) na cor do tipo, tão alto quanto as linhas que cobre; imports e constantes são faixas finas" \

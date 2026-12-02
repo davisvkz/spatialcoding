@@ -104,3 +104,27 @@ fn settings_button_opens_the_settings_dialog() {
     app.run();
     assert!(!app.app_state().show_settings);
 }
+
+/// The hints at the ends of the detail bar are the keys that step the level:
+/// they said `f` and `g`, and F zooms to the pointer.
+#[test]
+fn the_detail_bar_shows_the_keys_that_step_the_level() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+    let mut app = app();
+    assert!(app.query_by_label("Shift+G").is_none(), "Classic has no detail bar");
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
+    app.run();
+    assert!(app.query_by_label("Shift+G").is_some(), "less detail");
+    assert!(app.query_by_label("G").is_some(), "more detail");
+    assert!(app.query_by_label("\u{2039} f").is_none() && app.query_by_label("g \u{203a}").is_none());
+
+    // The keys shown do what the hint says.
+    app.press_key_modifiers(egui::Modifiers::SHIFT, egui::Key::G);
+    app.run();
+    assert_eq!(app.app_state().canvas_mode(), CanvasMode::Package);
+    app.press_key(egui::Key::G);
+    app.run();
+    app.press_key(egui::Key::G);
+    app.run();
+    assert_eq!(app.app_state().canvas_mode(), CanvasMode::Code);
+}

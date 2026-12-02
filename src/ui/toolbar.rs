@@ -118,8 +118,8 @@ pub fn draw_toolbar(ui: &mut egui::Ui, state: &mut AppState) {
     });
 }
 
-/// The detail bar: a pill with the four levels as segments, the `f` / `g`
-/// key hints at its ends and the camera's zoom out and zoom in. The level
+/// The detail bar: a pill with the four levels as segments, the keys that
+/// step the level at its ends and the camera's zoom out and zoom in. The level
 /// buttons keep their labels, so they are found by name like any button.
 fn detail_bar(ui: &mut egui::Ui, state: &mut AppState, theme: &crate::ui::theme::Theme) {
     let t = tokens();
@@ -132,13 +132,13 @@ fn detail_bar(ui: &mut egui::Ui, state: &mut AppState, theme: &crate::ui::theme:
         .inner_margin(egui::Margin::symmetric(4, 1))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            key_hint(ui, theme, "‹ f");
+            key_hint(ui, theme, "viewport:detailLess", false);
             for (level, label) in CanvasMode::LEVELS {
                 if level_segment(ui, theme, label, current == level).clicked() {
                     crate::workspace::set_detail_level(state, level, None);
                 }
             }
-            key_hint(ui, theme, "g ›");
+            key_hint(ui, theme, "viewport:detailMore", true);
             separator(ui, theme);
             if zoom_button(ui, theme, "−", "Zoom out").clicked() {
                 zoom = 0.8;
@@ -179,9 +179,22 @@ fn level_segment(ui: &mut egui::Ui, theme: &crate::ui::theme::Theme, label: &str
     response
 }
 
-/// A small mono hint of the key that steps the level (`f` less, `g` more).
-fn key_hint(ui: &mut egui::Ui, theme: &crate::ui::theme::Theme, text: &str) {
-    ui.label(egui::RichText::new(text).monospace().size(10.0).color(theme.text_muted));
+/// The key of the command that steps the level, in a small key cap with an
+/// arrow as the Etchpad draws it: `‹ Shift+G` for less detail, `G ›` for
+/// more. The key is read from the command, so the hint is the key that works.
+fn key_hint(ui: &mut egui::Ui, theme: &crate::ui::theme::Theme, command: &str, more: bool) {
+    let Some(command) = crate::commands::find(command) else { return };
+    let key = command.shortcut_label();
+    let text = if more { format!("{key} \u{203a}") } else { format!("\u{2039} {key}") };
+    let color = theme.text_muted;
+    let galley = ui.painter().layout_no_wrap(text, egui::FontId::monospace(9.5), color);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 8.0, 14.0), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.0_f32, crate::ui::tokens::with_alpha(color, 110)), egui::StrokeKind::Inside);
+        ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, key.clone()));
+    response.on_hover_text(command.title);
 }
 
 /// A 22x22 frameless button of the detail bar, named `label`.
