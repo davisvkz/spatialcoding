@@ -215,6 +215,7 @@ impl SpatialCodingApp {
         };
         self.watcher = start_watcher(&dir, &self.repaint);
         self.git_watcher = None;
+        log_project_commit(dir.clone());
         let recents = &mut self.state.settings.recent_folders;
         recents.retain(|d| d != &dir);
         recents.insert(0, dir.clone());
@@ -2023,6 +2024,26 @@ fn start_watcher(dir: &std::path::Path, ctx: &egui::Context) -> Option<crate::fs
             tracing::warn!(dir = %dir.display(), error = %e, "not watching for changes");
             None
         }
+    }
+}
+
+/// Logs the branch and `HEAD` commit of the folder just opened, so a log
+/// says which tree a scan or diff ran on (TASK-137). Off the UI thread: it
+/// runs three `git` commands.
+fn log_project_commit(dir: PathBuf) {
+    let spawned = std::thread::Builder::new().name("project-commit".into()).spawn(move || {
+        match crate::git::repo::GitRepo::open(&dir) {
+            Some(repo) => tracing::info!(
+                dir = %dir.display(),
+                branch = repo.current_branch(),
+                commit = repo.head_commit(),
+                "project opened"
+            ),
+            None => tracing::info!(dir = %dir.display(), "project opened, not a Git repository"),
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::debug!(error = %e, "project commit not logged");
     }
 }
 

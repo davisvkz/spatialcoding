@@ -162,6 +162,13 @@ impl GitRepo {
             })
     }
 
+    /// The short hash of `HEAD`, or `None` before the first commit.
+    pub fn head_commit(&self) -> Option<String> {
+        let out = command(&self.root, &["rev-parse", "--short=12", "--verify", "-q", "HEAD"]).ok()?;
+        let hash = String::from_utf8(out).ok()?.trim().to_owned();
+        (!hash.is_empty()).then_some(hash)
+    }
+
     /// Absolute paths of the files `git status` reports: staged, unstaged
     /// and untracked (not ignored), both sides of a rename. Read-only:
     /// optional locks are off, so the index is not refreshed on disk.
@@ -311,6 +318,21 @@ mod tests {
         assert!(status.success());
         let detached = repo.current_branch().unwrap();
         assert!(detached.len() >= 7 && detached.chars().all(|c| c.is_ascii_hexdigit()), "{detached}");
+    }
+
+    #[test]
+    fn head_commit_is_the_short_hash_of_head_and_none_before_the_first_commit() {
+        let (_dir, root) = init_repo();
+        let repo = GitRepo::open(&root).unwrap();
+        let out = Command::new("git").arg("-C").arg(&root).args(["rev-parse", "HEAD"]).output().unwrap();
+        let full = String::from_utf8(out.stdout).unwrap();
+        let short = repo.head_commit().unwrap();
+        assert_eq!(short.len(), 12);
+        assert!(full.starts_with(&short), "{short} is not a prefix of {full}");
+
+        let empty = tempfile::tempdir().unwrap();
+        assert!(Command::new("git").arg("-C").arg(empty.path()).args(["init", "-q"]).status().unwrap().success());
+        assert_eq!(GitRepo::open(empty.path()).unwrap().head_commit(), None);
     }
 
     #[test]

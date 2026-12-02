@@ -195,6 +195,7 @@ pub fn init(mode: Mode) -> Guard {
     install_panic_hook();
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
+        commit = env!("SPATIALCODING_COMMIT"),
         build = if cfg!(debug_assertions) { "debug" } else { "release" },
         mode = mode.prefix(),
         pid = std::process::id(),
