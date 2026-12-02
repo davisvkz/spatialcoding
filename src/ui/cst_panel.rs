@@ -75,6 +75,11 @@ pub struct TintItem {
     /// Left and right edge of the node's bounding box, in columns.
     pub x0: usize,
     pub x1: usize,
+    /// A node the Symbol Mapping lists with Semantic Nodes Only on: a
+    /// declaration, a statement and the like, or an error. The others
+    /// (identifiers, literals, types, parameter lists) are tinted only with
+    /// that switch off.
+    pub semantic: bool,
 }
 
 struct TintCache {
@@ -418,6 +423,7 @@ fn collect_tint(root: &CstNode, content: &str, limit_depth: bool, max_depth: usi
                 end_line: node.end_line,
                 x0,
                 x1: x1.max(x0 + 1),
+                semantic: is_mapped_semantic(&node.kind) || node.is_error,
             });
         }
         stack.extend(node.children.iter().rev().map(|c| (c, depth + 1)));
@@ -1013,6 +1019,25 @@ pub fn highlight_rect(
 
 #[cfg(test)]
 mod tests {
+    /// The tint knows which of its nodes the Symbol Mapping lists, so the
+    /// canvas can leave the others out without building the tint again.
+    #[test]
+    fn a_tint_item_says_whether_the_symbol_mapping_lists_its_node() {
+        let source = "pub fn area(r: f32) -> f32 {\n    let pi = 3.14;\n    pi * r * r\n}\n";
+        let tree = crate::analysis::cst::parse_cst(std::path::Path::new("a.rs"), source).expect("rust has a grammar");
+        let items = super::collect_tint(&tree.root, source, false, 0);
+        let semantic = |kind: &str| items.iter().filter(|item| item.kind == kind).map(|item| item.semantic).collect::<Vec<_>>();
+        assert_eq!(semantic("function_item"), [true]);
+        assert_eq!(semantic("let_declaration"), [true]);
+        // What a declaration is made of is named too, and is not a row of the mapping.
+        for kind in ["identifier", "primitive_type", "float_literal", "parameters", "block"] {
+            let flags = semantic(kind);
+            assert!(!flags.is_empty() && flags.iter().all(|flag| !flag), "{kind}: {flags:?}");
+        }
+        let listed = items.iter().filter(|item| item.semantic).count();
+        assert!(listed * 3 < items.len(), "most named nodes are not listed: {listed} of {}", items.len());
+    }
+
     use super::*;
     use std::path::PathBuf;
 

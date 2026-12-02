@@ -394,6 +394,86 @@ fn zoomed_out_levels_tint_the_cst_by_role() {
 }
 
 #[test]
+fn no_cst_tint_is_drawn_at_l5() {
+    let fx = fixture();
+    // A function long enough to be more than a pixel tall at the farthest zooms.
+    let body: String = (0..400).map(|i| format!("    let v{i} = {i};\n")).collect();
+    std::fs::write(fx.path("src/long.rs"), format!("pub fn long() {{\n{body}}}\n")).unwrap();
+    let mut app = app_with(&fx);
+    let id = app.open(&fx.path("src/long.rs"));
+    app.app_state_mut().right_panel = None;
+    let center = app.node_center(id);
+    // L4 (0.01 - 0.04) tints at alpha .10; L5 (under 0.01) is a plain block.
+    for (zoom, tinted) in [(0.02, true), (0.008, false), (0.004, false)] {
+        app.app_state_mut().viewport.zoom = zoom;
+        app.app_state_mut().viewport.target_zoom = zoom;
+        app.show_at(center, CANVAS_SPOT);
+        app.settle_syntax_trees();
+        let tints = function_tints(&app);
+        assert_eq!(tints.contains(&26), tinted, "zoom {zoom}: {tints:?}");
+        assert_eq!(!tints.is_empty(), tinted, "zoom {zoom}: {tints:?}");
+    }
+}
+
+/// The rectangles of the base tint at L2: filled at alpha .04 (10 of 255).
+fn tint_rects(app: &App) -> Vec<egui::Rect> {
+    frame_shapes(app)
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(r) if r.fill.a() == 10 => Some(r.rect),
+            _ => None,
+        })
+        .collect()
+}
+
+fn tint_app(fx: &Fixture) -> App {
+    std::fs::write(fx.path("src/tint.rs"), "pub fn area(r: f32) -> f32 {\n    let pi = 3.14;\n    pi * r * r\n}\n").unwrap();
+    let mut app = app_with(fx);
+    let id = app.open(&fx.path("src/tint.rs"));
+    {
+        let s = app.app_state_mut();
+        s.right_panel = None;
+        s.viewport.zoom = 0.2;
+        s.viewport.target_zoom = 0.2;
+    }
+    let center = app.node_center(id);
+    app.show_at(center, CANVAS_SPOT);
+    app.settle_syntax_trees();
+    app
+}
+
+#[test]
+fn the_tint_paints_what_the_symbol_mapping_lists() {
+    let fx = fixture();
+    let app = tint_app(&fx);
+    assert!(app.app_state().settings.cst.semantic_only, "Semantic Nodes Only is on by default");
+    let rects = tint_rects(&app);
+    // The function and the `let` inside it: one region each, the second inside the first.
+    assert_eq!(rects.len(), 2, "{rects:?}");
+    let (outer, inner) = if rects[0].height() > rects[1].height() { (rects[0], rects[1]) } else { (rects[1], rects[0]) };
+    assert!(outer.expand(0.5).contains_rect(inner), "{outer:?} holds {inner:?}");
+    assert!(outer.height() > inner.height() * 3.0, "the function is four lines, the let one");
+}
+
+#[test]
+fn turning_semantic_nodes_only_off_tints_every_named_node() {
+    let fx = fixture();
+    let mut app = tint_app(&fx);
+    let listed = tint_rects(&app).len();
+    app.app_state_mut().settings.cst.semantic_only = false;
+    app.run();
+    let every = tint_rects(&app);
+    // Identifiers, the literal, the types and the parameter list are tinted again, one over another.
+    assert!(every.len() >= listed + 8, "{} against {listed}: {every:?}", every.len());
+    let narrow = every.iter().filter(|rect| rect.height() < every.iter().map(|r| r.height()).fold(0.0, f32::max) * 0.5 && rect.width() < 6.0).count();
+    assert!(narrow >= 3, "tokens are tinted on their own: {every:?}");
+    // Back on, only the listed regions are left; the tint was not built again.
+    app.app_state_mut().settings.cst.semantic_only = true;
+    app.run();
+    assert_eq!(tint_rects(&app).len(), listed);
+}
+
+#[test]
 fn a_hidden_type_is_not_tinted_and_a_style_override_changes_the_alpha() {
     let fx = fixture();
     let mut app = app_with(&fx);

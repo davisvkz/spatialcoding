@@ -66,9 +66,11 @@ impl LodLevel {
     /// Alpha of the CST base tint: none at L1, .04 at L2, .10 beyond.
     pub fn cst_base_alpha(self) -> f32 {
         match self {
-            Self::L1 => 0.0,
+            // L1 paints only what is hovered or selected, and at L5 a node is
+            // a plain block, filled when it is selected, changed or found.
+            Self::L1 | Self::L5 => 0.0,
             Self::L2 => 0.04,
-            _ => 0.10,
+            Self::L3 | Self::L4 => 0.10,
         }
     }
 
@@ -126,7 +128,7 @@ mod tests {
             [RenderMode::Text, RenderMode::Minimap, RenderMode::None, RenderMode::None, RenderMode::None]
         );
         let alphas: Vec<_> = LEVELS.iter().map(|l| l.cst_base_alpha()).collect();
-        assert_eq!(alphas, [0.0, 0.04, 0.10, 0.10, 0.10]);
+        assert_eq!(alphas, [0.0, 0.04, 0.10, 0.10, 0.0], "no tint at L5");
         assert!(LodLevel::L5.semantic_fill() && !LodLevel::L4.semantic_fill());
         assert_eq!(LodLevel::L3.number(), 3);
     }

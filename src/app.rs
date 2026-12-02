@@ -2610,7 +2610,9 @@ fn paint_long_file_marker(
 /// Paints the CST of one file as tinted rectangles: fill at the level's base
 /// alpha times the type's fill alpha, and the type's border. Nodes the level
 /// culls (`depth >= {2,2,2,3,3}` and fewer than `{1,1,1,100,100}` lines) and
-/// hidden types are skipped.
+/// hidden types are skipped. With Semantic Nodes Only on, only the nodes the
+/// Symbol Mapping lists are painted: a tinted region is a whole declaration
+/// or statement, not every identifier and literal inside it stacked over it.
 #[allow(clippy::too_many_arguments)]
 fn paint_cst_tint(
     painter: &egui::Painter,
@@ -2624,6 +2626,9 @@ fn paint_cst_tint(
     let clip = painter.clip_rect();
     let mut styles: HashMap<&str, crate::analysis::cst_style::CstTypeStyle> = HashMap::new();
     for item in items {
+        if settings.semantic_only && !item.semantic {
+            continue;
+        }
         let lines = item.end_line + 1 - item.start_line;
         if lod.culls_cst(item.depth, lines) {
             continue;
