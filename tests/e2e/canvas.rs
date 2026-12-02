@@ -2222,7 +2222,8 @@ fn classic_nodes_are_square_one_pixel_boxes_on_the_reference_background() {
     app.app_state_mut().selection.select(id);
     app.run();
     let (_, stroke, rounding) = node_box(&app, screen(&app));
-    assert_eq!((stroke.width, stroke.color), (2.0, egui::Color32::from_rgba_unmultiplied(0xAE, 0xD6, 0xFF, 128)));
+    // `#AED6FF` at 50% as the reference's page composites it: over the canvas it is `#5C7084`.
+    assert_eq!((stroke.width, stroke.color), (2.0, spatialcoding::canvas::look::css_rgba(0xAE, 0xD6, 0xFF, 128)));
     assert_eq!(rounding, 0.0);
     app.app_state_mut().selection.clear();
 
@@ -2810,4 +2811,41 @@ fn hovering_an_identifier_marks_the_token_without_asking_the_server() {
     let painted = painted_token_rect(&app, "gamma_value", app.app_state().canvas_rect);
     move_pointer(&mut app, painted.center());
     assert!(filled_with(&app, hover_token()).is_empty() && filled_with(&app, hover_band()).is_empty());
+}
+
+#[test]
+fn classic_bars_are_two_world_pixels_shorter_than_the_line() {
+    use spatialcoding::nodes::file_node::line_height;
+
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    app.app_state_mut().left_panel = None;
+    let id = app.open(&fx.path("src/main.rs"));
+    let font = app.app_state().settings.font_size;
+    // 0.25 has a bar per token, 0.13 one per line: the same rule for both.
+    for zoom in [0.25_f32, 0.13] {
+        {
+            let s = app.app_state_mut();
+            s.viewport.zoom = zoom;
+            s.viewport.target_zoom = zoom;
+        }
+        let position = app.node_position(id);
+        app.show_at(position, Pos2::new(400.0, 200.0));
+        let node = file_rect(&app, id);
+        // A bar is a syntax color at the reference's alpha of .4 (102 of 255).
+        let bars: Vec<egui::Rect> = frame_shapes(&app)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(rect) if rect.fill.a() == 102 && node.contains_rect(rect.rect) => Some(rect.rect),
+                _ => None,
+            })
+            .collect();
+        assert!(bars.len() >= 3, "zoom {zoom}: {bars:?}");
+        let line = line_height(font) * zoom;
+        let wanted = line - 2.0 * zoom;
+        assert!(wanted > 1.0, "the rule, not the one pixel floor, at zoom {zoom}");
+        for bar in &bars {
+            assert!((bar.height() - wanted).abs() < 0.01, "zoom {zoom}: a bar of {} in a line of {line}, wanted {wanted}", bar.height());
+        }
+    }
 }

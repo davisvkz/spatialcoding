@@ -5,7 +5,9 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 dir=$(fixture large)
 checklist "02 · Nós de arquivo e LOD" \
   "Abre com ~150 arquivos enquadrados (zoom bem baixo)|cada nó é um bloco com o nome do arquivo e a tinta da CST (L3-L5, zoom < 0,10); abaixo de 0,01 o nome some e o nó selecionado ou alterado é preenchido (L5)" \
-  "Ctrl+roda até ~0,2x|o código vira retângulos coloridos por token, estilo minimap, com alpha 0,4 (L2, 0,10–0,30), mais a tinta da CST em alpha 0,04" \
+  "Abrir o painel Search, buscar um texto que exista em poucos arquivos e afastar o zoom abaixo de 0,01x|os arquivos com resultado ficam preenchidos em âmbar; fechar o painel Search tira o preenchimento" \
+  "Ctrl+roda até ~0,2x|o código vira retângulos coloridos por token, estilo minimap, com alpha 0,4 (L2, 0,10–0,30), mais a tinta da CST em alpha 0,04: a tinta é um véu bem fraco atrás das barras, não um bloco de cor; as barras quase encostam uma na outra (a folga entre linhas diminui com o zoom)" \
+  "No Classic, selecionar um nó|a borda fica azul clara e discreta (#AED6FF a 50% sobre o fundo escuro), com 2 px" \
   "Ctrl+roda acima de 0,30x|texto real com syntax highlighting, sem tinta base da CST (L1); o zoom máximo é 100%" \
   "Pressionar F com o mouse sobre um nó|o zoom vai a 60% e o ponto sob o mouse fica no centro" \
   "Ctrl+roda de 0,04 até 0,01|o nome do arquivo some aos poucos (fade) e some de vez abaixo de 0,01" \

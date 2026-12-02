@@ -110,7 +110,7 @@ impl CanvasLook {
             grid_dot: Color32::from_rgb(0x44, 0x44, 0x44),
             node_bg: Color32::from_rgb(0x09, 0x09, 0x09),
             node_border: Color32::from_rgb(0x36, 0x36, 0x36),
-            selected_border: Color32::from_rgba_unmultiplied(0xAE, 0xD6, 0xFF, 128),
+            selected_border: css_rgba(0xAE, 0xD6, 0xFF, 128),
             node_stroke: Scaled::fixed(1.0),
             selected_stroke: Scaled::fixed(2.0),
             node_rounding: Scaled::fixed(0.0),

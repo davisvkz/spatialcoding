@@ -509,6 +509,15 @@ impl AppState {
         self.settings.canvas_mode
     }
 
+    /// The files with a code result of the Search panel, while it is open:
+    /// the canvas fills them at the farthest zoom level.
+    pub fn search_hit_files(&self) -> std::collections::HashSet<std::path::PathBuf> {
+        if self.left_panel != Some(LeftPanel::Search) {
+            return Default::default();
+        }
+        self.search.content_hits().iter().map(|hit| hit.path.clone()).collect()
+    }
+
     /// What the canvas looks like in the current mode. The chrome reads
     /// `theme` instead, which is the same in every mode.
     pub fn look(&self) -> &'static crate::canvas::look::CanvasLook {

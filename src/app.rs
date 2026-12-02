@@ -1299,6 +1299,12 @@ impl SpatialCodingApp {
         // Classic file names and sticky pills, painted over the nodes.
         let mut classic_names: Vec<(egui::Rect, String, f32)> = Vec::new();
         let mut classic_pills: Vec<(f32, String, f32)> = Vec::new();
+        // The files with a result of the open Search panel: filled at L5.
+        let search_hits = if LodLevel::from_zoom(self.state.viewport.zoom).semantic_fill() {
+            self.state.search_hit_files()
+        } else {
+            Default::default()
+        };
         // The tinted region under the pointer, zoomed out at Classic.
         let mut classic_region: Option<(u64, crate::ui::cst_panel::TintItem, egui::Rect)> = None;
         let zoom = self.state.viewport.zoom;
@@ -1415,6 +1421,8 @@ impl SpatialCodingApp {
                     semantic_selected()
                 } else if self.state.changes.is_changed(&node.path) {
                     semantic_diff()
+                } else if search_hits.contains(&node.path) {
+                    semantic_found()
                 } else {
                     look.node_bg
                 };
@@ -1719,7 +1727,7 @@ impl SpatialCodingApp {
                     paint_projected_bars(&code_clip, lines, &rows, font_size * zoom, look);
                 }
                 RenderMode::Minimap => {
-                    draw_code_bars(&code_clip, lines, code_origin, line_h, font_size * zoom, look)
+                    draw_code_bars(&code_clip, lines, code_origin, line_h, font_size * zoom, zoom, look)
                 }
                 RenderMode::None => (),
             }
@@ -2418,7 +2426,7 @@ fn example_workspace() -> Option<PathBuf> {
         .find(|dir| dir.is_dir())
 }
 
-use crate::canvas::look::CanvasLook;
+use crate::canvas::look::{CanvasLook, css_rgba};
 use crate::highlight::palette::HighlightedLine;
 
 /// Approximate advance of one monospace glyph, as a fraction of font size.
@@ -2673,7 +2681,9 @@ fn paint_long_file_marker(
 /// Paints the CST of one file as tinted rectangles: fill at the level's base
 /// alpha times the type's fill alpha, and the type's border. Nodes the level
 /// culls (`depth >= {2,2,2,3,3}` and fewer than `{1,1,1,100,100}` lines) and
-/// hidden types are skipped. With Semantic Nodes Only on, only the nodes the
+/// hidden types are skipped. The alphas are the reference's, composited as
+/// its page does (`css_rgba`): a region at 4% is a faint wash over the node,
+/// and nested regions add up. With Semantic Nodes Only on, only the nodes the
 /// Symbol Mapping lists are painted: a tinted region is a whole declaration
 /// or statement, not every identifier and literal inside it stacked over it.
 #[allow(clippy::too_many_arguments)]
@@ -2719,12 +2729,12 @@ fn paint_cst_tint(
         let to_u8 = |a: f32| (a * 255.0).round() as u8;
         match style.fill {
             crate::analysis::cst_style::FillMode::Solid => {
-                painter.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(r, g, b, to_u8(alpha)));
+                painter.rect_filled(rect, 0.0, css_rgba(r, g, b, to_u8(alpha)));
             }
             crate::analysis::cst_style::FillMode::Gradient => {
                 let [r2, g2, b2] = style.color_end;
-                let left = egui::Color32::from_rgba_unmultiplied(r, g, b, to_u8(alpha));
-                let right = egui::Color32::from_rgba_unmultiplied(r2, g2, b2, to_u8(alpha));
+                let left = css_rgba(r, g, b, to_u8(alpha));
+                let right = css_rgba(r2, g2, b2, to_u8(alpha));
                 let mut mesh = egui::Mesh::default();
                 let i = mesh.vertices.len() as u32;
                 for (pos, color) in [
@@ -2744,7 +2754,7 @@ fn paint_cst_tint(
             let [br, bg, bb] = style.border_color;
             let stroke = egui::Stroke::new(
                 style.border_width.max(0.5),
-                egui::Color32::from_rgba_unmultiplied(br, bg, bb, stroke_alpha),
+                css_rgba(br, bg, bb, stroke_alpha),
             );
             let s = style.sides;
             if s.top { painter.line_segment([rect.left_top(), rect.right_top()], stroke); }
@@ -2804,6 +2814,12 @@ fn semantic_diff() -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(r, g, b, 80)
 }
 
+/// L5 fill of a node with a result of the Search panel (the amber of a
+/// reference, `#FBBF24`).
+fn semantic_found() -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(0xFB, 0xBF, 0x24, 80)
+}
+
 /// Minified LOD: each token drawn as a colored bar (minimap style). When lines
 /// get very thin, collapses to one bar per line to keep the shape count low.
 fn draw_code_bars(
@@ -2812,10 +2828,13 @@ fn draw_code_bars(
     origin: egui::Pos2,
     line_h: f32,
     font_px: f32,
+    zoom: f32,
     look: &CanvasLook,
 ) {
     let char_w = code_char_width(font_px);
-    let bar_h = (line_h - 2.0).max(1.0);
+    // A bar is the line less two world pixels, so the gap between bars
+    // shrinks with the zoom and the code stays a dense block far away.
+    let bar_h = (line_h - 2.0 * zoom).max(1.0);
     let per_token = line_h >= 4.0;
     let rows = visible_code_rows(origin.y, line_h, lines.len(), painter.clip_rect());
     for (i, spans) in lines.iter().enumerate().take(rows.end).skip(rows.start) {

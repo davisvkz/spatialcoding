@@ -205,3 +205,48 @@ fn keep_zoom_and_smooth_transition_live_in_the_search_panel() {
     app.run();
     assert_eq!(app.app_state().settings.lsp.smooth_transition, !smooth);
 }
+
+#[test]
+fn a_file_with_a_search_result_is_filled_at_the_farthest_level() {
+    let fx = fixture();
+    let mut app = app_with(&fx);
+    let found = app.open(&fx.path("web/app.ts"));
+    let other = app.open(&fx.path("src/main.rs"));
+    open_search(&mut app);
+    type_text_stepping(&mut app, "console.log");
+    wait_for(&mut app, |a| !a.app_state().search.content_hits().is_empty());
+    assert!(app.app_state().search.content_hits().iter().all(|hit| hit.path == fx.path("web/app.ts")));
+    {
+        let s = app.app_state_mut();
+        s.selection.clear();
+        s.viewport.zoom = 0.005;
+        s.viewport.target_zoom = 0.005;
+    }
+    let center = app.node_center(found);
+    app.show_at(center, CANVAS_SPOT);
+    let screen = |app: &App, id: u64| {
+        let s = app.app_state();
+        s.viewport.world_to_screen_rect(s.node_store.get_file(id).unwrap().world_rect(s.settings.node_width, s.settings.font_size))
+    };
+    let amber = egui::Color32::from_rgba_unmultiplied(0xFB, 0xBF, 0x24, 80);
+    let filled = |app: &App, id: u64| {
+        let node = screen(app, id);
+        frame_shapes(app).iter().any(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.fill == amber && (rect.rect.min - node.min).length() < 0.01 && (rect.rect.max - node.max).length() < 0.01))
+    };
+    assert!(filled(&app, found), "the file with the result is filled");
+    assert!(!filled(&app, other), "a file without one is not");
+    // One level closer nothing is filled: the fill belongs to L5.
+    app.app_state_mut().viewport.zoom = 0.02;
+    app.app_state_mut().viewport.target_zoom = 0.02;
+    app.show_at(center, CANVAS_SPOT);
+    assert!(!filled(&app, found));
+    // And it goes with the Search panel.
+    app.app_state_mut().viewport.zoom = 0.005;
+    app.app_state_mut().viewport.target_zoom = 0.005;
+    app.show_at(center, CANVAS_SPOT);
+    assert!(filled(&app, found));
+    app.app_state_mut().left_panel = None;
+    app.step();
+    app.step();
+    assert!(!filled(&app, found), "closed, the panel's results mark nothing");
+}
