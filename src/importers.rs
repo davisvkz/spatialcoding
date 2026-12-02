@@ -65,17 +65,31 @@ pub fn can_open_importers(state: &AppState) -> bool {
     if state.lsp.importers.is_some() {
         return false;
     }
-    !workspace::import_neighbours(state, ImportDirection::Importers).is_empty()
-        || state
-            .selection
-            .selected_ids()
-            .filter_map(|id| state.node_store.get_file(id))
-            .any(|n| server_for(&n.path).is_some() && !top_level_tokens(&n.path, &n.content, true).is_empty())
+    workspace::selection_server_can_look(state)
+        || !workspace::import_neighbours(state, ImportDirection::Importers).is_empty()
 }
 
 /// Whether "Open imported files" has a file to open.
 pub fn can_open_imports(state: &AppState) -> bool {
     !workspace::import_neighbours(state, ImportDirection::Imported).is_empty()
+}
+
+/// [`can_open_importers`] for the File nodes panel, drawn every frame: `None`
+/// while the folder's import links are worked out for the first time
+/// (`crate::folder_imports`), instead of waiting for them.
+pub fn can_open_importers_if_ready(state: &AppState) -> Option<bool> {
+    if state.lsp.importers.is_some() {
+        return Some(false);
+    }
+    if workspace::selection_server_can_look(state) {
+        return Some(true);
+    }
+    workspace::import_neighbours_if_ready(state, ImportDirection::Importers).map(|found| !found.is_empty())
+}
+
+/// [`can_open_imports`] without waiting, like [`can_open_importers_if_ready`].
+pub fn can_open_imports_if_ready(state: &AppState) -> Option<bool> {
+    workspace::import_neighbours_if_ready(state, ImportDirection::Imported).map(|found| !found.is_empty())
 }
 
 /// Starts the query for the selection. Returns how many language server

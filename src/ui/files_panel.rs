@@ -21,13 +21,16 @@ pub fn draw_files_panel(ui: &mut egui::Ui, state: &mut AppState) {
             if button.inner.clicked() {
                 workspace::toggle_top_level_highlights(state, Some(ui.ctx()));
             }
-            let count = workspace::top_level_symbol_count(state);
+            // Counted only while the tooltip shows: it parses the selection.
             button
                 .response
-                .on_hover_text(format!(
-                    "Highlight all {count} top-level symbols in the selected file{}",
-                    if state.settings.files.skip_imports { " (imports skipped)" } else { "" }
-                ))
+                .on_hover_ui(|ui| {
+                    ui.label(format!(
+                        "Highlight all {} top-level symbols in the selected file{}",
+                        workspace::top_level_symbol_count(state),
+                        if state.settings.files.skip_imports { " (imports skipped)" } else { "" }
+                    ));
+                })
                 .on_disabled_hover_text("Select a file node first.");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.checkbox(&mut state.settings.files.skip_imports, "Skip imports")
@@ -114,14 +117,25 @@ fn draw_actions(ui: &mut egui::Ui, state: &mut AppState) {
         action_group(ui, |ui| {
             const NEED: &str = "Select a file node first.";
             const NOTHING: &str = "No file imports the selection, and no language server can look for more.";
-            let importers = crate::importers::can_open_importers(state);
-            let reason = if has_selection { NOTHING } else { NEED };
-            if icon_action(ui, importers, icons::ARROW_LEFT_TO_LINE, "Open files that import the selection", reason) {
+            const LOOKING: &str = "Looking for the folder's imports…";
+            // Asked every frame: these never wait for the folder's import
+            // links, which are worked out on a worker thread (decision-197).
+            let importers = crate::importers::can_open_importers_if_ready(state);
+            let reason = match (has_selection, importers) {
+                (false, _) => NEED,
+                (true, None) => LOOKING,
+                (true, Some(_)) => NOTHING,
+            };
+            if icon_action(ui, importers == Some(true), icons::ARROW_LEFT_TO_LINE, "Open files that import the selection", reason) {
                 crate::importers::open_importers(Some(ui.ctx()), state);
             }
-            let imports = crate::importers::can_open_imports(state);
-            let reason = if has_selection { "The selection imports no file that is not open." } else { NEED };
-            if icon_action(ui, imports, icons::ARROW_RIGHT_TO_LINE, "Open imported files", reason) {
+            let imports = crate::importers::can_open_imports_if_ready(state);
+            let reason = match (has_selection, imports) {
+                (false, _) => NEED,
+                (true, None) => LOOKING,
+                (true, Some(_)) => "The selection imports no file that is not open.",
+            };
+            if icon_action(ui, imports == Some(true), icons::ARROW_RIGHT_TO_LINE, "Open imported files", reason) {
                 workspace::open_import_neighbours(state, ImportDirection::Imported);
             }
         });
@@ -181,12 +195,12 @@ fn draw_details(ui: &mut egui::Ui, state: &AppState) {
         ui.weak(dir);
     });
     let file_count = state.node_store.file_nodes.len();
+    // Drawn every frame: the line counts kept on the nodes, not a recount.
     let (lines, chars) = state
         .node_store
         .file_nodes
         .values()
-        .map(|n| &n.content)
-        .fold((0usize, 0usize), |(l, c), src| (l + src.lines().count(), c + src.len()));
+        .fold((0usize, 0usize), |(l, c), n| (l + n.line_count, c + n.content.len()));
     let row = |ui: &mut egui::Ui, label: &str, value: String| {
         ui.horizontal(|ui| {
             ui.label(label);

@@ -106,7 +106,7 @@ fn import_actions_follow_the_selection_both_ways() {
         .is_disabled());
     let a = app.open(&fx.path("web/a.ts"));
     app.app_state_mut().selection.select(a);
-    app.run();
+    app.settle_folder_imports();
     app.get_by_label("Open files that import the selection")
         .click();
     app.settle_edges();
@@ -121,7 +121,7 @@ fn import_actions_follow_the_selection_both_ways() {
     assert!(app.app_state().node_store.file_nodes.is_empty());
     let importer = app.open(&fx.path("web/app.ts"));
     app.app_state_mut().selection.select(importer);
-    app.run();
+    app.settle_folder_imports();
     app.get_by_label("Open imported files").click();
     app.settle_edges();
     assert_eq!(open_paths(&app), vec!["web/a.ts", "web/app.ts"]);
@@ -143,7 +143,7 @@ fn type_script_alias_opens_its_target_with_tsconfig_closed() {
         .set_launcher(std::sync::Arc::new(|_, _| Err("offline".into())));
     let importer = app.open(&fx.path("web/app.ts"));
     app.app_state_mut().selection.select(importer);
-    app.run();
+    app.settle_folder_imports();
     let action = app.get_by_label("Open imported files");
     assert!(!action.is_disabled());
     action.click();
@@ -265,7 +265,7 @@ fn open_importers_asks_the_server_for_the_references_of_the_exported_symbols() {
         .set_launcher(crate::fake_lsp::launcher());
     let util = app.open(&fx.path("src/util.rs"));
     app.app_state_mut().selection.select(util);
-    app.run();
+    app.settle_folder_imports();
 
     app.get_by_label("Open files that import the selection")
         .click();
@@ -291,7 +291,7 @@ fn file_actions_are_disabled_when_they_would_open_nothing() {
     let mut app = files_panel(&fx);
     let readme = app.open(&fx.path("README.md"));
     app.app_state_mut().selection.select(readme);
-    app.run();
+    app.settle_folder_imports();
     // Markdown has no language server and nothing links to it.
     assert!(app
         .get_by_label("Open files that import the selection")
@@ -301,7 +301,7 @@ fn file_actions_are_disabled_when_they_would_open_nothing() {
     // util.rs imports nothing, but a server can look for its importers.
     let util = app.open(&fx.path("src/util.rs"));
     app.app_state_mut().selection.select(util);
-    app.run();
+    app.settle_folder_imports();
     assert!(!app
         .get_by_label("Open files that import the selection")
         .is_disabled());

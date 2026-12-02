@@ -823,3 +823,70 @@ fn frame_parts_with_the_whole_repository() {
         harness.step();
     }
 }
+
+/// The File nodes panel with a selection (TASK-140): its import actions ask
+/// every frame whether the selection has importers or imports to open. Opens
+/// this repository's sources, selects one file and times frames with the
+/// panel closed, open, open after the folder's file list was read again
+/// (the links are worked out again on a worker thread), and with every file
+/// selected.
+///
+/// `cargo test --release --test e2e perf::file_nodes_panel -- --ignored --nocapture`
+#[test]
+#[ignore = "timing measurement; run with --release --ignored --nocapture"]
+fn file_nodes_panel_with_a_selection() {
+    use spatialcoding::state::RightPanel;
+    let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut harness = app();
+    let no_server: Launcher =
+        std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
+    harness.app_state_mut().lsp.manager.set_launcher(no_server);
+    harness.state_mut().open_folder(root.clone());
+    harness.run();
+    let mut sources: Vec<std::path::PathBuf> = spatialcoding::workspace::folder_text_files(harness.app_state())
+        .iter()
+        .filter(|p| p.starts_with(root.join("src")))
+        .cloned()
+        .collect();
+    sources.sort();
+    let ids = spatialcoding::workspace::open_files(harness.app_state_mut(), &sources);
+    let selected = ids[sources.iter().position(|p| p.ends_with("src/workspace.rs")).unwrap()];
+    harness.app_state_mut().left_panel = None;
+    for _ in 0..40 {
+        harness.step();
+    }
+    println!("{} files open", harness.app_state().node_store.file_nodes.len());
+    let frames = |harness: &mut crate::common::App| {
+        let start = Instant::now();
+        for _ in 0..FRAMES {
+            harness.step();
+        }
+        start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES)
+    };
+    harness.app_state_mut().selection.select(selected);
+    println!("{:>34}: {:7.2} ms/frame", "panel closed, one file selected", frames(&mut harness));
+
+    harness.app_state_mut().right_panel = Some(RightPanel::FileNodes);
+    let start = Instant::now();
+    harness.step();
+    println!("{:>34}: {:7.2} ms", "first frame with the panel", start.elapsed().as_secs_f64() * 1000.0);
+    // The folder's import links are worked out on a worker meanwhile.
+    while spatialcoding::folder_imports::poll(harness.app_state()) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    println!("{:>34}: {:7.2} ms", "folder imports on the worker", start.elapsed().as_secs_f64() * 1000.0);
+    println!("{:>34}: {:7.2} ms/frame", "panel open, one file selected", frames(&mut harness));
+
+    // A Git refresh or a disk change reads the folder's file list again.
+    harness.app_state_mut().folder_files_cache.replace(None);
+    println!("{:>34}: {:7.2} ms/frame", "file list read again", frames(&mut harness));
+
+    let all = harness.app_state().node_store.all_file_ids();
+    harness.app_state_mut().selection.select_all(all);
+    let start = Instant::now();
+    harness.step();
+    println!("{:>34}: {:7.2} ms", "first frame, every file selected", start.elapsed().as_secs_f64() * 1000.0);
+    println!("{:>34}: {:7.2} ms/frame", "panel open, every file selected", frames(&mut harness));
+    harness.app_state_mut().right_panel = None;
+    println!("{:>34}: {:7.2} ms/frame", "panel closed, every file selected", frames(&mut harness));
+}

@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use crate::fs::loader::{load_directory_filtered, read_file_content};
 use crate::fs::tree::TreeNode;
-use crate::analysis::dependencies::OpenFiles;
 use crate::canvas::semantic::CanvasMode;
 use crate::state::AppState;
 use crate::ui::lsp_panel::LineHighlight;
@@ -1110,6 +1109,38 @@ mod tests {
     }
 
     #[test]
+    fn selection_symbols_are_parsed_again_only_when_their_inputs_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = write(dir.path(), "m.rs", "use std::fmt;\nfn a() {}\nfn b() {}\n");
+        let mut state = state_in(dir.path());
+        let id = open_files(&mut state, &[f])[0];
+        assert_eq!(top_level_symbol_count(&state), 0);
+        assert!(!selection_server_can_look(&state));
+        state.selection.select(id);
+        state.settings.files.skip_imports = true;
+        assert_eq!(top_level_symbol_count(&state), 2);
+        assert!(selection_server_can_look(&state));
+
+        // The same inputs: what was kept is answered, nothing is parsed.
+        {
+            let mut cache = state.selection_symbols_cache.borrow_mut();
+            let memo = cache.as_mut().unwrap();
+            memo.count = Some(99);
+            memo.server_can_look = Some(false);
+        }
+        assert_eq!(top_level_symbol_count(&state), 99);
+        assert!(!selection_server_can_look(&state));
+
+        state.settings.files.skip_imports = false;
+        let node = state.node_store.get_file(id).unwrap();
+        let with_imports = crate::analysis::symbol_mapping::top_level_tokens(&node.path, &node.content, false).len();
+        assert_eq!(top_level_symbol_count(&state), with_imports, "the setting is part of the key");
+        assert!(selection_server_can_look(&state));
+        state.node_store.replace_content(id, "fn a() {}\n".to_owned());
+        assert_eq!(top_level_symbol_count(&state), 1, "the new text is parsed");
+    }
+
+    #[test]
     fn relations_worked_out_on_a_worker_are_the_ones_built_in_the_frame() {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -1517,14 +1548,6 @@ pub fn folder_text_files_unfiltered(state: &AppState) -> Vec<PathBuf> {
     paths
 }
 
-/// Every text file of the loaded folder with its content.
-fn workspace_files(state: &AppState) -> Vec<(PathBuf, String)> {
-    folder_text_files(state)
-        .iter()
-        .filter_map(|p| read_file_content(p).ok().map(|text| (p.clone(), text)))
-        .collect()
-}
-
 /// Which way to follow import links from the selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportDirection {
@@ -1535,35 +1558,46 @@ pub enum ImportDirection {
 }
 
 /// Files of the folder linked to the selected file nodes by an import that
-/// resolves locally (decision-27's syntax evidence), not open yet.
+/// resolves locally (decision-27's syntax evidence), not open yet. The
+/// folder's links are kept between calls (`crate::folder_imports`); the first
+/// call for a folder waits for them.
 pub fn import_neighbours(state: &AppState, direction: ImportDirection) -> Vec<PathBuf> {
-    let selected: HashSet<PathBuf> = state
+    neighbours_with(state, direction, |s| Some(crate::folder_imports::import_links(s))).unwrap_or_default()
+}
+
+/// [`import_neighbours`] for what is drawn every frame: `None` while the
+/// folder's links are worked out for the first time, instead of waiting.
+pub fn import_neighbours_if_ready(state: &AppState, direction: ImportDirection) -> Option<Vec<PathBuf>> {
+    neighbours_with(state, direction, crate::folder_imports::import_links_if_ready)
+}
+
+fn neighbours_with<L>(state: &AppState, direction: ImportDirection, links: L) -> Option<Vec<PathBuf>>
+where
+    L: FnOnce(&AppState) -> Option<crate::folder_imports::ImportLinks>,
+{
+    let selected: HashSet<&Path> = state
         .selection
         .selected_ids()
         .filter_map(|id| state.node_store.get_file(id))
-        .map(|n| n.path.clone())
+        .map(|n| n.path.as_path())
         .collect();
-    let Some(root) = state.loaded_dir.clone() else {
-        return Vec::new();
-    };
-    if selected.is_empty() {
-        return Vec::new();
+    if selected.is_empty() || state.loaded_dir.is_none() {
+        return Some(Vec::new());
     }
-    let files = workspace_files(state);
-    let open = OpenFiles::new(files.iter().map(|(p, t)| (p.as_path(), t.as_str())));
+    let links = links(state)?;
     let opened: HashSet<&Path> = state.node_store.file_nodes.values().map(|n| n.path.as_path()).collect();
-    let mut out: Vec<PathBuf> = crate::analysis::dependencies::local::links(&root, &open)
-        .into_iter()
-        .filter(|l| l.relationship == crate::edges::style::RelationshipType::Imports)
-        .filter_map(|l| match direction {
-            ImportDirection::Importers => selected.contains(&l.target).then_some(l.source),
-            ImportDirection::Imported => selected.contains(&l.source).then_some(l.target),
+    let mut out: Vec<PathBuf> = links
+        .iter()
+        .filter_map(|(source, target)| match direction {
+            ImportDirection::Importers => selected.contains(target.as_path()).then_some(source),
+            ImportDirection::Imported => selected.contains(source.as_path()).then_some(target),
         })
         .filter(|p| !opened.contains(p.as_path()))
+        .cloned()
         .collect();
     out.sort();
     out.dedup();
-    out
+    Some(out)
 }
 
 /// Opens the files linked to the selection in `direction`.
@@ -1640,14 +1674,57 @@ pub fn pin_top_level_symbols(state: &mut AppState, ctx: Option<&egui::Context>, 
     }
 }
 
-/// How many top-level symbols the selected files have.
+/// What the top-level symbols of the selected files say, each part worked
+/// out when first asked and kept while the selection (id and text hash of
+/// each selected file) and the Skip imports setting stay the same. The File
+/// nodes panel and the command palette ask every frame.
+#[derive(Debug, Clone, Default)]
+pub struct SelectionSymbolsMemo {
+    key: (Vec<(u64, u64)>, bool),
+    count: Option<usize>,
+    server_can_look: Option<bool>,
+}
+
+fn with_selection_memo<R>(
+    state: &AppState,
+    f: impl FnOnce(&mut SelectionSymbolsMemo, &[&crate::nodes::file_node::FileNode], bool) -> R,
+) -> R {
+    let skip_imports = state.settings.files.skip_imports;
+    let mut files: Vec<&crate::nodes::file_node::FileNode> =
+        state.selection.selected_ids().filter_map(|id| state.node_store.get_file(id)).collect();
+    files.sort_by_key(|n| n.id);
+    let key = (files.iter().map(|n| (n.id, n.content_hash)).collect::<Vec<_>>(), skip_imports);
+    let mut cache = state.selection_symbols_cache.borrow_mut();
+    if cache.as_ref().is_none_or(|memo| memo.key != key) {
+        *cache = Some(SelectionSymbolsMemo { key, ..Default::default() });
+    }
+    f(cache.as_mut().expect("set above"), &files, skip_imports)
+}
+
+/// How many top-level symbols the selected files have, imports left out when
+/// Skip imports says so.
 pub fn top_level_symbol_count(state: &AppState) -> usize {
-    state
-        .selection
-        .selected_ids()
-        .filter_map(|id| state.node_store.get_file(id))
-        .map(|n| crate::analysis::symbol_mapping::top_level_tokens(&n.path, &n.content, state.settings.files.skip_imports).len())
-        .sum()
+    use crate::analysis::symbol_mapping::top_level_tokens;
+    with_selection_memo(state, |memo, files, skip_imports| {
+        *memo.count.get_or_insert_with(|| {
+            files.iter().map(|n| top_level_tokens(&n.path, &n.content, skip_imports).len()).sum()
+        })
+    })
+}
+
+/// Some selected file has a language server and top-level symbols other than
+/// imports to ask it about (`importers::open_importers`). Parses the selected
+/// files only up to the first that does.
+pub fn selection_server_can_look(state: &AppState) -> bool {
+    use crate::analysis::symbol_mapping::top_level_tokens;
+    with_selection_memo(state, |memo, files, _| {
+        *memo.server_can_look.get_or_insert_with(|| {
+            files.iter().any(|n| {
+                crate::analysis::lsp::server_for(&n.path).is_some()
+                    && !top_level_tokens(&n.path, &n.content, true).is_empty()
+            })
+        })
+    })
 }
 
 /// Expands one collapsed long file (a click on its "Long file" row).

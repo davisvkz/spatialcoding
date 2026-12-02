@@ -130,6 +130,10 @@ pub trait AppExt {
     /// Steps until the relations worked out on a worker thread are in
     /// (`workspace::refresh_relations_in_background`).
     fn settle_relations(&mut self);
+    /// Steps until the folder's import links, worked out on a worker thread
+    /// for the File nodes import actions (`spatialcoding::folder_imports`),
+    /// are in.
+    fn settle_folder_imports(&mut self);
     /// World-space center of a file node.
     fn node_center(&self, id: u64) -> Pos2;
     /// Pans the view so `world` shows at screen position `screen`.
@@ -182,6 +186,16 @@ impl AppExt for App {
             std::thread::sleep(std::time::Duration::from_millis(2));
             self.step();
         }
+    }
+
+    fn settle_folder_imports(&mut self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        self.step();
+        while spatialcoding::folder_imports::poll(self.app_state()) {
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for the folder imports");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        self.run();
     }
 
     fn node_center(&self, id: u64) -> Pos2 {

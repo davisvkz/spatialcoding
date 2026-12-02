@@ -11,6 +11,7 @@ pub mod cli;
 pub mod commands;
 pub mod edges;
 pub mod folder_actions;
+pub mod folder_imports;
 pub mod fs;
 pub mod git;
 pub mod highlight;

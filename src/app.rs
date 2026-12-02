@@ -2173,6 +2173,11 @@ impl SpatialCodingApp {
         let part = crate::probe::scope("poll_lsp");
         crate::workspace::poll_lsp(&mut self.state);
         drop(part);
+        if crate::folder_imports::poll(&self.state) {
+            // The folder's import links are being worked out again: the File
+            // nodes actions follow them once they are in.
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
         let part = crate::probe::scope("relations");
         if (self.state.canvas_mode() != CanvasMode::Classic || self.state.trace.is_some())
             && crate::workspace::refresh_relations_in_background(&mut self.state, Some(ctx.clone()))

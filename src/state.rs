@@ -139,6 +139,13 @@ pub struct AppState {
     /// The [`crate::analysis::dependencies::WorkspaceIndex`] built from the
     /// list above, kept while that list is the same one.
     pub workspace_index_cache: std::cell::RefCell<Option<IndexedFiles>>,
+    /// The folder's local import links, worked out from the list above and
+    /// refreshed on a worker thread (`crate::folder_imports`).
+    pub folder_imports: std::cell::RefCell<crate::folder_imports::FolderImports>,
+    /// What the top-level symbols of the selected files say, kept while the
+    /// selection, its texts and Skip imports stay the same
+    /// (`workspace::top_level_symbol_count`, `workspace::selection_server_can_look`).
+    pub selection_symbols_cache: std::cell::RefCell<Option<crate::workspace::SelectionSymbolsMemo>>,
     /// Screen rectangle of the canvas and the pointer on it (None off the
     /// canvas), set every frame for the commands that act under the mouse.
     pub canvas_rect: egui::Rect,
@@ -626,6 +633,8 @@ impl Default for AppState {
             last_opened_folders: Vec::new(),
             folder_files_cache: Default::default(),
             workspace_index_cache: Default::default(),
+            folder_imports: Default::default(),
+            selection_symbols_cache: Default::default(),
             canvas_rect: egui::Rect::ZERO,
             hover_screen: None,
             legend_open: false,
