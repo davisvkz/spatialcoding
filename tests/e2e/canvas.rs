@@ -598,7 +598,8 @@ fn semantic_module_edge_ends_inside_the_destination_file_on_its_scope_card() {
             _ => None,
         })
         .expect("draws the focused reference");
-    assert!(target_rect.contains(tip) && tip.x > target_rect.left() + 5.0);
+    // On the card, which is a little inside the file, not on the file's border.
+    assert!(target_rect.contains(tip) && tip.x > target_rect.left() + 2.0, "{tip:?} in {target_rect:?}");
     assert!(tip.x < hello.left() && tip.y >= hello.top());
 }
 
@@ -1771,7 +1772,9 @@ fn a_very_long_wire_shows_only_its_two_ends() {
     assert!(loops.is_empty());
     assert!(!curves.is_empty() && curves.len() % 2 == 0, "two stubs a wire: {}", curves.len());
     for (points, _, _) in &curves {
-        assert!((points[3] - points[0]).length() < 0.5 * canvas.width(), "a stub is a short piece: {points:?}");
+        // The whole wire would be 3600 px long. A stub leaves its card, which is as
+        // wide as its title, and crosses the rest of its file.
+        assert!((points[3] - points[0]).length() < 0.75 * canvas.width(), "a stub is a short piece: {points:?}");
     }
     let (importer, exported) = (screen_rect(&app, main), screen_rect(&app, util));
     // A stub starts on the right of the card that holds the usage and ends on
@@ -2277,12 +2280,13 @@ fn a_function_card_has_a_stripe_on_both_edges_a_field_on_the_left_and_a_type_non
     // Three callables (new, area, default), each with a left and a right stripe of the same height.
     let method = stripes(&app, scope_palette(Hue::Method).border);
     assert_eq!(method.len(), 6, "{method:?}");
+    // The stripes of the card of `area`: the nearest one on each side of its code.
     let area = painted_token_rect(&app, "3.14", file);
-    let around: Vec<_> = method.iter().filter(|r| r.y_range().contains(area.center().y)).collect();
-    assert_eq!(around.len(), 2, "the card of `area` has two stripes: {method:?}");
-    let (left, right) = (around[0].left().min(around[1].left()), around[0].right().max(around[1].right()));
-    assert!(left < area.left() && area.right() < right, "one on each side of the code");
-    assert_eq!((around[0].top(), around[0].bottom()), (around[1].top(), around[1].bottom()));
+    let beside: Vec<_> = method.iter().filter(|r| r.y_range().contains(area.center().y)).collect();
+    let left = beside.iter().filter(|r| r.right() <= area.left()).max_by(|a, b| a.left().total_cmp(&b.left())).expect("a stripe at its left");
+    let right = beside.iter().filter(|r| r.left() >= area.right()).min_by(|a, b| a.left().total_cmp(&b.left())).expect("a stripe at its right");
+    assert_eq!((left.top(), left.bottom()), (right.top(), right.bottom()), "the two edges of one card");
+    let around = [left, right];
 
     // The field has one, wider, at its left; the struct and the impls have none.
     let field = stripes(&app, scope_palette(Hue::Field).border);
@@ -2314,11 +2318,22 @@ fn a_constructor_is_hatched_over_its_whole_card() {
     let (top, bottom) = (hatch[0][0].y, hatch[0][1].y);
     assert!(hatch.iter().all(|[a, b]| a.y == top && b.y == bottom && b.x > a.x));
     // The card is the one of `new`: its title and its code are inside the
-    // hatched span, and the code of `area` is below it.
+    // hatched span, and the card of `area`, beside or under it, is not hatched.
     let body = painted_token_rect(&app, "0.5", file);
     assert!(top < body.top() && body.bottom() < bottom, "the hatch goes under the code, not only the title");
     assert!(bottom - top > body.height() * 4.0);
-    assert!(painted_token_rect(&app, "3.14", file).top() > bottom, "`area` is not hatched");
+    let method = spatialcoding::canvas::scope_palette::scope_palette(Hue::Method).border;
+    let edges: Vec<egui::Rect> = stripes(&app, method).into_iter().filter(|r| r.y_range().contains(body.center().y)).collect();
+    let card_left = edges.iter().filter(|r| r.right() <= body.left()).map(|r| r.left()).fold(f32::MIN, f32::max);
+    let card_right = edges.iter().filter(|r| r.left() >= body.right()).map(|r| r.right()).fold(f32::MAX, f32::min);
+    // A stripe is clipped by the card: where it crosses the card's middle row it is inside the card.
+    let middle = (top + bottom) * 0.5;
+    for [a, b] in &hatch {
+        let x = a.x + (b.x - a.x) * (middle - a.y) / (b.y - a.y);
+        assert!(x > card_left - (bottom - top) && x < card_right + (bottom - top), "{a:?} {b:?} of {card_left}..{card_right}");
+    }
+    let other = painted_token_rect(&app, "3.14", file);
+    assert!(other.top() > bottom || other.left() > card_right, "`area` is in another card");
     // The title says constructor, and the trait impl says what it is.
     let texts: Vec<String> = frame_shapes(&app)
         .iter()

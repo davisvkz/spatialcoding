@@ -16,7 +16,7 @@ use crate::model::{Construct, ConstructKind, Hue};
 
 use super::card_style;
 use super::scope_palette::{ScopePalette, scope_palette};
-use crate::ui::tokens::LevelGeometry;
+use crate::ui::tokens::{LevelGeometry, MIN_SCOPE_WIDTH};
 use crate::nodes::file_node::FileNode;
 use crate::nodes::selection::SelectedSymbol;
 
@@ -204,10 +204,6 @@ impl Block {
 
 struct FileBlocks(Vec<Block>);
 
-/// The Module map has its own placement, but lives inside the same file box.
-/// Rects are normalized so changing zoom or moving a file cannot stale them.
-struct Tiles(Vec<Rect>, f32);
-
 fn scope_children(blocks: &[Block], code_lines: usize) -> Vec<Vec<usize>> {
     let mut children = vec![Vec::new(); blocks.len() + 1];
     let root = blocks.len();
@@ -227,37 +223,10 @@ fn scope_children(blocks: &[Block], code_lines: usize) -> Vec<Vec<usize>> {
     children
 }
 
-impl Tiles {
-    fn new(blocks: &[Block], code_lines: usize) -> Self {
-        let children = scope_children(blocks, code_lines);
-        let root = blocks.len();
-        let mut tiles = vec![Rect::NOTHING; blocks.len()];
-        let mut heights = vec![1.0_f32; children.len()];
-        for index in (0..blocks.len()).rev().chain([root]) {
-            heights[index] = children[index]
-                .chunks(2)
-                .map(|row| row.iter().map(|&i| heights[i]).fold(0.0, f32::max) + 0.30)
-                .sum::<f32>()
-                + 1.25;
-        }
-        arrange_tiles(
-            root,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, heights[root])),
-            &children,
-            &heights,
-            &mut tiles,
-        );
-        for tile in tiles.iter_mut().filter(|rect| rect.is_positive()) {
-            tile.min.y /= heights[root];
-            tile.max.y /= heights[root];
-        }
-        Self(tiles, heights[root])
-    }
-}
-
-/// Horizontal coordinates are fractions of the file width; vertical
-/// coordinates count source-height rows (but two columns may share a row).
-struct CodeLayout {
+/// Where the cards of a file are, for one level. Horizontal coordinates are
+/// fractions of the file width; vertical coordinates count rows of the file
+/// from its first line (cards side by side share rows).
+struct CardLayout {
     cards: Vec<Rect>,
     /// One per source line. A blank line of the file or of a container has
     /// no height.
@@ -267,42 +236,103 @@ struct CodeLayout {
     /// container holds its doc comments, attributes and opening line, the
     /// last its closing line.
     wells: Vec<Vec<Rect>>,
-    /// Rows from the first to the end of the last: the source rows plus the
+    /// Rows from the first to the end of the last: the lines plus the
     /// titles and the padding of the cards.
     height: f32,
 }
 
-const MIN_CODE_COLUMN: f32 = 240.0;
+/// What a level makes of a card: how wide its content is and how much room
+/// a line of code takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Measure {
+    /// The code is drawn: a card is as wide as its widest line and a line
+    /// takes a row.
+    Code,
+    /// Only titles are drawn: a card is as wide as its title and a line of
+    /// code takes this fraction of a row, in the bar that stands for it.
+    Module(f32),
+}
 
-struct CodePacking<'a> {
+impl Measure {
+    fn line_rows(self) -> f32 {
+        match self {
+            Measure::Code => 1.0,
+            Measure::Module(rows) => rows,
+        }
+    }
+
+    /// World pixels a character of a title's name and of its small print
+    /// take. At Module the title is drawn larger for its place on the screen.
+    fn title_advance(self) -> (f32, f32) {
+        match self {
+            Measure::Code => (7.0, 5.9),
+            Measure::Module(_) => (7.7, 8.4),
+        }
+    }
+}
+
+/// The least and the most of a row a line of code takes at Module.
+const MODULE_LINE_ROWS: std::ops::RangeInclusive<f32> = 0.1..=1.0;
+/// World pixels between two cards side by side.
+const CARD_GAP_X: f32 = 6.0;
+
+struct Packing<'a> {
     blocks: &'a [Block],
     children: Vec<Vec<usize>>,
     blank: Vec<bool>,
-    widths: Vec<f32>,
+    /// The width each card asks for, in world pixels: its own content or its
+    /// children in one row, whichever is wider.
+    natural: Vec<f32>,
     file_width: f32,
+    measure: Measure,
 }
 
-impl CodeLayout {
-    fn new(blocks: &[Block], node: &FileNode, file_width: f32, char_width: f32) -> Self {
+impl CardLayout {
+    /// The Code level: each card as wide as its code.
+    fn code(blocks: &[Block], node: &FileNode, file_width: f32, char_width: f32) -> Self {
+        Self::new(blocks, node, file_width, char_width, Measure::Code)
+    }
+
+    /// The Module level: the same packing with cards as wide as their
+    /// titles. A line of code takes a fraction of a row, the same for the
+    /// whole file and as large as fits in `rows`, the height of the Code
+    /// layout: the bar of a card says how long its code is, and the map
+    /// fills the box the file has at every level.
+    fn module(blocks: &[Block], node: &FileNode, file_width: f32, char_width: f32, rows: f32) -> Self {
+        let at = |line_rows: f32| Self::new(blocks, node, file_width, char_width, Measure::Module(line_rows));
+        let (mut low, mut high) = (*MODULE_LINE_ROWS.start(), *MODULE_LINE_ROWS.end());
+        let tallest = at(high);
+        if tallest.height <= rows {
+            return tallest;
+        }
+        let mut best = at(low);
+        for _ in 0..8 {
+            let middle = (low + high) * 0.5;
+            let layout = at(middle);
+            if layout.height <= rows {
+                (low, best) = (middle, layout);
+            } else {
+                high = middle;
+            }
+        }
+        best
+    }
+
+    fn new(blocks: &[Block], node: &FileNode, file_width: f32, char_width: f32, measure: Measure) -> Self {
         let n = node.code_lines();
         let lines: Vec<_> = node.content.lines().take(n).collect();
-        let packing = CodePacking {
+        let children = scope_children(blocks, n);
+        let widths: Vec<f32> = (0..n)
+            .map(|i| lines.get(i).map_or(0.0, |s| s.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>() as f32 * char_width))
+            .collect();
+        let natural = natural_widths(blocks, &children, &widths, measure);
+        let packing = Packing {
             blocks,
-            children: scope_children(blocks, n),
-            blank: (0..n)
-                .map(|i| lines.get(i).is_none_or(|s| s.trim().is_empty()))
-                .collect(),
-            widths: (0..n)
-                .map(|i| {
-                    lines.get(i).map_or(0.0, |s| {
-                        (s.chars()
-                            .map(|c| if c == '\t' { 4 } else { 1 })
-                            .sum::<usize>() as f32)
-                            * char_width
-                    })
-                })
-                .collect(),
+            children,
+            blank: (0..n).map(|i| lines.get(i).is_none_or(|s| s.trim().is_empty())).collect(),
+            natural,
             file_width,
+            measure,
         };
         let mut layout = Self {
             cards: vec![Rect::NOTHING; blocks.len()],
@@ -315,6 +345,49 @@ impl CodeLayout {
     }
 }
 
+/// The width each card asks for, from the leaves up. A leaf is as wide as
+/// its title or, where code is drawn, its widest line; a container as wide
+/// as its own content or its children side by side. Never under
+/// `MIN_SCOPE_WIDTH`; a const or a static takes the width it is given.
+fn natural_widths(blocks: &[Block], children: &[Vec<usize>], widths: &[f32], measure: Measure) -> Vec<f32> {
+    let (name_advance, small_advance) = measure.title_advance();
+    let mut natural = vec![0.0_f32; blocks.len()];
+    // A block comes before the blocks inside it, so the reverse order is leaves first.
+    for (index, block) in blocks.iter().enumerate().rev() {
+        if block.kind == BlockKind::Statement {
+            continue;
+        }
+        if block.anon {
+            natural[index] = f32::INFINITY;
+            continue;
+        }
+        // The icon and the padding, then the name over the kind, the note and the visibility.
+        let small = block.label.len() + 14;
+        let title = 38.0 + (block.name.chars().count() as f32 * name_advance).max(small as f32 * small_advance);
+        let kids = &children[index];
+        let side_by_side = kids.iter().map(|&kid| if natural[kid].is_finite() { natural[kid] } else { MIN_SCOPE_WIDTH }).sum::<f32>()
+            + CARD_GAP_X * kids.len().saturating_sub(1) as f32;
+        let own = match measure {
+            Measure::Module(_) => 0.0,
+            Measure::Code => {
+                // The lines of the block that are in none of its cards.
+                let mut widest = 0.0_f32;
+                let mut line = block.lead;
+                for &kid in kids {
+                    let kid = &blocks[kid];
+                    widest = (line..kid.lead.min(widths.len())).map(|at| widths[at]).fold(widest, f32::max);
+                    line = line.max(kid.end + 1);
+                }
+                widest = (line..(block.end + 1).min(widths.len())).map(|at| widths[at]).fold(widest, f32::max);
+                // The text starts a little inside its well.
+                widest + CARD_INSET * 2.0
+            }
+        };
+        natural[index] = (title.max(own).max(side_by_side) + CARD_INSET * 2.0).max(MIN_SCOPE_WIDTH);
+    }
+    natural
+}
+
 /// Where the next thing of a card goes while it is filled.
 struct Flow {
     /// The card being filled; the file is the index after the last block.
@@ -325,15 +398,19 @@ struct Flow {
     placed: bool,
     /// Blank lines take no room and end a well: the file and its containers.
     collapse: bool,
+    /// The row of cards being filled: where the next card goes and the
+    /// lowest bottom so far.
+    row: Option<(f32, f32)>,
 }
 
-impl CodePacking<'_> {
+impl Packing<'_> {
     /// Fill a parent in source order. A card has its title on top and its
-    /// wells and children inset; only complete neighboring declarations can
-    /// share a row. Statements are plain rows: they are not cards here.
+    /// wells and children inset. The cards inside it go in rows that wrap,
+    /// each at its own width; a run of the parent's own lines between two of
+    /// them ends the row. Statements are plain rows: they are not cards here.
     fn place(
         &self,
-        layout: &mut CodeLayout,
+        layout: &mut CardLayout,
         parent: usize,
         lines: std::ops::Range<usize>,
         x: std::ops::Range<f32>,
@@ -360,45 +437,35 @@ impl CodePacking<'_> {
             y,
             placed: false,
             collapse: block.is_none_or(|block| block.kind == BlockKind::Type),
+            row: None,
         };
-        let gap = (3.0 / self.file_width).min((inner.end - inner.start) * 0.03);
+        let inner_width = inner.end - inner.start;
+        let gap = (CARD_GAP_X / self.file_width).min(inner_width * 0.03);
         let mut source = lines.start;
         // Do not compete with the owner's first line or duplicate a line
         // touched by two same-line declarations.
-        let children = self.complete_children(parent, lines.clone());
-        let mut next = 0;
-        while let Some(&(child, lead)) = children.get(next) {
-            let block = &self.blocks[child];
+        for (child, lead) in self.complete_children(parent, lines.clone()) {
             self.place_rows(layout, &mut flow, source..lead);
-            if flow.placed {
-                flow.y += CARD_GAP_ROWS;
-            }
-            let end = (block.end + 1).min(lines.end);
-            let half = (inner.start + inner.end) * 0.5;
-            if let Some(&(sibling, sibling_lead)) = children.get(next + 1)
-                && self.can_pair(
-                    lead..end,
-                    sibling_lead..(self.blocks[sibling].end + 1).min(lines.end),
-                    (half - inner.start - gap) * self.file_width - CARD_INSET * 2.0,
-                )
-            {
-                let sibling_end = (self.blocks[sibling].end + 1).min(lines.end);
-                let left_y = self.place(layout, child, lead..end, inner.start..half - gap, flow.y);
-                let right_y = self.place(layout, sibling, sibling_lead..sibling_end, half + gap..inner.end, flow.y);
-                flow.y = left_y.max(right_y);
-                flow.placed = true;
-                // The blank lines between the two, which share the row.
-                self.place_rows(layout, &mut flow, end..sibling_lead);
-                source = sibling_end;
-                next += 2;
-            } else {
-                flow.y = self.place(layout, child, lead..end, inner.clone(), flow.y);
-                flow.placed = true;
-                source = end;
-                next += 1;
-            }
+            let end = (self.blocks[child].end + 1).min(lines.end);
+            let wanted = (self.natural[child] / self.file_width).min(inner_width);
+            // The card goes beside the last one when it fits, else under the row.
+            let at = match flow.row {
+                Some((at, _)) if at + wanted <= inner.end + 1e-4 => at,
+                _ => {
+                    flow.end_row();
+                    if flow.placed {
+                        flow.y += CARD_GAP_ROWS;
+                    }
+                    inner.start
+                }
+            };
+            let bottom = self.place(layout, child, lead..end, at..at + wanted, flow.y);
+            let lowest = flow.row.map_or(bottom, |(_, lowest)| lowest.max(bottom));
+            flow.row = Some((at + wanted + gap, lowest));
+            source = end;
         }
         self.place_rows(layout, &mut flow, source..lines.end);
+        flow.end_row();
         let mut y = flow.y;
         if block.is_some() {
             if !anon {
@@ -413,18 +480,25 @@ impl CodePacking<'_> {
     /// wells they make. Blank lines at either end of the run take no room;
     /// between lines of code they do the same in the file and in a container,
     /// where they also end a well, and keep their row inside a function.
-    fn place_rows(&self, layout: &mut CodeLayout, flow: &mut Flow, lines: std::ops::Range<usize>) {
+    /// A run with a line of code in it goes under the row of cards before it.
+    fn place_rows(&self, layout: &mut CardLayout, flow: &mut Flow, lines: std::ops::Range<usize>) {
         let is_blank = |line: usize| self.blank.get(line).copied().unwrap_or(true);
         let first = lines.clone().find(|&line| !is_blank(line));
         let last = lines.clone().rev().find(|&line| !is_blank(line));
+        if first.is_some() {
+            flow.end_row();
+        }
+        let (line_rows, pad) = (self.measure.line_rows(), WELL_PAD_ROWS * self.measure.line_rows().max(0.5));
         let mut well_top: Option<f32> = None;
         for line in lines {
             let inside = first.is_some_and(|first| line >= first) && last.is_some_and(|last| line <= last);
             if !inside || (flow.collapse && is_blank(line)) {
                 if let Some(top) = well_top.take() {
-                    flow.close_well(layout, top);
+                    flow.close_well(layout, top, pad);
                 }
-                layout.rows[line] = Rect::from_min_max(Pos2::new(flow.x.start, flow.y), Pos2::new(flow.x.end, flow.y));
+                // Under the row of cards being filled, where the next line of code would go.
+                let y = flow.row.map_or(flow.y, |(_, lowest)| lowest);
+                layout.rows[line] = Rect::from_min_max(Pos2::new(flow.x.start, y), Pos2::new(flow.x.end, y));
                 continue;
             }
             if well_top.is_none() {
@@ -432,13 +506,13 @@ impl CodePacking<'_> {
                     flow.y += CARD_GAP_ROWS;
                 }
                 well_top = Some(flow.y);
-                flow.y += WELL_PAD_ROWS;
+                flow.y += pad;
             }
-            layout.rows[line] = Rect::from_min_max(Pos2::new(flow.x.start, flow.y), Pos2::new(flow.x.end, flow.y + 1.0));
-            flow.y += 1.0;
+            layout.rows[line] = Rect::from_min_max(Pos2::new(flow.x.start, flow.y), Pos2::new(flow.x.end, flow.y + line_rows));
+            flow.y += line_rows;
         }
         if let Some(top) = well_top {
-            flow.close_well(layout, top);
+            flow.close_well(layout, top, pad);
         }
     }
 
@@ -463,45 +537,22 @@ impl CodePacking<'_> {
             })
             .collect()
     }
-
-    /// Whether two neighboring cards, given by their lines, fit side by side
-    /// in columns `available` world pixels wide.
-    fn can_pair(&self, a: std::ops::Range<usize>, b: std::ops::Range<usize>, available: f32) -> bool {
-        available >= MIN_CODE_COLUMN
-            && self.blank[a.end.min(b.start)..b.start].iter().all(|&blank| blank)
-            && [a, b].into_iter().all(|lines| self.widths[lines].iter().all(|&width| width + 32.0 <= available))
-    }
 }
 
 impl Flow {
     /// Ends the well that started at `top`, under its last line.
-    fn close_well(&mut self, layout: &mut CodeLayout, top: f32) {
-        self.y += WELL_PAD_ROWS;
+    fn close_well(&mut self, layout: &mut CardLayout, top: f32, pad: f32) {
+        self.y += pad;
         layout.wells[self.owner].push(Rect::from_min_max(Pos2::new(self.x.start, top), Pos2::new(self.x.end, self.y)));
         self.placed = true;
     }
-}
 
-fn arrange_tiles(
-    parent: usize,
-    rect: Rect,
-    children: &[Vec<usize>],
-    heights: &[f32],
-    tiles: &mut [Rect],
-) {
-    let mut y = rect.top() + if parent < tiles.len() { 1.0 } else { 0.50 };
-    let gap = (rect.width() * 0.06).min(0.03);
-    for row in children[parent].chunks(2) {
-        let width = (rect.width() - gap * (row.len() + 1) as f32) / row.len() as f32;
-        let mut x = rect.left() + gap;
-        let h = row.iter().map(|&id| heights[id]).fold(0.0, f32::max);
-        for &i in row {
-            let tile = Rect::from_min_size(Pos2::new(x, y), egui::vec2(width, heights[i]));
-            tiles[i] = tile;
-            arrange_tiles(i, tile, children, heights, tiles);
-            x += width + gap;
+    /// Ends the row of cards being filled: what comes next goes under it.
+    fn end_row(&mut self) {
+        if let Some((_, lowest)) = self.row.take() {
+            self.y = lowest;
+            self.placed = true;
         }
-        y += h + 0.30;
     }
 }
 
@@ -638,12 +689,20 @@ struct CachedFile {
     /// For a type with impls in the file, what its card adds: `+ 2 impls`.
     notes: HashMap<usize, String>,
     lines: usize,
-    tiles: Tiles,
-    code: CodeLayout,
+    /// The Module map: the same packing as `code` with cards as wide as
+    /// their titles and bars for the code.
+    module: CardLayout,
+    code: CardLayout,
     code_metrics: (f32, f32),
 }
 
 impl CachedFile {
+    /// Where the cards are at a level: the Module map, or the Code layout
+    /// for every other.
+    fn layout(&self, mode: CanvasMode) -> &CardLayout {
+        if mode == CanvasMode::Module { &self.module } else { &self.code }
+    }
+
     fn new(node: &FileNode, width: f32, char_width: f32) -> Self {
         // One parse for the blocks and the constructs: it is most of the cost.
         let parsed = parse_tree(&node.path, &node.content);
@@ -670,6 +729,7 @@ impl CachedFile {
                     .map_or(first, |line| line + 1);
             }
         }
+        let code = CardLayout::code(&blocks.0, node, width, char_width);
         Self {
             owners,
             notes,
@@ -677,8 +737,8 @@ impl CachedFile {
             constructs,
             hash: node.content_hash,
             lines: node.code_lines(),
-            tiles: Tiles::new(&blocks.0, node.code_lines()),
-            code: CodeLayout::new(&blocks.0, node, width, char_width),
+            module: CardLayout::module(&blocks.0, node, width, char_width, code.height),
+            code,
             code_metrics: (width, char_width),
             blocks,
         }
@@ -716,11 +776,9 @@ impl SemanticCache {
         if entry.hash != node.content_hash {
             *entry = CachedFile::new(node, width, char_width);
         } else if entry.lines != node.code_lines() || entry.code_metrics != (width, char_width) {
-            if entry.lines != node.code_lines() {
-                entry.lines = node.code_lines();
-                entry.tiles = Tiles::new(&entry.blocks.0, entry.lines);
-            }
-            entry.code = CodeLayout::new(&entry.blocks.0, node, width, char_width);
+            entry.lines = node.code_lines();
+            entry.code = CardLayout::code(&entry.blocks.0, node, width, char_width);
+            entry.module = CardLayout::module(&entry.blocks.0, node, width, char_width, entry.code.height);
             entry.code_metrics = (width, char_width);
         }
     }
@@ -752,7 +810,7 @@ impl SemanticCache {
     pub fn has_blocks(&self, id: u64) -> bool {
         self.0
             .get(&id)
-            .is_some_and(|file| file.tiles.0.iter().any(|rect| rect.is_positive()))
+            .is_some_and(|file| file.code.cards.iter().any(|rect| rect.is_positive()))
     }
 
     pub fn code_rows(&self, id: u64, mode: CanvasMode) -> Option<&[Rect]> {
@@ -775,11 +833,7 @@ impl SemanticCache {
             .blocks
             .0
             .iter()
-            .zip(if area.mode == CanvasMode::Code {
-                &file.code.cards
-            } else {
-                &file.tiles.0
-            })
+            .zip(&file.layout(area.mode).cards)
             .rev()
             .find_map(|(block, tile)| {
                 let rect = area.project_card(*tile)?;
@@ -802,7 +856,7 @@ impl SemanticCache {
     /// Module, whichever `area` is at.
     pub fn card_starting_at(&self, id: u64, line: usize, area: &CardArea) -> Option<Rect> {
         let file = self.0.get(&id)?;
-        let positions = if area.mode == CanvasMode::Module { &file.tiles.0 } else { &file.code.cards };
+        let positions = &file.layout(area.mode).cards;
         file.blocks
             .0
             .iter()
@@ -819,10 +873,10 @@ impl SemanticCache {
         file.blocks
             .0
             .iter()
-            .zip(&file.tiles.0)
+            .zip(&file.module.cards)
             .rev()
             .filter(|(block, _)| (block.lead..=block.end).contains(&line))
-            .find_map(|(_, tile)| area.tile(*tile))
+            .find_map(|(_, tile)| area.project_card(*tile))
     }
 
     pub fn paint(
@@ -837,28 +891,22 @@ impl SemanticCache {
         let Some(file) = self.0.get(&id) else {
             return;
         };
-        let positions = if area.mode == CanvasMode::Module {
-            &file.tiles.0
-        } else {
-            &file.code.cards
-        };
+        let layout = file.layout(area.mode);
+        let positions = &layout.cards;
         // The card under the pointer is the innermost one that holds it.
         let hovered = pointer.and_then(|at| {
             file.blocks.0.iter().zip(positions).rposition(|(block, tile)| {
                 block.kind != BlockKind::Statement && area.project_card(*tile).is_some_and(|rect| rect.contains(at))
             })
         });
-        let code = area.mode == CanvasMode::Code;
         // The lines of the file that are in no card: its own wells.
-        if code {
-            let neutral = scope_palette(Hue::File);
-            for well in file.code.wells.last().into_iter().flatten() {
-                paint_well(painter, area.code_rect(*well), neutral);
-            }
+        let neutral = scope_palette(Hue::File);
+        for well in layout.wells.last().into_iter().flatten() {
+            paint_well(painter, area.code_rect(*well), neutral);
         }
         for (index, (block, tile)) in file.blocks.0.iter().zip(positions).enumerate() {
             let construct = file.owners.get(index).copied().flatten().and_then(|at| file.constructs.get(at));
-            let wells: &[Rect] = if code { file.code.wells.get(index).map_or(&[], Vec::as_slice) } else { &[] };
+            let wells: &[Rect] = layout.wells.get(index).map_or(&[], Vec::as_slice);
             let rect = area.project_card(*tile);
             let Some(rect) = rect else {
                 continue;
@@ -868,11 +916,7 @@ impl SemanticCache {
                     .iter()
                     .any(|s| s.node_id == id && s.name_span == span)
             });
-            let header_height = if area.mode == CanvasMode::Module {
-                area.module_rect().height() / file.tiles.1
-            } else {
-                area.line_h * TITLE_ROWS
-            };
+            let header_height = area.line_h * TITLE_ROWS;
             // With a card selected, a card that holds none of the lines the
             // selection and its wires are on is not part of what is read.
             let card = block.kind != BlockKind::Statement;
@@ -903,34 +947,9 @@ pub struct CardArea {
 }
 
 impl CardArea {
-    fn module_rect(&self) -> Rect {
-        Rect::from_min_max(
-            Pos2::new(self.file.left(), self.first_line_y - 12.0 * self.zoom),
-            Pos2::new(
-                self.file.right(),
-                self.first_line_y + self.line_h * self.body_rows,
-            ),
-        )
-    }
-
-    fn tile(&self, normalized: Rect) -> Option<Rect> {
-        if !normalized.is_positive() {
-            return None;
-        }
-        let rect = self.module_rect();
-        let at = |p: Pos2| {
-            Pos2::new(
-                rect.left() + p.x * rect.width(),
-                rect.top() + p.y * rect.height(),
-            )
-        };
-        Some(Rect::from_min_max(at(normalized.min), at(normalized.max)))
-    }
-
+    /// A card of the layout on the screen, a pixel inside its rows so two
+    /// cards one under the other do not touch.
     fn project_card(&self, rect: Rect) -> Option<Rect> {
-        if self.mode == CanvasMode::Module {
-            return self.tile(rect);
-        }
         if !rect.is_positive() {
             return None;
         }
@@ -1095,7 +1114,7 @@ fn paint_card(
         return;
     }
     let outline = egui::Stroke::new(outline_width, if state.hovered { palette.color } else { palette.border });
-    if code && block.anon {
+    if block.anon {
         // A const or a static is a well of code without a title.
         paint_well(painter, rect, scope_palette(Hue::File));
         if state.hovered {
@@ -1161,7 +1180,8 @@ fn paint_card(
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockKind, CanvasMode, CodeLayout, ConstructKind, FileBlocks, SemanticCache, TITLE_ROWS, Tiles, WELL_PAD_ROWS, link_blocks};
+    use super::{BlockKind, CanvasMode, CardLayout, ConstructKind, FileBlocks, SemanticCache, TITLE_ROWS, WELL_PAD_ROWS, link_blocks};
+    use crate::ui::tokens::MIN_SCOPE_WIDTH;
     use std::path::Path;
 
     fn rust_node(source: &str) -> crate::nodes::file_node::FileNode {
@@ -1198,7 +1218,7 @@ mod tests {
     fn a_card_has_a_title_above_its_first_line_and_holds_the_cards_inside_it() {
         let node = rust_node("impl Counter {\n    fn count(&self) -> usize {\n        let n = 1;\n        n\n    }\n}\n");
         let blocks = FileBlocks::parse(&node.path, &node.content);
-        let layout = CodeLayout::new(&blocks.0, &node, 700.0, 7.0);
+        let layout = CardLayout::code(&blocks.0, &node, 700.0, 7.0);
         let (outer, inner) = (layout.cards[0], layout.cards[1]);
         // The title is the room between the top of a card and its first
         // well, and a row is a little inside its well.
@@ -1219,12 +1239,12 @@ mod tests {
         let node = rust_node("fn count() -> usize {\n    let n = 1;\n    if n > 0 {\n        return n;\n    }\n    0\n}\n");
         let blocks = FileBlocks::parse(&node.path, &node.content);
         assert!(blocks.0.iter().any(|block| block.kind == BlockKind::Statement));
-        let layout = CodeLayout::new(&blocks.0, &node, 700.0, 7.0);
-        let tiles = Tiles::new(&blocks.0, node.line_count);
+        let layout = CardLayout::code(&blocks.0, &node, 700.0, 7.0);
+        let module = CardLayout::module(&blocks.0, &node, 700.0, 7.0, layout.height);
         for (index, block) in blocks.0.iter().enumerate() {
             let is_card = block.kind != BlockKind::Statement;
             assert_eq!(layout.cards[index].is_positive(), is_card, "{} at Code", block.label);
-            assert_eq!(tiles.0[index].is_positive(), is_card, "{} at Module", block.label);
+            assert_eq!(module.cards[index].is_positive(), is_card, "{} at Module", block.label);
         }
         // Its lines are as wide as the function's other rows.
         assert_eq!(layout.rows[1].left(), layout.rows[0].left());
@@ -1260,8 +1280,8 @@ mod tests {
             egui::Pos2::ZERO,
         );
         let blocks = FileBlocks::parse(&node.path, &node.content);
-        let wide = CodeLayout::new(&blocks.0, &node, 700.0, 7.0);
-        let narrow = CodeLayout::new(&blocks.0, &node, 400.0, 7.0);
+        let wide = CardLayout::code(&blocks.0, &node, 700.0, 7.0);
+        let narrow = CardLayout::code(&blocks.0, &node, 400.0, 7.0);
         assert_eq!(wide.rows.len(), node.line_count);
         // Every line has a row; the blank line between the two methods has no height.
         assert!(wide.rows.iter().enumerate().all(|(line, row)| row.is_positive() == (line != 4)), "{:?}", wide.rows);
@@ -1282,6 +1302,20 @@ mod tests {
         let mut cache = SemanticCache::default();
         cache.prepare(&node, width, 7.0);
         (cache, node)
+    }
+
+    #[test]
+    fn a_long_file_cut_short_has_cards_only_for_the_lines_it_shows() {
+        let source = "class Counter {\n  read() {}\n  reset() {}\n}\nfunction after() {}\n";
+        let mut node = crate::nodes::file_node::FileNode::new(1, "example.ts".into(), source.into(), egui::Pos2::ZERO);
+        let blocks = FileBlocks::parse(&node.path, &node.content);
+        let all = CardLayout::code(&blocks.0, &node, 700.0, 7.0);
+        assert!(all.cards.iter().all(|card| card.is_positive()));
+        (node.collapsed, node.shown_lines) = (true, 2);
+        for layout in [CardLayout::code(&blocks.0, &node, 700.0, 7.0), CardLayout::module(&blocks.0, &node, 700.0, 7.0, all.height)] {
+            assert!(layout.cards[1].is_positive(), "`read` is on a line that is shown");
+            assert!(!layout.cards[2].is_positive() && !layout.cards[3].is_positive());
+        }
     }
 
     #[test]
@@ -1448,19 +1482,76 @@ mod tests {
     }
 
     #[test]
-    fn module_tiles_pack_siblings_inside_the_parent_and_hide_truncated_source() {
-        let source = "class Counter {\n  read() {}\n  reset() {}\n}\nfunction after() {}\n";
-        let blocks = FileBlocks::parse(Path::new("example.ts"), source);
-        let tiles = Tiles::new(&blocks.0, 5);
-        let [class, read, reset, after] = tiles.0[..] else {
-            panic!("expected four declaration cards");
+    fn cards_flow_in_rows_at_their_own_width_and_wrap() {
+        let source = "fn a() {}\n\nfn b() {}\n\nfn c() {}\n\nfn d() {}\n\nfn long() { let text = \"a line that is a good deal wider than the least width of a card\"; }\n";
+        let node = rust_node(source);
+        let blocks = FileBlocks::parse(&node.path, &node.content);
+        let layout = CardLayout::code(&blocks.0, &node, 800.0, 7.0);
+        let cards: Vec<_> = blocks.0.iter().zip(&layout.cards).filter(|(block, _)| block.label == "function").map(|(_, card)| *card).collect();
+        let [a, b, c, d, long] = cards[..] else { panic!("five functions: {cards:?}") };
+        // Three short functions fit side by side at the least width; the fourth wraps under the first.
+        let least = MIN_SCOPE_WIDTH / 800.0;
+        for card in [a, b, c, d] {
+            assert!((card.width() - least).abs() < 1e-4, "a short card is not stretched: {card:?}");
+        }
+        assert!(a.right() < b.left() && b.right() < c.left(), "{a:?} {b:?} {c:?}");
+        assert_eq!((a.top(), b.top()), (b.top(), c.top()), "a row is aligned at the top");
+        assert!(d.top() >= a.bottom() && d.left() == a.left(), "the fourth wraps: {d:?}");
+        // A card with a long line is as wide as its code, and goes on a row of its own.
+        assert!(long.width() > least * 2.0 && long.top() >= d.bottom(), "{long:?}");
+        assert!(long.right() <= 1.0);
+    }
+
+    #[test]
+    fn a_card_is_never_wider_than_its_parent() {
+        let wide = "x".repeat(300);
+        let source = format!("impl S {{\n    fn f(&self) {{\n        let a = \"{wide}\";\n    }}\n\n    fn g(&self) {{}}\n}}\n");
+        let node = rust_node(&source);
+        let blocks = FileBlocks::parse(&node.path, &node.content);
+        for width in [400.0, 700.0, 1200.0] {
+            let layout = CardLayout::code(&blocks.0, &node, width, 7.0);
+            let at = |name: &str| layout.cards[blocks.0.iter().position(|block| block.name == name).unwrap()];
+            let (outer, f, g) = (layout.cards[0], at("f"), at("g"));
+            assert!(outer.left() >= 0.0 && outer.right() <= 1.0, "{width}: the impl is inside the file");
+            for inner in [f, g] {
+                assert!(outer.contains_rect(inner), "{width}: {outer:?} holds {inner:?}");
+                assert!(inner.left() > outer.left() && inner.right() < outer.right(), "{width}: inset");
+            }
+            // `f` takes all the width its parent has; `g` goes under it at its own.
+            assert!(g.top() >= f.bottom() && g.width() < f.width());
+        }
+    }
+
+    #[test]
+    fn module_cards_use_the_same_packing_without_code_widths() {
+        // Two methods too wide to share a row at Code.
+        let body = "let total = first_argument + second_argument + third_argument + fourth_argument;";
+        let source = format!("impl S {{\n    fn read(&self) {{\n        {body}\n        {body}\n    }}\n\n    fn reset(&self) {{\n        {body}\n    }}\n}}\n\nfn after() {{}}\n");
+        let node = rust_node(&source);
+        let blocks = FileBlocks::parse(&node.path, &node.content);
+        let code = CardLayout::code(&blocks.0, &node, 700.0, 7.0);
+        let module = CardLayout::module(&blocks.0, &node, 700.0, 7.0, code.height);
+        let cards = |layout: &CardLayout| {
+            let at = |name: &str| layout.cards[blocks.0.iter().position(|block| block.name == name).unwrap()];
+            (layout.cards[0], at("read"), at("reset"), at("after"))
         };
-        assert!(class.contains_rect(read) && class.contains_rect(reset));
-        assert!(read.right() < reset.left() && read.top() == reset.top());
-        assert!(!class.intersects(after));
-        let short = Tiles::new(&blocks.0, 2);
-        assert!(short.0[1].is_positive());
-        assert!(!short.0[2].is_positive() && !short.0[3].is_positive());
+        let (_, read, reset, _) = cards(&code);
+        assert!(reset.top() >= read.bottom(), "at Code the two methods are one under the other");
+        let (outer, read, reset, after) = cards(&module);
+        // At Module a card is as wide as its title: the two share a row inside the impl.
+        assert!(outer.contains_rect(read) && outer.contains_rect(reset));
+        assert!(read.right() < reset.left() && read.top() == reset.top(), "{read:?} {reset:?}");
+        assert!((read.width() - MIN_SCOPE_WIDTH / 700.0).abs() < 1e-4);
+        assert!(!outer.intersects(after));
+        // The bar of a card says how long its code is: two lines against one.
+        let bar = |name: &str| module.wells[blocks.0.iter().position(|block| block.name == name).unwrap()][0].height();
+        assert!(bar("read") > bar("reset"), "{} {}", bar("read"), bar("reset"));
+        // The map is never taller than the Code layout, whose box it is drawn in.
+        assert!(module.height <= code.height, "{} {}", module.height, code.height);
+        // A header bar and a footer bar for the impl, with its cards between.
+        let wells = &module.wells[0];
+        assert_eq!(wells.len(), 2);
+        assert!(wells[0].bottom() <= read.top() && read.bottom() <= wells[1].top());
     }
 
     /// Every tile the semantic canvas draws for a declaration has a construct

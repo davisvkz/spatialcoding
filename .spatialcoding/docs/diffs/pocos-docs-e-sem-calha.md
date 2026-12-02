@@ -13,30 +13,29 @@ A block keeps `start`, the declaration line it is known by, and gains
 construct in
 [CachedFile::new](spatialcoding://construct?path=src%2Fcanvas%2Fsemantic.rs%3A%3ACachedFile%3A%3Anew)
 and stopped at a blank line.
-[complete_children](spatialcoding://construct?path=src%2Fcanvas%2Fsemantic.rs%3A%3ACodePacking%3A%3Acomplete_children)
+[complete_children](spatialcoding://construct?path=src%2Fcanvas%2Fsemantic.rs%3A%3APacking%3A%3Acomplete_children)
 hands each child its lead, so the lines above the declaration are placed
 inside the card.
 
 - `src/canvas/semantic.rs::Block`
 - `src/canvas/semantic.rs::impl CachedFile::new()`
-- `src/canvas/semantic.rs::impl CodePacking<'_>::complete_children()`
+- `src/canvas/semantic.rs::impl Packing<'_>::complete_children()`
 - `src/canvas/semantic.rs::impl SemanticCache::tile_for_line()`
 
 ## Wells and blank lines
 
-[place](spatialcoding://construct?path=src%2Fcanvas%2Fsemantic.rs%3A%3ACodePacking%3A%3Aplace)
+[place](spatialcoding://construct?path=src%2Fcanvas%2Fsemantic.rs%3A%3APacking%3A%3Aplace)
 fills a card through a `Flow`, and
-[place_rows](spatialcoding://construct?path=src%2Fcanvas%2Fsemantic.rs%3A%3ACodePacking%3A%3Aplace_rows)
+[place_rows](spatialcoding://construct?path=src%2Fcanvas%2Fsemantic.rs%3A%3APacking%3A%3Aplace_rows)
 gives a run of the card's own lines their rows and records the well they
 make. A blank line of the file or of a container gets a row of no height
 and ends the well; inside a function it keeps its row. A const or a static
 (`anon`) gets no title rows: its card is its well.
 
-- `src/canvas/semantic.rs::CodeLayout`
+- `src/canvas/semantic.rs::CardLayout`
 - `src/canvas/semantic.rs::Flow`
-- `src/canvas/semantic.rs::impl CodePacking<'_>::place()`
-- `src/canvas/semantic.rs::impl CodePacking<'_>::place_rows()`
-- `src/canvas/semantic.rs::impl CodePacking<'_>::can_pair()`
+- `src/canvas/semantic.rs::impl Packing<'_>::place()`
+- `src/canvas/semantic.rs::impl Packing<'_>::place_rows()`
 - `src/canvas/semantic.rs::impl Flow::close_well()`
 - `src/canvas/semantic.rs::impl SemanticCache::extra_rows()`
 

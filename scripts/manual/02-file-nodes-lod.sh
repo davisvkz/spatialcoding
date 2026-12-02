@@ -25,12 +25,15 @@ checklist "02 · Nós de arquivo e LOD" \
   "Pressionar G e depois Shift+G (também na paleta: viewport:detailMore / detailLess)|G vai ao nível com mais detalhe e Shift+G ao com menos; em Classic, G só liga os níveis no nível do zoom atual" \
   "Em Architecture, olhar uma pasta|a pasta é um cartão com o nome no topo e, dentro, um retângulo por arquivo na posição dele, com o nome cortado em 10 caracteres + …" \
   "Em Package, olhar um arquivo Rust|abaixo do nome há um retângulo por construto de topo (struct, impl, função, trait) na cor do tipo, tão alto quanto as linhas que cobre; imports e constantes são faixas finas" \
-  "Em Module, olhar uma struct com impl|cada cartão mostra ícone, nome, o tipo em maiúsculas pequenas (STRUCT, METHOD…) e PUBLIC ou CRATE PUBLIC quando houver; métodos irmãos aparecem lado a lado" \
+  "Em Module, olhar uma struct com impl|cada cartão mostra ícone, nome, o tipo em maiúsculas pequenas (STRUCT, METHOD…) e PUBLIC ou CRATE PUBLIC quando houver; cada cartão tem a largura do seu título (240 px do desenho no mínimo) e os irmãos seguem em linhas que quebram, alinhados pelo topo" \
+  "Em Module, comparar um método curto e um longo|sob o título há uma barra escura tão alta quanto o código do cartão; a struct, o impl e o trait têm uma barra de cabeçalho em cima e uma de rodapé embaixo, com os cartões no meio" \
   "Comparar o mesmo construto em Package, Module e Code|a cor do tipo é a mesma nos três; Code mostra as linhas originais do arquivo" \
   "Em Module ou Code, parar o mouse ~0,4 s sobre um método|aparece uma barra acima do cartão com Explore, Callers e Dependencies; ela some ao tirar o mouse e continua ao ir até ela" \
   "Na barra do método, clicar em Callers e depois em Dependencies|o método fica selecionado e a bandeja Trace abre embaixo do canvas lendo quem o usa e depois o que ele usa; Explore também abre a bandeja, sem mudar o zoom (veja 17-trace-tray.sh)" \
   "Em Module, seguir uma referência (clicar num link do painel LSP ou do Trace)|o canvas vai ao nível Code, com zoom 100%, e leva ao cartão certo" \
   "Em Code, abrir um arquivo com dois métodos curtos na mesma classe ou impl|os dois corpos aparecem dentro de cartões irmãos; não há números de linha nem linha em branco entre os cartões" \
+  "Em Code, olhar um impl com métodos curtos e um método de linhas longas|os curtos ficam lado a lado, cada um na largura do seu código (não esticados até a metade do impl); o longo ocupa uma linha só para ele e nunca passa da borda do impl" \
+  "Alternar entre Module e Code no mesmo arquivo|a caixa do arquivo não muda de lugar nem de tamanho; no Module o mapa pode terminar antes do fim da caixa" \
   "Em Code, afastar o zoom abaixo de 30%|cada linha vira barras coloridas dentro do seu cartão (não em cima dos títulos nem fora dos cartões)" \
   "Ligar e desligar Semantic blocks olhando o fundo e a borda dos arquivos|nos níveis o fundo é cinza-escuro e o arquivo é um cartão de cantos arredondados; ao desligar volta o visual do modo clássico, sem mexer na câmera; barra, trilhos e painéis não mudam" \
   "Painel File nodes → passar o mouse nos ícones de Actions sem seleção|ações que dependem de seleção ou de Git ficam cinza com tooltip explicando o motivo" \
