@@ -1112,7 +1112,7 @@ fn paint_card(
     }
     .with_note(note);
     // The largest size that fits the header, or none when that cannot be read.
-    let name_size = (if code { 12.5 } else { 11.0 } * area.zoom).max(MIN_LABEL_PX);
+    let name_size = geometry.scope_title_px(area.zoom, MIN_LABEL_PX);
     let readable = header.height() >= name_size * 1.15;
     if block.kind == BlockKind::Statement {
         // A statement is a light tint of the Module map, not a card.

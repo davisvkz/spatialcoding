@@ -1474,7 +1474,8 @@ impl SpatialCodingApp {
             if cards && names.show_names && header_rect.height() >= MIN_LABEL_PX + 2.0 {
                 let header = painter.with_clip_rect(header_rect.intersect(painter.clip_rect()));
                 header.rect_filled(header_rect, 0.0, scope_palette(Hue::File).well);
-                crate::canvas::card_style::paint_file_header(&header, header_rect, (12.0 * zoom).max(MIN_LABEL_PX), zoom, node.file_name());
+                let title = crate::ui::tokens::LevelGeometry::for_mode(mode).file_title_px(zoom, MIN_LABEL_PX);
+                crate::canvas::card_style::paint_file_header(&header, header_rect, title, zoom, node.file_name());
             }
 
             if node.content.is_empty() {
@@ -1757,7 +1758,7 @@ impl SpatialCodingApp {
     /// (icon, name, `file`) and, at Package, its ghosts under it.
     fn draw_semantic_file_card(&self, painter: &egui::Painter, node: &crate::nodes::file_node::FileNode, rect: egui::Rect, border: egui::Color32, zoom: f32) {
         painter.rect_filled(rect, 2.0, self.state.look().node_bg);
-        let label_size = (13.0 * zoom).clamp(MIN_LABEL_PX, 14.0);
+        let label_size = crate::ui::tokens::LevelGeometry::for_mode(self.state.canvas_mode()).file_title_px(zoom, MIN_LABEL_PX).min(14.0);
         let header = egui::Rect::from_min_size(rect.left_top(), egui::vec2(rect.width(), label_size * 1.4 + 6.0 * zoom));
         let titled = rect.height() >= header.height();
         if titled {

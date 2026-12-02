@@ -194,17 +194,23 @@ pub struct LevelGeometry {
     pub diff_dot: f32,
     /// Padding between a card's border and its body.
     pub inset: f32,
+    /// The name in the title of a scope card (the design's Module card
+    /// names its scope at 30 px beside a 48 px icon; the directory titles of
+    /// Package and Architecture are 84 and 168 px).
+    pub scope_title: f32,
+    /// The name in the title of a file.
+    pub file_title: f32,
 }
 
 impl LevelGeometry {
     pub const CODE: Self =
-        Self { scale: 1.0, scope_border: 1.0, stripe: 4.0, field_stripe: 6.0, diff_dot: 10.0, inset: 8.0 };
+        Self { scale: 1.0, scope_border: 1.0, stripe: 4.0, field_stripe: 6.0, diff_dot: 10.0, inset: 8.0, scope_title: 12.5, file_title: 12.0 };
     pub const MODULE: Self =
-        Self { scale: 0.3, scope_border: 4.0, stripe: 12.0, field_stripe: 14.0, diff_dot: 28.0, inset: 8.0 };
+        Self { scale: 0.3, scope_border: 4.0, stripe: 12.0, field_stripe: 14.0, diff_dot: 28.0, inset: 8.0, scope_title: 30.0, file_title: 36.0 };
     pub const PACKAGE: Self =
-        Self { scale: 0.15, scope_border: 8.0, stripe: 16.0, field_stripe: 18.0, diff_dot: 56.0, inset: 8.0 };
+        Self { scale: 0.15, scope_border: 8.0, stripe: 16.0, field_stripe: 18.0, diff_dot: 56.0, inset: 8.0, scope_title: 84.0, file_title: 64.0 };
     pub const ARCHITECTURE: Self =
-        Self { scale: 0.07, scope_border: 8.0, stripe: 16.0, field_stripe: 18.0, diff_dot: 112.0, inset: 8.0 };
+        Self { scale: 0.07, scope_border: 8.0, stripe: 16.0, field_stripe: 18.0, diff_dot: 112.0, inset: 8.0, scope_title: 168.0, file_title: 84.0 };
 
     /// The geometry of a canvas mode; `Classic` draws like `Code`.
     pub fn for_mode(mode: CanvasMode) -> Self {
@@ -220,6 +226,18 @@ impl LevelGeometry {
     /// the value times the level's scale (1 at Code) times the camera zoom.
     pub fn px(self, world: f32, zoom: f32) -> f32 {
         world * self.scale * zoom
+    }
+
+    /// The size of a scope card's name on the screen at `zoom`, never under
+    /// `floor`: the low-detail titles are large in the design and small on
+    /// the map, so they stay readable.
+    pub fn scope_title_px(self, zoom: f32, floor: f32) -> f32 {
+        self.px(self.scope_title, zoom).max(floor)
+    }
+
+    /// The size of a file's name on the screen at `zoom`, never under `floor`.
+    pub fn file_title_px(self, zoom: f32, floor: f32) -> f32 {
+        self.px(self.file_title, zoom).max(floor)
     }
 }
 
@@ -244,6 +262,25 @@ mod tests {
 
     fn hex(color: Color32) -> String {
         format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b())
+    }
+
+    #[test]
+    fn title_sizes_are_the_designs_times_the_level_scale_with_a_floor() {
+        let world = |mode: CanvasMode| {
+            let g = LevelGeometry::for_mode(mode);
+            (g.px(g.scope_title, 1.0), g.px(g.file_title, 1.0))
+        };
+        let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        assert!(close(world(CanvasMode::Code), (12.5, 12.0)));
+        assert!(close(world(CanvasMode::Module), (9.0, 10.8)), "30 and 36 at 0.3");
+        assert!(close(world(CanvasMode::Package), (12.6, 9.6)), "84 and 64 at 0.15");
+        assert!(close(world(CanvasMode::Architecture), (11.76, 5.88)), "168 and 84 at 0.07");
+        // Drawn small, a title stops at the floor.
+        let module = LevelGeometry::MODULE;
+        assert_eq!(module.scope_title_px(0.3, 9.0), 9.0);
+        assert_eq!(module.file_title_px(0.65, 9.0), 9.0);
+        assert!((module.file_title_px(1.0, 9.0) - 10.8).abs() < 1e-3);
+        assert!((LevelGeometry::CODE.scope_title_px(0.9, 9.0) - 11.25).abs() < 1e-3);
     }
 
     #[test]

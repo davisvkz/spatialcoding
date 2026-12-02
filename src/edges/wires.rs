@@ -35,9 +35,10 @@ pub const STUB_FRACTION: f32 = 0.2375;
 const CROSSING_SAMPLES: usize = 24;
 /// A wire longer than this many times the canvas width is a bridge.
 pub const LONG_WIRE_WIDTHS: f32 = 1.5;
-/// Stroke width in screen pixels, and when there are very many wires.
-pub const STROKE_PX: f32 = 2.0;
-pub const DENSE_STROKE_PX: f32 = 1.5;
+/// Stroke width in screen pixels, and when there are very many wires: the
+/// design's `--wire-shaft-width`, kept in the tokens.
+pub const STROKE_PX: f32 = crate::ui::tokens::WIRE_WIDTH;
+pub const DENSE_STROKE_PX: f32 = crate::ui::tokens::WIRE_WIDTH_DENSE;
 pub const DENSE_WIRES: usize = 1000;
 /// The widest a wire gets, however many edges it stands for.
 pub const MAX_STROKE_PX: f32 = 5.0;
@@ -50,6 +51,13 @@ pub const ARROW_BACK_PX: f32 = 5.0;
 pub const ARROW_OUT_PX: f32 = 4.0;
 /// Distance between the flow marks of a wire being read.
 pub const FLOW_SPACING_PX: f32 = 30.0;
+/// A flow mark: the length of each arm and its angle from the wire.
+pub const FLOW_ARM_PX: f32 = 10.0;
+pub const FLOW_ANGLE_DEG: f32 = 40.0;
+/// The hidden middle of a bridge shows as the pointer nears it: this
+/// opaque with the pointer on it, nothing from this far away.
+pub const BRIDGE_MIDDLE_ALPHA: f32 = 0.29;
+pub const BRIDGE_REVEAL_PX: f32 = 60.0;
 /// How much further out each next loop from the same end goes.
 pub const LANE_PX: f32 = 8.0;
 
@@ -121,6 +129,26 @@ pub fn arrow_head(from: Pos2, tip: Pos2, scale: f32) -> Option<[Pos2; 3]> {
     let across = Vec2::new(-along.y, along.x);
     let back = tip - along * ARROW_BACK_PX * scale;
     Some([back + across * ARROW_OUT_PX * scale, tip, back - across * ARROW_OUT_PX * scale])
+}
+
+/// A flow mark at `at` on a wire going `way`: an open chevron whose two arms
+/// are [`FLOW_ARM_PX`] long and open [`FLOW_ANGLE_DEG`] from the wire.
+pub fn flow_chevron(at: Pos2, way: Vec2) -> Option<[Pos2; 3]> {
+    if way.length() < 1e-3 {
+        return None;
+    }
+    let along = way.normalized();
+    let across = Vec2::new(-along.y, along.x);
+    let (sin, cos) = FLOW_ANGLE_DEG.to_radians().sin_cos();
+    let back = at - along * FLOW_ARM_PX * cos;
+    Some([back + across * FLOW_ARM_PX * sin, at, back - across * FLOW_ARM_PX * sin])
+}
+
+/// How opaque the middle of a bridge is with the pointer `distance` pixels
+/// from it: [`BRIDGE_MIDDLE_ALPHA`] on it, fading to nothing at
+/// [`BRIDGE_REVEAL_PX`].
+pub fn bridge_middle_alpha(distance: f32) -> f32 {
+    BRIDGE_MIDDLE_ALPHA * (1.0 - distance / BRIDGE_REVEAL_PX).clamp(0.0, 1.0)
 }
 
 /// Where the flow marks of a direct wire go, and which way each points: one
@@ -466,6 +494,39 @@ mod tests {
         assert_eq!((upper.x, lower.x), (95.0, 95.0));
         assert_eq!((upper.y - lower.y).abs(), 2.0 * ARROW_OUT_PX);
         assert!(arrow_head(p(5.0, 5.0), p(5.0, 5.0), 1.0).is_none(), "no direction, no head");
+    }
+
+    #[test]
+    fn a_flow_chevron_has_ten_pixel_arms_at_forty_degrees() {
+        let [upper, tip, lower] = flow_chevron(p(50.0, 20.0), Vec2::new(3.0, 0.0)).unwrap();
+        assert_eq!(tip, p(50.0, 20.0));
+        for arm in [upper, lower] {
+            assert!(((arm - tip).length() - FLOW_ARM_PX).abs() < 1e-3);
+            let angle = ((tip.x - arm.x) / FLOW_ARM_PX).acos().to_degrees();
+            assert!((angle - FLOW_ANGLE_DEG).abs() < 1e-2, "{angle}");
+        }
+        assert!(upper.y > tip.y && lower.y < tip.y && upper.x == lower.x, "one arm on each side, behind the tip");
+        // It points where the wire goes, whatever that is.
+        let [_, tip, _] = flow_chevron(p(0.0, 0.0), Vec2::new(0.0, -1.0)).unwrap();
+        let [upper, _, lower] = flow_chevron(p(0.0, 0.0), Vec2::new(0.0, -1.0)).unwrap();
+        assert!(upper.y > tip.y && lower.y > tip.y, "behind a tip that points up");
+        assert!(flow_chevron(p(0.0, 0.0), Vec2::ZERO).is_none());
+    }
+
+    #[test]
+    fn the_middle_of_a_bridge_fades_in_as_the_pointer_nears_it() {
+        assert_eq!(bridge_middle_alpha(0.0), BRIDGE_MIDDLE_ALPHA);
+        assert_eq!(bridge_middle_alpha(BRIDGE_REVEAL_PX), 0.0);
+        assert_eq!(bridge_middle_alpha(500.0), 0.0);
+        assert!((bridge_middle_alpha(30.0) - BRIDGE_MIDDLE_ALPHA * 0.5).abs() < 1e-4);
+        assert!(bridge_middle_alpha(10.0) > bridge_middle_alpha(40.0));
+    }
+
+    #[test]
+    fn the_wire_widths_are_the_design_tokens() {
+        assert_eq!((STROKE_PX, DENSE_STROKE_PX), (crate::ui::tokens::WIRE_WIDTH, crate::ui::tokens::WIRE_WIDTH_DENSE));
+        assert_eq!(stroke_px(10), 2.0);
+        assert_eq!(stroke_px(DENSE_WIRES + 1), 1.5);
     }
 
     #[test]

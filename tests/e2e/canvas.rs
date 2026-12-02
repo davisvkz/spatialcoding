@@ -2849,3 +2849,50 @@ fn classic_bars_are_two_world_pixels_shorter_than_the_line() {
         }
     }
 }
+
+#[test]
+fn the_middle_of_a_bridge_shows_as_the_pointer_nears_it() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+    use spatialcoding::edges::wires::{BRIDGE_MIDDLE_ALPHA, DENSE_STROKE_PX};
+
+    let fx = fixture();
+    let (mut app, ..) = two_files_at(&fx, CanvasMode::Module, 0.6, 6000.0, true);
+    let canvas = app.app_state().canvas_rect;
+    // The dashes of the hidden middle: short segments at the dense width, with their opacity.
+    let dashes = |app: &App| -> Vec<u8> {
+        frame_shapes(app)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::LineSegment { points, stroke } if stroke.width == DENSE_STROKE_PX && (points[1] - points[0]).length() < 8.0 => Some(stroke.color.a()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(dashes(&app).is_empty(), "with the pointer away only the two ends are drawn");
+    // Where the first end stops and the hidden middle starts.
+    // The first end is the stub that leaves the importer, on the left; bring
+    // the point where it stops to the middle of the canvas.
+    let first_end = |app: &App| {
+        let (curves, _) = drawn_wires(app);
+        curves.iter().map(|(points, _, _)| *points).min_by(|a, b| a[0].x.total_cmp(&b[0].x)).expect("a stub")[3]
+    };
+    let world = app.app_state().viewport.screen_to_world(first_end(&app));
+    app.show_at(world, canvas.center());
+    let start = first_end(&app);
+    assert!((start - canvas.center()).length() < 2.0, "{start:?}");
+    assert!(dashes(&app).is_empty());
+    let whole = (255.0 * BRIDGE_MIDDLE_ALPHA).round() as u8;
+
+    // 30 px beside it: half way in.
+    move_pointer(&mut app, start + Vec2::new(0.0, 30.0));
+    let near = dashes(&app);
+    assert!(!near.is_empty(), "the middle shows");
+    assert!(near.iter().all(|alpha| (*alpha as i32 - whole as i32 / 2).abs() <= 6), "about half of {whole}: {near:?}");
+    // On the end itself the wire is pointed at and its middle is whole.
+    move_pointer(&mut app, start);
+    let on = dashes(&app);
+    assert!(!on.is_empty() && on.iter().all(|alpha| (*alpha as i32 - whole as i32).abs() <= 2), "{on:?}");
+    // 100 px away it is gone again.
+    move_pointer(&mut app, start + Vec2::new(0.0, 100.0));
+    assert!(dashes(&app).is_empty());
+}

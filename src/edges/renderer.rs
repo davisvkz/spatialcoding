@@ -688,6 +688,24 @@ fn paint_wires(
         if let Some(head) = wires::arrow_head(arrow_from, wire.tgt, (width / wires::STROKE_PX).max(1.0)) {
             painter.add(egui::Shape::line(head.to_vec(), Stroke::new(width.min(3.0), head_color)));
         }
+        // The hidden middle of a bridge shows, dashed, as the pointer nears
+        // it, and whole while the pointer is on one of its ends.
+        if kind == WireKind::Bridge {
+            let middle = wires::split_cubic(curve, wires::STUB_FRACTION, 1.0 - wires::STUB_FRACTION);
+            let alpha = if pointed {
+                wires::BRIDGE_MIDDLE_ALPHA
+            } else {
+                context
+                    .pointer
+                    .filter(|at| clip.contains(*at))
+                    .map_or(0.0, |at| wires::bridge_middle_alpha(wires::distance_to_curve(middle, at)))
+            };
+            if alpha > 0.01 {
+                let points: Vec<Pos2> = (0..=CURVE_SAMPLES).map(|i| cubic(middle, i as f32 / CURVE_SAMPLES as f32)).collect();
+                let stroke = Stroke::new(wires::DENSE_STROKE_PX, colors.at(0.5).gamma_multiply(alpha));
+                painter.extend(egui::Shape::dashed_line(&points, stroke, 6.0, 5.0));
+            }
+        }
         if !lit {
             continue;
         }
@@ -695,18 +713,12 @@ fn paint_wires(
             WireKind::Direct => {
                 // Marks along the wire show which way it goes.
                 for (at, way) in wires::flow_marks(curve) {
-                    let Some(mark) = wires::arrow_head(at - way, at, 0.8) else { continue };
+                    let Some(mark) = wires::flow_chevron(at, way) else { continue };
                     let t = ((at.x - wire.src.x) / (wire.tgt.x - wire.src.x).abs().max(1.0)).abs();
-                    painter.add(egui::Shape::line(mark.to_vec(), Stroke::new(1.25_f32, colors.at(t).gamma_multiply(0.9))));
+                    painter.add(egui::Shape::line(mark.to_vec(), Stroke::new(wires::DENSE_STROKE_PX, colors.at(t).gamma_multiply(0.9))));
                 }
             }
             WireKind::Bridge => {
-                // The hidden middle of the bridge under the pointer, dashed.
-                if pointed {
-                    let middle = wires::split_cubic(curve, wires::STUB_FRACTION, 1.0 - wires::STUB_FRACTION);
-                    let points: Vec<Pos2> = (0..=CURVE_SAMPLES).map(|i| cubic(middle, i as f32 / CURVE_SAMPLES as f32)).collect();
-                    painter.extend(egui::Shape::dashed_line(&points, Stroke::new(1.5_f32, colors.at(0.5).gamma_multiply(0.7)), 6.0, 5.0));
-                }
                 // Where each end goes, since the wire does not show it.
                 let [first, last] = wires::bridge_stubs(curve);
                 if clip.contains(first[3]) {

@@ -18,13 +18,14 @@ checklist "18 · Cartões e fios dos níveis semânticos" \
   "Abrir um arquivo TypeScript, Python ou Go em Module|os cartões dizem PUBLIC conforme a regra da linguagem (export, sem sublinhado inicial, inicial maiúscula)" \
   "Olhar o corpo de uma função|as linhas (let, if, return) não têm caixa própria" \
   "Passar por Classic, Architecture, Package, Module e Code|nenhum arquivo muda de lugar; no Classic o arquivo tem a altura do fonte e sobra espaço vazio abaixo dele" \
-  "Nos níveis Module, Package e Architecture, afastar o zoom|todo rótulo ou tem tamanho de leitura ou some; nada fica com letra de 5 px" \
+  "Nos níveis Module, Package e Architecture, afastar o zoom|todo rótulo ou tem tamanho de leitura ou some; nada fica com letra de 5 px; em Module o nome de um cartão tem 9 px até o zoom 100% e só cresce acima disso" \
   "No nível Package|nenhum fantasma tem nome; só o cabeçalho do arquivo é escrito (ícone, nome e 'file')" \
-  "No nível Architecture|o nome da pasta e 'N files · collapsed' ficam acima do cartão, sem cobrir os fantasmas dos arquivos" \
+  "No nível Architecture|o nome da pasta e 'N files · collapsed' ficam numa faixa dentro do topo da caixa, sem cobrir os fantasmas dos arquivos" \
   "Em Package, olhar dois arquivos ligados por várias arestas|há um só fio entre eles, mais grosso; todo fio termina numa seta aberta" \
   "Olhar um cartão ou arquivo de onde saem vários fios|eles saem espaçados ao longo do lado, sem se cruzar na saída" \
-  "Parar o mouse sobre um cartão|os fios dele acendem e ganham marcas de sentido; os outros continuam mais fracos" \
-  "Parar o mouse sobre um fio|ele engrossa, acende e aparece 'origem → destino · N uses'; num bridge o miolo aparece tracejado; clicar seleciona os dois arquivos" \
+  "Parar o mouse sobre um cartão|os fios dele acendem e ganham marcas de sentido: setas abertas de braço largo (10 px, 40 graus), uma a cada 30 px; os outros continuam mais fracos" \
+  "Parar o mouse sobre um fio|ele engrossa, acende e aparece 'origem → destino · N uses'; clicar seleciona os dois arquivos" \
+  "Afastar dois arquivos ligados até o fio virar bridge (só as duas pontas) e aproximar o mouse do trecho escondido|o miolo aparece tracejado e bem fraco, mais visível quanto mais perto o mouse (some a 60 px); com o mouse numa das pontas o miolo fica no máximo, ainda fraco" \
   "Selecionar um cartão (Module ou Code)|os cartões sem relação com ele ficam apagados e os fios fora da seleção ficam cinza; um fio para fora da tela ganha uma etiqueta com o nome na borda do canvas" \
   "Achar um fio que volta (ciclo)|ele faz um laço e termina em vermelho" \
   "Clicar em Legend no canto inferior esquerdo do canvas|abre a legenda dos fios (Direct, Bridge, Cycle, Traced path) e das cores por tipo; Hide legend fecha; no Classic o botão não existe"
