@@ -170,18 +170,21 @@ pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, car
     let stroke = if card.emphasized { Stroke::new(1.5_f32, relative) } else { Stroke::new(1.0_f32, palette.border) };
     painter.rect(rect, 4.0, palette.bg, stroke, egui::StrokeKind::Inside);
     let stripe = if matches!(card.kind, ConstructKind::Field | ConstructKind::Variant) { STRIPE + 2.0 } else { STRIPE };
-    card_style::paint_stripe(&painter, rect.shrink(1.0), stripe, palette.border);
+    let sides = card_style::StripeSides::of(card.kind);
+    let (stripe_left, stripe_right) = sides.insets(stripe);
+    // As on the canvas: a constructor is hatched over its whole card.
+    if card_style::constructor_named(card.kind, &card.name) {
+        card_style::paint_hatch(&painter, rect.shrink(1.0), 1.0, card_style::hatch_color(palette));
+    }
+    card_style::paint_stripe(&painter, rect.shrink(1.0), stripe, sides, palette.border);
 
     // The title, as on the canvas: icon, name, kind and visibility.
-    let header = Rect::from_min_max(Pos2::new(rect.left() + stripe, rect.top()), Pos2::new(rect.right() - 24.0, rect.top() + HEADER));
-    let constructor = matches!(card.kind, ConstructKind::Function | ConstructKind::Method) && card.name == "new";
-    if constructor {
-        card_style::paint_hatch(&painter, Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + HEADER)).shrink(1.0), 1.0, palette.border);
-    }
+    let header = Rect::from_min_max(Pos2::new(rect.left() + stripe_left, rect.top()), Pos2::new(rect.right() - 24.0 - stripe_right, rect.top() + HEADER));
+    let (kind, icon) = card_style::title_of(card.kind, &card.name);
     let title = HeaderLabel {
-        icon: Some(icons::construct_icon(card.kind).unwrap_or(icons::FILE)),
+        icon: Some(icon.unwrap_or(icons::FILE)),
         name: &card.name,
-        kind: if constructor { "constructor" } else { card.kind.label() },
+        kind,
         access: access_badge(card.access),
         note: None,
         gate: None,
@@ -189,7 +192,7 @@ pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, car
     card_style::paint_header(&painter.with_clip_rect(header), header, 12.5, 1.0, false, title, palette);
 
     // The chevron folds this card alone: its code, its signature, its title.
-    let chevron = Rect::from_min_size(Pos2::new(rect.right() - 24.0, rect.top() + 2.0), Vec2::new(22.0, HEADER - 4.0));
+    let chevron = Rect::from_min_size(Pos2::new(rect.right() - 24.0 - stripe_right, rect.top() + 2.0), Vec2::new(22.0, HEADER - 4.0));
     let fold = ui.interact(chevron, ui.id().with(("fold", card.key)), Sense::click());
     let next = card_body.next();
     let hint = format!("Fold card {}", card.name);
@@ -209,7 +212,7 @@ pub fn draw(ui: &mut egui::Ui, theme: &Theme, highlighter: &mut Highlighter, car
     if rows.is_empty() {
         return response;
     }
-    let well = Rect::from_min_max(Pos2::new(rect.left() + stripe + 3.0, rect.top() + HEADER), Pos2::new(rect.right() - 4.0, rect.bottom() - 4.0));
+    let well = Rect::from_min_max(Pos2::new(rect.left() + stripe_left + 3.0, rect.top() + HEADER), Pos2::new(rect.right() - stripe_right - 4.0, rect.bottom() - 4.0));
     painter.rect_filled(well, 2.0, palette.well);
     let lines = highlighter.highlight_file(card.path, card.content);
     for (at, row) in rows.iter().enumerate() {

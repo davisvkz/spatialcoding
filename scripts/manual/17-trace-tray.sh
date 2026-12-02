@@ -17,7 +17,7 @@ checklist "17 · Bandeja de trace" \
   "Clicar em 'go to … on the canvas'|o canvas leva ao construto e o seleciona, sem mudar o zoom" \
   "Maximizar, minimizar e fechar (botões do cabeçalho)|maximizar ocupa quase todo o canvas; minimizar deixa só o cabeçalho; fechar devolve a altura e não mexe na câmera" \
   "Opções no cabeçalho (janela larga) ou no menu Options (janela estreita)|Members Connected/All, Order Source/Access, Traced e Connected Open/Folded, Signatures Auto/On/Off mudam o que os cartões mostram; a opção escolhida fica em teal" \
-  "Olhar os cartões da bandeja|têm a cor do tipo do construct, listra lateral, título com ícone, nome, tipo e PUBLIC, e o código num poço escuro, como no canvas; o destaque é teal, nunca âmbar" \
+  "Olhar os cartões da bandeja|têm a cor do tipo do construct, as mesmas listras do canvas (dos dois lados em função e método, à esquerda em campo, nenhuma em struct ou impl), título com ícone, nome quase branco, tipo e PUBLIC, e o código num poço escuro, como no canvas; o destaque é teal, nunca âmbar" \
   "Clicar no chevron à direita do título de um cartão|só aquele cartão passa de código para assinatura, depois só título, depois código de novo" \
   "Focar um chamador com várias chamadas (J / K)|há uma faixa teal por call site até o cartão alcançado: a do call site atual é forte, as outras fracas" \
   "Clicar no chevron de uma pasta ou arquivo da coluna de chamadores|os itens abaixo somem e voltam; a contagem na linha continua" \

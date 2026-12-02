@@ -50,7 +50,8 @@ pub enum ConstructKind {
 }
 
 impl ConstructKind {
-    /// The word the map shows for the kind.
+    /// The word for the kind where a construct is matched or listed by it. A
+    /// card's title uses [`Self::title`].
     pub fn label(self) -> &'static str {
         match self {
             Self::Directory => "directory",
@@ -76,6 +77,16 @@ impl ConstructKind {
             Self::AssociatedType => "associated_type",
             Self::Header => "header",
             Self::Footer => "footer",
+        }
+    }
+
+    /// The word a card's title shows for the kind. It is [`Self::label`]
+    /// except for a trait impl, which the map tells apart from an inherent
+    /// impl by its title as well as by its color.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::TraitImpl => "trait impl",
+            other => other.label(),
         }
     }
 

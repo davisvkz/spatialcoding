@@ -2236,3 +2236,125 @@ fn classic_code_is_github_dark_in_the_classic_code_font() {
     assert_eq!(painted_token(&app, "export").1, egui::Color32::from_rgb(0xff, 0x7b, 0x72));
     assert_eq!(app.state().highlighted_files(), highlighted, "switching the mode recolors without highlighting again");
 }
+
+/// A Rust file with a struct, a field, a constructor and a method, at Code.
+fn anatomy_app(fx: &Fixture) -> (App, egui::Rect) {
+    use spatialcoding::canvas::semantic::CanvasMode;
+    let path = fx.path("src/anatomy.rs");
+    std::fs::write(
+        &path,
+        "pub struct Circle {\n    radius: f32,\n}\n\nimpl Circle {\n    pub fn new() -> Self {\n        Circle { radius: 0.5 }\n    }\n\n    pub fn area(&self) -> f32 {\n        self.radius * 3.14\n    }\n}\n\nimpl Default for Circle {\n    fn default() -> Self {\n        Circle::new()\n    }\n}\n",
+    )
+    .unwrap();
+    let mut app = app_with(fx);
+    let id = app.open(&path);
+    app.app_state_mut().settings.canvas_mode = CanvasMode::Code;
+    app.app_state_mut().viewport.zoom = 1.0;
+    app.app_state_mut().viewport.target_zoom = 1.0;
+    app.show_at(app.node_position(id), Pos2::new(420.0, 60.0));
+    let file = screen_rect(&app, id);
+    (app, file)
+}
+
+/// The filled rectangles of `color` narrower than 8 px and taller than wide: side stripes.
+fn stripes(app: &App, color: egui::Color32) -> Vec<egui::Rect> {
+    frame_shapes(app)
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(r) if r.fill == color && r.rect.width() <= 8.0 && r.rect.height() > r.rect.width() * 2.0 => Some(r.rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_function_card_has_a_stripe_on_both_edges_a_field_on_the_left_and_a_type_none() {
+    use spatialcoding::canvas::scope_palette::scope_palette;
+    use spatialcoding::model::Hue;
+    let fx = fixture();
+    let (app, file) = anatomy_app(&fx);
+
+    // Three callables (new, area, default), each with a left and a right stripe of the same height.
+    let method = stripes(&app, scope_palette(Hue::Method).border);
+    assert_eq!(method.len(), 6, "{method:?}");
+    let area = painted_token_rect(&app, "3.14", file);
+    let around: Vec<_> = method.iter().filter(|r| r.y_range().contains(area.center().y)).collect();
+    assert_eq!(around.len(), 2, "the card of `area` has two stripes: {method:?}");
+    let (left, right) = (around[0].left().min(around[1].left()), around[0].right().max(around[1].right()));
+    assert!(left < area.left() && area.right() < right, "one on each side of the code");
+    assert_eq!((around[0].top(), around[0].bottom()), (around[1].top(), around[1].bottom()));
+
+    // The field has one, wider, at its left; the struct and the impls have none.
+    let field = stripes(&app, scope_palette(Hue::Field).border);
+    assert_eq!(field.len(), 1, "{field:?}");
+    assert!(field[0].width() > around[0].width(), "a field's stripe is the wider one");
+    assert!(field[0].right() < painted_token_rect(&app, "radius", file).left());
+    for hue in [Hue::Type, Hue::Impl, Hue::Trait] {
+        assert!(stripes(&app, scope_palette(hue).border).is_empty(), "{hue:?} is a container");
+    }
+}
+
+#[test]
+fn a_constructor_is_hatched_over_its_whole_card() {
+    use spatialcoding::canvas::card_style::hatch_color;
+    use spatialcoding::canvas::scope_palette::scope_palette;
+    use spatialcoding::model::Hue;
+    let fx = fixture();
+    let (app, file) = anatomy_app(&fx);
+    let color = hatch_color(scope_palette(Hue::Method));
+    let hatch: Vec<[Pos2; 2]> = frame_shapes(&app)
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == color => Some(*points),
+            _ => None,
+        })
+        .collect();
+    assert!(hatch.len() > 10, "the constructor is hatched: {}", hatch.len());
+    // Every stripe runs from the top of the card to its bottom, falling to the right.
+    let (top, bottom) = (hatch[0][0].y, hatch[0][1].y);
+    assert!(hatch.iter().all(|[a, b]| a.y == top && b.y == bottom && b.x > a.x));
+    // The card is the one of `new`: its title and its code are inside the
+    // hatched span, and the code of `area` is below it.
+    let body = painted_token_rect(&app, "0.5", file);
+    assert!(top < body.top() && body.bottom() < bottom, "the hatch goes under the code, not only the title");
+    assert!(bottom - top > body.height() * 4.0);
+    assert!(painted_token_rect(&app, "3.14", file).top() > bottom, "`area` is not hatched");
+    // The title says constructor, and the trait impl says what it is.
+    let texts: Vec<String> = frame_shapes(&app)
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.iter().any(|t| t == "constructor"));
+    assert!(texts.iter().any(|t| t == "trait impl"), "{texts:?}");
+    // `impl` is also a keyword of the code: a title is in its hue's color.
+    let impl_titles = frame_shapes(&app)
+        .iter()
+        .filter(|shape| matches!(shape, egui::Shape::Text(t)
+            if t.galley.job.text == "impl" && t.galley.job.sections[0].format.color == scope_palette(Hue::Impl).color))
+        .count();
+    assert_eq!(impl_titles, 1, "only the inherent impl is titled impl");
+}
+
+#[test]
+fn a_card_name_is_near_white_and_its_kind_keeps_the_hue() {
+    use spatialcoding::canvas::scope_palette::scope_palette;
+    use spatialcoding::model::Hue;
+    let fx = fixture();
+    let (app, _file) = anatomy_app(&fx);
+    let color_of = |text: &str, family: egui::FontFamily| {
+        frame_shapes(&app).iter().find_map(|shape| match shape {
+            egui::Shape::Text(t) if t.galley.job.text == text && t.galley.job.sections[0].format.font_id.family == family => {
+                Some(t.galley.job.sections[0].format.color)
+            }
+            _ => None,
+        })
+    };
+    let fg1 = spatialcoding::ui::tokens::tokens().fg1;
+    assert_eq!(color_of("area", egui::FontFamily::Proportional), Some(fg1), "the name of a method");
+    assert_eq!(color_of("Circle", egui::FontFamily::Proportional), Some(fg1), "the name of a type");
+    assert_eq!(color_of("method", egui::FontFamily::Monospace), Some(scope_palette(Hue::Method).color));
+    assert_eq!(color_of("struct", egui::FontFamily::Monospace), Some(scope_palette(Hue::Type).color));
+}

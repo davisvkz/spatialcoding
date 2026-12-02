@@ -229,6 +229,8 @@ pub const SLASH: &str = "\u{e51d}";
 // Constructs (the semantic canvas)
 pub const KIND_FUNCTION: &str = "\u{e22d}";
 pub const KIND_METHOD: &str = "\u{e36a}";
+/// `hammer`: a function or method that builds its type.
+pub const KIND_CONSTRUCTOR: &str = "\u{e0ec}";
 pub const KIND_STRUCT: &str = "\u{e061}";
 pub const KIND_IMPL: &str = "\u{e4a2}";
 pub const KIND_TRAIT_IMPL: &str = "\u{e380}";

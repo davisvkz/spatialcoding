@@ -29,6 +29,11 @@ pub fn oklch(l: f32, c: f32, h: f32) -> Color32 {
     Color32::from_rgb(encode(r), encode(g), encode(bl))
 }
 
+/// The folded corner of a file card: a neutral grey of its own.
+pub fn file_fold() -> Color32 {
+    oklch(0.387, 0.0, 0.0)
+}
+
 /// What a construct is drawn with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScopePalette {
@@ -112,6 +117,8 @@ mod tests {
         assert_eq!((file.color.r(), file.color.g(), file.color.b()), (0xc9, 0xc9, 0xc9));
         assert_eq!(hex(file.bg), "#1e1e1e");
         assert_eq!(hex(scope_palette(Hue::Directory).bg), "#29251a");
+        // The fold is darker than the file's border.
+        assert_eq!(hex(file_fold()), "#444444");
     }
 
     #[test]

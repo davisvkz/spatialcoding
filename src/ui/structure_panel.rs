@@ -328,7 +328,7 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState) {
             ui.add_space(8.0);
             let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
             ui.painter().circle_filled(dot.center(), 3.5, state_color(change.state));
-            let label = format!("{}  {}  +{} \u{2212}{}", change.name, change.kind.label(), change.added, change.removed);
+            let label = format!("{}  {}  +{} \u{2212}{}", change.name, change.kind.title(), change.added, change.removed);
             let row = ui.selectable_label(selected, RichText::new(&label).size(11.5));
             let name = format!("{} {} +{} -{}", change.state.label(), change.key, change.added, change.removed);
             row.widget_info(move || egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, name.clone()));

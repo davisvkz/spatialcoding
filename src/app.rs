@@ -1439,8 +1439,7 @@ impl SpatialCodingApp {
             );
             if cards {
                 // The folded corner of a file card.
-                let file_colors = scope_palette(Hue::File);
-                crate::canvas::card_style::paint_file_fold(painter, screen_rect, zoom, file_colors.border);
+                crate::canvas::card_style::paint_file_fold(painter, screen_rect, zoom, crate::canvas::scope_palette::file_fold());
             }
 
             // Reserve the top of the body as padding (where the header bar used to sit),

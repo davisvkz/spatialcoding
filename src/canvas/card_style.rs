@@ -1,4 +1,4 @@
-//! Painting helpers of the scope cards: the side stripe, the hatching of a
+//! Painting helpers of the scope cards: the side stripes, the hatching of a
 //! constructor, the dashed outline of an inferred scope, the focus ring and
 //! the folded corner of a file. They only draw; which card gets which is
 //! decided by the caller from the construct and the detail level.
@@ -23,40 +23,98 @@ pub fn stripe_width(kind: ConstructKind, geometry: LevelGeometry, zoom: f32) -> 
     geometry.px(world, zoom)
 }
 
+/// Which edges of a card have a stripe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StripeSides {
+    /// A container (a type, an impl, a trait, a module) and a row of code.
+    None,
+    /// A field or a variant.
+    Left,
+    /// A function or a method.
+    Both,
+}
+
+impl StripeSides {
+    pub fn of(kind: ConstructKind) -> Self {
+        match kind {
+            ConstructKind::Function | ConstructKind::Method => Self::Both,
+            ConstructKind::Field | ConstructKind::Variant => Self::Left,
+            _ => Self::None,
+        }
+    }
+
+    /// The room the stripes of `width` take at the left and at the right.
+    pub fn insets(self, width: f32) -> (f32, f32) {
+        match self {
+            Self::None => (0.0, 0.0),
+            Self::Left => (width, 0.0),
+            Self::Both => (width, width),
+        }
+    }
+}
+
 /// Whether the design draws the construct as a constructor (a hatched card).
 /// The model has no constructor kind: a function or method named `new` is
 /// the approximation, which is what the reference map hatches.
 pub fn is_constructor(construct: &Construct) -> bool {
-    matches!(construct.kind, ConstructKind::Function | ConstructKind::Method) && construct.name == "new"
+    constructor_named(construct.kind, &construct.name)
 }
 
-/// The stripe along the left edge of `rect`, inside its border.
-pub fn paint_stripe(painter: &Painter, rect: Rect, width: f32, color: Color32) {
-    if width < 1.0 || rect.width() <= width * 3.0 || rect.height() < 2.0 {
+/// [`is_constructor`] for a card that only knows its kind and its name.
+pub fn constructor_named(kind: ConstructKind, name: &str) -> bool {
+    matches!(kind, ConstructKind::Function | ConstructKind::Method) && name == "new"
+}
+
+/// The word and the glyph of a card's title: `constructor` and a hammer for
+/// a constructor, the kind's own for the rest.
+pub fn title_of(kind: ConstructKind, name: &str) -> (&'static str, Option<&'static str>) {
+    if constructor_named(kind, name) {
+        ("constructor", Some(icons::KIND_CONSTRUCTOR))
+    } else {
+        (kind.title(), icons::construct_icon(kind))
+    }
+}
+
+/// The stripes along the edges of `rect`, inside its border: on the left, or
+/// on both sides.
+pub fn paint_stripe(painter: &Painter, rect: Rect, width: f32, sides: StripeSides, color: Color32) {
+    if sides == StripeSides::None || width < 1.0 || rect.width() <= width * 3.0 || rect.height() < 2.0 {
         return;
     }
-    let stripe = Rect::from_min_max(rect.min, Pos2::new(rect.left() + width, rect.bottom()));
-    painter.rect_filled(stripe, 0.0, color);
+    painter.rect_filled(Rect::from_min_max(rect.min, Pos2::new(rect.left() + width, rect.bottom())), 0.0, color);
+    if sides == StripeSides::Both {
+        painter.rect_filled(Rect::from_min_max(Pos2::new(rect.right() - width, rect.top()), rect.max), 0.0, color);
+    }
 }
 
-/// Diagonal stripes at 45° across `rect`, clipped to it: the constructor's
-/// texture. Skipped when the period would be under 3 px (too small to read).
+/// The color of a constructor's hatching over its card: the hue's stroke
+/// color at the design's alpha.
+pub fn hatch_color(palette: ScopePalette) -> Color32 {
+    palette.color.gamma_multiply(HATCH_ALPHA as f32 / 255.0)
+}
+
+/// Diagonal stripes at 45° across `rect`, clipped to it, falling to the
+/// right: the constructor's texture. The period and the width are measured
+/// across the stripes. Skipped when the period would be under 3 px (too
+/// small to read).
 pub fn paint_hatch(painter: &Painter, rect: Rect, zoom: f32, color: Color32) {
     let period = HATCH_PERIOD * zoom;
     if period < 3.0 || !rect.is_positive() || !painter.clip_rect().intersects(rect) {
         return;
     }
     let clip = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-    let stroke = Stroke::new((HATCH_STROKE * zoom).max(1.0), color.gamma_multiply(HATCH_ALPHA as f32 / 255.0 * 2.5));
+    let stroke = Stroke::new((HATCH_STROKE * zoom).max(1.0), color);
     let (width, height) = (rect.width(), rect.height());
-    let lines = ((width + height) / period).ceil() as usize;
+    // Along the top edge, stripes 45° apart by `period` are √2 times as far.
+    let step = period * std::f32::consts::SQRT_2;
+    let lines = ((width + height) / step).ceil() as usize;
     // One line is far more than a frame needs at any zoom; bail out instead.
     if lines > 400 {
         return;
     }
     for i in 0..=lines {
-        let x = rect.left() - height + i as f32 * period;
-        clip.line_segment([Pos2::new(x, rect.bottom()), Pos2::new(x + height, rect.top())], stroke);
+        let x = rect.left() - height + i as f32 * step;
+        clip.line_segment([Pos2::new(x, rect.top()), Pos2::new(x + height, rect.bottom())], stroke);
     }
 }
 
@@ -76,9 +134,9 @@ pub struct HeaderLabel<'a> {
 
 impl<'a> HeaderLabel<'a> {
     pub fn of(construct: &'a Construct) -> Self {
-        let kind = if is_constructor(construct) { "constructor" } else { construct.kind.label() };
+        let (kind, icon) = title_of(construct.kind, &construct.name);
         Self {
-            icon: icons::construct_icon(construct.kind),
+            icon,
             name: if construct.name.is_empty() { kind } else { &construct.name },
             kind,
             access: match construct.access {
@@ -101,8 +159,8 @@ impl<'a> HeaderLabel<'a> {
 /// The smallest size the small print of a title is drawn at.
 const SMALL_PRINT_PX: f32 = 9.0;
 
-/// The title of a card in `header`: the icon, the name in the construct's
-/// text color, the kind in small monospace and the visibility in green. The
+/// The title of a card in `header`: the icon and the kind in the construct's
+/// color, the name near white, the visibility in green. The
 /// name is on a line of its own when the header is tall enough for two.
 /// `name_size` is the size of the name on the screen; the caller does not
 /// call this for a header too small to read. The canvas and the trace tray
@@ -146,7 +204,7 @@ pub fn paint_header(
         let used = painter.text(at, egui::Align2::LEFT_CENTER, name, name_font.clone(), Color32::TRANSPARENT);
         (at, Pos2::new(used.right() + pad, at.y))
     };
-    painter.text(name_at, egui::Align2::LEFT_CENTER, name, name_font, palette.text);
+    painter.text(name_at, egui::Align2::LEFT_CENTER, name, name_font, tokens().fg1);
     // On one line the small print needs the room the name leaves.
     if !two_lines && kind_at.x > header.right() - pad {
         return;
@@ -261,6 +319,7 @@ mod tests {
         let new = construct(ConstructKind::Function, "new", Access::CratePublic);
         let label = HeaderLabel::of(&new);
         assert_eq!((label.name, label.kind, label.access), ("new", "constructor", Some("CRATE PUBLIC")));
+        assert_eq!(label.icon, Some(icons::KIND_CONSTRUCTOR), "a hammer, not the function glyph");
         // Without a name the kind stands for it, and a private one has no badge.
         let nameless = construct(ConstructKind::Impl, "", Access::Private);
         let label = HeaderLabel::of(&nameless);
@@ -271,6 +330,45 @@ mod tests {
         let label = HeaderLabel::of(&gated).with_note(Some("+ 2 impls"));
         assert_eq!((label.note, label.gate), (Some("+ 2 impls"), Some("cfg(test)")));
         assert_eq!(HeaderLabel::of(&method).gate, None);
+    }
+
+    #[test]
+    fn a_trait_impl_is_titled_trait_impl() {
+        let of_trait = construct(ConstructKind::TraitImpl, "Display for S", Access::Unknown);
+        assert_eq!(HeaderLabel::of(&of_trait).kind, "trait impl");
+        assert_eq!(HeaderLabel::of(&construct(ConstructKind::Impl, "S", Access::Unknown)).kind, "impl");
+        // Blocks are matched to constructs by the label, which stays `impl`.
+        assert_eq!(ConstructKind::TraitImpl.label(), "impl");
+        assert_eq!(title_of(ConstructKind::TraitImpl, "new"), ("trait impl", Some(icons::KIND_TRAIT_IMPL)));
+    }
+
+    #[test]
+    fn callables_have_a_stripe_on_both_sides_and_fields_on_the_left() {
+        use ConstructKind as K;
+        for kind in [K::Function, K::Method] {
+            assert_eq!(StripeSides::of(kind), StripeSides::Both, "{kind:?}");
+        }
+        for kind in [K::Field, K::Variant] {
+            assert_eq!(StripeSides::of(kind), StripeSides::Left, "{kind:?}");
+        }
+        for kind in [K::Struct, K::Enum, K::Trait, K::Impl, K::TraitImpl, K::Module, K::TypeAlias, K::Const, K::Import] {
+            assert_eq!(StripeSides::of(kind), StripeSides::None, "{kind:?}");
+        }
+        assert_eq!(StripeSides::Both.insets(4.0), (4.0, 4.0));
+        assert_eq!(StripeSides::Left.insets(6.0), (6.0, 0.0));
+        assert_eq!(StripeSides::None.insets(6.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_hatch_is_the_stroke_color_at_the_design_alpha() {
+        // Measured on d12-code.png: #313C4E over the method card's #282E38.
+        let palette = crate::canvas::scope_palette::scope_palette(crate::model::Hue::Method);
+        let hatch = hatch_color(palette);
+        let over = |top: u8, alpha: u8, under: u8| (top as f32 + under as f32 * (1.0 - alpha as f32 / 255.0)).round() as i32;
+        let mixed = [over(hatch.r(), hatch.a(), palette.bg.r()), over(hatch.g(), hatch.a(), palette.bg.g()), over(hatch.b(), hatch.a(), palette.bg.b())];
+        for (got, want) in mixed.into_iter().zip([0x31, 0x3c, 0x4e]) {
+            assert!((got - want).abs() <= 2, "{mixed:?}");
+        }
     }
 
     #[test]

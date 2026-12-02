@@ -986,27 +986,37 @@ fn paint_card(
     } else {
         painter.rect(rect, 2.0, palette.bg, outline, egui::StrokeKind::Inside);
     }
-    let stripe = match construct {
-        Some(construct) => card_style::stripe_width(construct.kind, geometry, area.zoom),
-        None => geometry.px(geometry.stripe, area.zoom),
+    // A function has a stripe on both edges, a field on the left, a container none.
+    let (stripe, sides) = match construct {
+        Some(construct) => (card_style::stripe_width(construct.kind, geometry, area.zoom), card_style::StripeSides::of(construct.kind)),
+        None => (
+            geometry.px(geometry.stripe, area.zoom),
+            match block.kind {
+                BlockKind::Callable => card_style::StripeSides::Both,
+                BlockKind::Value => card_style::StripeSides::Left,
+                BlockKind::Type | BlockKind::Statement => card_style::StripeSides::None,
+            },
+        ),
     };
+    let (stripe_left, stripe_right) = sides.insets(stripe);
+    // A constructor is hatched over its whole card, under its code.
+    if construct.is_some_and(card_style::is_constructor) {
+        card_style::paint_hatch(painter, rect.shrink(outline_width), area.zoom, card_style::hatch_color(palette));
+    }
     // The code sits in a darker well under the title.
     if code && rect.height() > header_height * 1.25 {
         let inset = geometry.px(geometry.inset, area.zoom) * 0.5;
         let well = Rect::from_min_max(
-            Pos2::new(rect.left() + stripe.max(outline_width) + inset, header.bottom()),
-            Pos2::new(rect.right() - inset, rect.bottom() - inset),
+            Pos2::new(rect.left() + stripe_left.max(outline_width) + inset, header.bottom()),
+            Pos2::new(rect.right() - stripe_right.max(outline_width) - inset, rect.bottom() - inset),
         );
         if well.is_positive() {
             painter.rect_filled(well, 2.0, palette.well);
         }
     }
-    card_style::paint_stripe(painter, rect, stripe, palette.border);
-    if construct.is_some_and(card_style::is_constructor) {
-        card_style::paint_hatch(painter, header.shrink(outline_width), area.zoom, palette.border);
-    }
+    card_style::paint_stripe(painter, rect, stripe, sides, palette.border);
     if readable {
-        let text = Rect::from_min_max(Pos2::new(header.left() + stripe, header.top()), header.max);
+        let text = Rect::from_min_max(Pos2::new(header.left() + stripe_left, header.top()), Pos2::new(header.right() - stripe_right, header.bottom()));
         let clip = painter.with_clip_rect(text.intersect(painter.clip_rect()));
         card_style::paint_header(&clip, text, name_size, area.zoom, !code, label, palette);
     }
