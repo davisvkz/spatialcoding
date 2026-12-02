@@ -15,6 +15,7 @@ use crate::edges::edge_store::NameSpan;
 use crate::model::{Construct, ConstructKind, Hue};
 
 use super::card_style;
+use super::ghosts::CardShape;
 use super::scope_palette::{ScopePalette, scope_palette};
 use crate::ui::tokens::{LevelGeometry, MIN_SCOPE_WIDTH};
 use crate::nodes::file_node::FileNode;
@@ -684,8 +685,6 @@ struct CachedFile {
     constructs: Vec<Construct>,
     /// For each block, the index of its construct in `constructs`.
     owners: Vec<Option<usize>>,
-    /// The indices of the constructs directly inside the file, in order.
-    top_level: Vec<usize>,
     /// For a type with impls in the file, what its card adds: `+ 2 impls`.
     notes: HashMap<usize, String>,
     lines: usize,
@@ -708,12 +707,6 @@ impl CachedFile {
         let parsed = parse_tree(&node.path, &node.content);
         let blocks = FileBlocks::from_tree(parsed.as_ref().map(|(_, tree)| tree), &node.content);
         let constructs = scopes::extract_parsed(&node.path, &node.content, parsed.as_ref());
-        let top_level = constructs
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.parent.as_ref().is_some_and(|parent| parent == &constructs[0].key))
-            .map(|(at, _)| at)
-            .collect();
         let notes = crate::model::groups::type_groups(&constructs).into_iter().map(|group| (group.ty, group.note())).collect();
         let owners = link_blocks(&blocks.0, &constructs);
         let mut blocks = blocks;
@@ -733,7 +726,6 @@ impl CachedFile {
         Self {
             owners,
             notes,
-            top_level,
             constructs,
             hash: node.content_hash,
             lines: node.code_lines(),
@@ -789,11 +781,30 @@ impl SemanticCache {
         file.constructs.get((*file.owners.get(index)?)?)
     }
 
-    /// The constructs directly inside a file, in source order; empty until
-    /// the file has been prepared.
-    pub fn top_level(&self, id: u64) -> Vec<&Construct> {
-        let Some(file) = self.0.get(&id) else { return Vec::new() };
-        file.top_level.iter().filter_map(|&at| file.constructs.get(at)).collect()
+    /// The cards of a file as the Module level places them, each with its
+    /// hue and how many cards it is inside, then the wells of the file (its
+    /// lines that are in no card) and the rows of its body: what the ghosts
+    /// of the Package level are made from. `None` until the file has been
+    /// prepared, and for a file without cards.
+    pub fn module_shapes(&self, id: u64) -> Option<(Vec<CardShape>, &[Rect], f32)> {
+        let file = self.0.get(&id).filter(|_| self.has_blocks(id))?;
+        let blocks = &file.blocks.0;
+        // A card is one deeper than the nearest card it is inside.
+        let mut inside: Vec<(usize, usize)> = Vec::new();
+        let mut shapes = Vec::new();
+        for (index, (block, rect)) in blocks.iter().zip(&file.module.cards).enumerate() {
+            inside.retain(|&(end, _)| block.start <= end);
+            if block.kind == BlockKind::Statement || !rect.is_positive() {
+                continue;
+            }
+            let depth = inside.last().map_or(0, |&(_, depth)| depth + 1);
+            let construct = file.owners.get(index).copied().flatten().and_then(|at| file.constructs.get(at));
+            let hue = (!block.anon).then(|| construct.and_then(|construct| construct.hue).unwrap_or_else(|| block_hue(block.kind)));
+            shapes.push(CardShape { rect: *rect, hue, depth });
+            inside.push((block.end, depth));
+        }
+        let wells = file.module.wells.last().map_or(&[][..], Vec::as_slice);
+        Some((shapes, wells, file.code.height.max(file.module.height)))
     }
 
     /// Rows a prepared file is taller by at the semantic levels than its

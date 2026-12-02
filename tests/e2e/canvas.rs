@@ -48,12 +48,12 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     assert!(!texts(&app).iter().any(|s| s.contains("Counter")));
     app.get_by_label("Package").click();
     app.run();
-    // Package: the file is a card and each construct at its top is a ghost
-    // with its name; what is inside a construct is not drawn.
+    // Package: the file is a card titled with its name and the word `file`,
+    // and its constructs are ghosts with no text.
     let package = texts(&app);
-    assert!(package.iter().any(|s| s.contains("scopes.ts")));
-    assert!(package.iter().any(|s| s == "Counter"), "a ghost tall enough is named");
-    assert!(!package.iter().any(|s| s == "CLASS" || s == "read"));
+    assert!(package.iter().any(|s| s == "scopes.ts"));
+    assert!(package.iter().any(|s| s == "file"), "the file card says what it is: {package:?}");
+    assert!(!package.iter().any(|s| s == "Counter" || s == "CLASS" || s == "read"), "a ghost has no name: {package:?}");
     app.get_by_label("Module").click();
     app.run();
     let module = texts(&app);
@@ -1393,7 +1393,7 @@ fn rect_fills(app: &App) -> Vec<egui::Color32> {
 }
 
 #[test]
-fn package_ghosts_are_the_top_level_constructs_in_their_own_hue() {
+fn package_ghosts_follow_the_module_cards_two_levels_deep_without_names() {
     use spatialcoding::canvas::scope_palette::scope_palette;
     use spatialcoding::canvas::semantic::CanvasMode;
     use spatialcoding::model::Hue;
@@ -1411,13 +1411,44 @@ fn package_ghosts_are_the_top_level_constructs_in_their_own_hue() {
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Package, None);
     app.run();
     let fills = rect_fills(&app);
-    for hue in [Hue::Type, Hue::Impl, Hue::Method, Hue::Trait] {
+    for hue in [Hue::Type, Hue::Impl, Hue::Method, Hue::Trait, Hue::Field] {
         assert!(fills.contains(&scope_palette(hue).bg), "a {hue:?} ghost is drawn");
     }
+    // A ghost of the second level is inside the ghost of its container: the
+    // field in the struct, the method in the impl.
+    let ghosts_of = |app: &App, hue: Hue| -> Vec<egui::Rect> {
+        frame_shapes(app)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(rect) if rect.fill == scope_palette(hue).bg => Some(rect.rect),
+                _ => None,
+            })
+            .collect()
+    };
+    let (structs, fields) = (ghosts_of(&app, Hue::Type), ghosts_of(&app, Hue::Field));
+    assert!(fields.iter().all(|field| structs.iter().any(|outer| outer.contains_rect(*field) && outer.width() > field.width())), "{structs:?} {fields:?}");
+    let (impls, methods) = (ghosts_of(&app, Hue::Impl), ghosts_of(&app, Hue::Method));
+    assert_eq!(impls.len(), 1);
+    assert!(methods.iter().any(|method| impls[0].contains_rect(*method)), "`area` is inside the impl: {impls:?} {methods:?}");
+    assert!(methods.iter().any(|method| !impls[0].intersects(*method)), "`helper` is at the top of the file");
+    // The line of the import is a strip one or two pixels tall, in the neutral color of a file.
+    let strip = scope_palette(Hue::File).border;
     assert!(
-        !fills.contains(&scope_palette(Hue::Field).bg),
-        "the field is inside the struct, not at the top of the file"
+        frame_shapes(&app).into_iter().any(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.fill == strip && (1.0..=2.0).contains(&rect.rect.height()))),
+        "the import is a thin strip"
     );
+    // A ghost carries no text: the file's title is all that is written.
+    let package_texts: Vec<String> = frame_shapes(&app)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect();
+    for name in ["Circle", "area", "helper", "Shape"] {
+        assert!(!package_texts.iter().any(|s| s == name), "`{name}` is written at Package");
+    }
+    assert!(package_texts.iter().any(|s| s == "shapes.rs") && package_texts.iter().any(|s| s == "file"));
     // From Package to Module the same construct gets its name.
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
     app.run();

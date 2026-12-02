@@ -19,7 +19,7 @@ checklist "18 · Cartões e fios dos níveis semânticos" \
   "Olhar o corpo de uma função|as linhas (let, if, return) não têm caixa própria" \
   "Passar por Classic, Architecture, Package, Module e Code|nenhum arquivo muda de lugar; no Classic o arquivo tem a altura do fonte e sobra espaço vazio abaixo dele" \
   "Nos níveis Module, Package e Architecture, afastar o zoom|todo rótulo ou tem tamanho de leitura ou some; nada fica com letra de 5 px" \
-  "No nível Package|cada fantasma alto o bastante mostra o nome do seu construct" \
+  "No nível Package|nenhum fantasma tem nome; só o cabeçalho do arquivo é escrito (ícone, nome e 'file')" \
   "No nível Architecture|o nome da pasta e 'N files · collapsed' ficam acima do cartão, sem cobrir os fantasmas dos arquivos" \
   "Em Package, olhar dois arquivos ligados por várias arestas|há um só fio entre eles, mais grosso; todo fio termina numa seta aberta" \
   "Olhar um cartão ou arquivo de onde saem vários fios|eles saem espaçados ao longo do lado, sem se cruzar na saída" \

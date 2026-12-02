@@ -5,10 +5,10 @@
 
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind};
 
-use crate::model::{Access, Construct, ConstructKind};
+use crate::model::{Access, Construct, ConstructKind, Hue};
 use crate::ui::icons;
 
-use super::scope_palette::ScopePalette;
+use super::scope_palette::{ScopePalette, scope_palette};
 use crate::ui::tokens::{
     FILE_FOLD, FOCUS_RING_GAP, FOCUS_RING_WIDTH, HATCH_ALPHA, HATCH_PERIOD, HATCH_STROKE, LevelGeometry, tokens,
 };
@@ -227,6 +227,13 @@ pub fn paint_header(
     if let Some(gate) = label.gate {
         painter.text(Pos2::new(after, kind_at.y), egui::Align2::LEFT_CENTER, gate, small, tokens().warning);
     }
+}
+
+/// The title of a file card: the file icon, the name and the word `file`,
+/// in the neutral palette of a file. The same at every semantic level.
+pub fn paint_file_header(painter: &Painter, header: Rect, name_size: f32, zoom: f32, name: &str) {
+    let label = HeaderLabel { icon: Some(icons::FILE), name, kind: "file", access: None, note: None, gate: None };
+    paint_header(painter, header, name_size, zoom, false, label, scope_palette(Hue::File));
 }
 
 /// The dot at the top right of a card that changed: green for a scope that

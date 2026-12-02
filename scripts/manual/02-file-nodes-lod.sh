@@ -24,7 +24,9 @@ checklist "02 · Nós de arquivo e LOD" \
   "Com Semantic blocks ligado, olhar as duas pontas da barra de níveis|à esquerda há uma tecla pequena '‹ Shift+G' e à direita 'G ›'; são as teclas que mudam o nível (F continua sendo o zoom de 60% no mouse)" \
   "Pressionar G e depois Shift+G (também na paleta: viewport:detailMore / detailLess)|G vai ao nível com mais detalhe e Shift+G ao com menos; em Classic, G só liga os níveis no nível do zoom atual" \
   "Em Architecture, olhar uma pasta|a pasta é um cartão com o nome no topo e, dentro, um retângulo por arquivo na posição dele, com o nome cortado em 10 caracteres + …" \
-  "Em Package, olhar um arquivo Rust|abaixo do nome há um retângulo por construto de topo (struct, impl, função, trait) na cor do tipo, tão alto quanto as linhas que cobre; imports e constantes são faixas finas" \
+  "Em Package, olhar um arquivo Rust|o cartão do arquivo tem no topo o ícone de arquivo, o nome e a palavra 'file'; abaixo há um retângulo na cor do tipo para cada cartão que o Module mostra, no mesmo lugar e largura, com os métodos dentro do impl e os campos dentro da struct; nenhum retângulo tem texto" \
+  "Em Package, olhar as linhas de import e as constantes do arquivo|são faixas cinza de 1 a 2 px de altura, mais estreitas que um cartão" \
+  "Alternar entre Package e Module no mesmo arquivo|cada retângulo do Package vira o cartão do Module que está no mesmo lugar" \
   "Em Module, olhar uma struct com impl|cada cartão mostra ícone, nome, o tipo em maiúsculas pequenas (STRUCT, METHOD…) e PUBLIC ou CRATE PUBLIC quando houver; cada cartão tem a largura do seu título (240 px do desenho no mínimo) e os irmãos seguem em linhas que quebram, alinhados pelo topo" \
   "Em Module, comparar um método curto e um longo|sob o título há uma barra escura tão alta quanto o código do cartão; a struct, o impl e o trait têm uma barra de cabeçalho em cima e uma de rodapé embaixo, com os cartões no meio" \
   "Comparar o mesmo construto em Package, Module e Code|a cor do tipo é a mesma nos três; Code mostra as linhas originais do arquivo" \

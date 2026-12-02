@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use crate::canvas::minimap::Minimap;
 use crate::cli::StartupOptions;
 use crate::canvas::renderer::CanvasRenderer;
-use crate::canvas::ghosts::{architecture_ghosts, construct_ghosts};
+use crate::canvas::ghosts::{architecture_ghosts, package_ghosts};
 use crate::canvas::scope_palette::scope_palette;
 use crate::canvas::semantic::{CanvasMode, CardArea, CodeRows, MIN_LABEL_PX, SemanticCache};
 use crate::model::Hue;
@@ -1451,16 +1451,7 @@ impl SpatialCodingApp {
             if cards && names.show_names && header_rect.height() >= MIN_LABEL_PX + 2.0 {
                 let header = painter.with_clip_rect(header_rect.intersect(painter.clip_rect()));
                 header.rect_filled(header_rect, 0.0, scope_palette(Hue::File).well);
-                draw_fitted_label(
-                    &header,
-                    &format!("{}  ·  file", node.file_name()),
-                    header_rect.left_center() + egui::vec2(8.0 * zoom, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    header_rect.width() - 12.0 * zoom,
-                    (12.0 * zoom).max(MIN_LABEL_PX),
-                    MIN_LABEL_PX,
-                    theme.text_secondary,
-                );
+                crate::canvas::card_style::paint_file_header(&header, header_rect, (12.0 * zoom).max(MIN_LABEL_PX), zoom, node.file_name());
             }
 
             if node.content.is_empty() {
@@ -1708,46 +1699,42 @@ impl SpatialCodingApp {
         self.pin_marks = pin_marks;
     }
 
+    /// A file at Architecture and at Package: a card with a title band
+    /// (icon, name, `file`) and, at Package, its ghosts under it.
     fn draw_semantic_file_card(&self, painter: &egui::Painter, node: &crate::nodes::file_node::FileNode, rect: egui::Rect, border: egui::Color32, zoom: f32) {
-        let theme = &self.state.theme;
-        painter.rect(rect, 2.0, self.state.look().node_bg, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+        painter.rect_filled(rect, 2.0, self.state.look().node_bg);
         let label_size = (13.0 * zoom).clamp(MIN_LABEL_PX, 14.0);
-        if rect.height() >= label_size * 1.4 {
-            draw_fitted_label(painter, &format!("{}  ·  file", node.file_name()),
-                rect.left_top() + egui::vec2(8.0 * zoom, 6.0 * zoom),
-                egui::Align2::LEFT_TOP, rect.width() - 16.0 * zoom, label_size, MIN_LABEL_PX, theme.text_primary);
+        let header = egui::Rect::from_min_size(rect.left_top(), egui::vec2(rect.width(), label_size * 1.4 + 6.0 * zoom));
+        let titled = rect.height() >= header.height();
+        if titled {
+            let clip = painter.with_clip_rect(header.intersect(painter.clip_rect()));
+            clip.rect_filled(header, 2.0, scope_palette(Hue::File).well);
+            crate::canvas::card_style::paint_file_header(&clip, header, label_size, zoom, node.file_name());
         }
+        painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
         if self.state.canvas_mode() == CanvasMode::Package {
-            self.draw_construct_ghosts(painter, node, rect, label_size, zoom);
+            let top = if titled { header.bottom() } else { rect.top() };
+            self.draw_construct_ghosts(painter, node, egui::Rect::from_min_max(egui::pos2(rect.left(), top), rect.max).shrink(1.0), zoom);
         }
     }
 
-    /// Package: a ghost for each construct at the top of the file, below its
-    /// name, as tall as the lines it covers.
-    fn draw_construct_ghosts(&self, painter: &egui::Painter, node: &crate::nodes::file_node::FileNode, rect: egui::Rect, label_size: f32, zoom: f32) {
-        let top = self.semantic_blocks.top_level(node.id);
-        let inset = (8.0 * zoom).clamp(2.0, 8.0);
-        let area = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + inset, rect.top() + label_size * 1.4 + 6.0 * zoom + inset),
-            egui::pos2(rect.right() - inset, rect.bottom() - inset),
-        );
+    /// Package: the Module cards of the file as ghosts in `body`, the part of
+    /// its card under the title: a rectangle in the hue of each card, two
+    /// levels deep, and a thin strip for the lines in no card. No text.
+    fn draw_construct_ghosts(&self, painter: &egui::Painter, node: &crate::nodes::file_node::FileNode, body: egui::Rect, zoom: f32) {
+        let Some((cards, wells, rows)) = self.semantic_blocks.module_shapes(node.id) else {
+            return;
+        };
         let stroke = (zoom * 6.0).clamp(0.5, 1.0);
         let file = scope_palette(Hue::File);
-        for ghost in construct_ghosts(&top, area, node.line_count.max(1), 2.0, 1.0) {
-            let palette = ghost.hue.map(scope_palette);
-            let (fill, line) = palette.map_or((file.well, file.border), |palette| (palette.bg, palette.border));
-            painter.rect(ghost.rect, 1.0, fill, egui::Stroke::new(stroke, line), egui::StrokeKind::Inside);
-            // The construct's name, when its ghost is tall enough to read it.
-            let name = top.get(ghost.index).map_or("", |construct| construct.name.as_str());
-            if let Some(palette) = palette.filter(|_| !name.is_empty() && ghost.rect.height() >= MIN_LABEL_PX + 4.0) {
-                let clip = painter.with_clip_rect(ghost.rect.intersect(painter.clip_rect()));
-                clip.text(
-                    ghost.rect.left_top() + egui::vec2(4.0, 2.0),
-                    egui::Align2::LEFT_TOP,
-                    name,
-                    egui::FontId::proportional(MIN_LABEL_PX),
-                    palette.text,
-                );
+        for ghost in package_ghosts(&cards, wells, rows, body) {
+            match ghost.hue.map(scope_palette) {
+                Some(palette) if !ghost.strip => {
+                    painter.rect(ghost.rect, 1.0, palette.bg, egui::Stroke::new(stroke, palette.border), egui::StrokeKind::Inside);
+                }
+                _ => {
+                    painter.rect_filled(ghost.rect, 0.0, file.border);
+                }
             }
         }
     }

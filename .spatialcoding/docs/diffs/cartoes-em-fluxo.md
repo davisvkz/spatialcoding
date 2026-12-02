@@ -74,8 +74,9 @@ The packer has unit tests in `src/canvas/semantic.rs`
 `a_long_file_cut_short_has_cards_only_for_the_lines_it_shows`). Four
 end-to-end tests assumed that a method is alone on its row or that a Module
 card spans its file, and now find a card by the stripes beside its code.
-The baselines of the levels were rewritten; the two of Classic moved a few
-pixels because a file is shorter when its cards share rows.
+The baselines of the levels were rewritten. The two of Classic were
+rewritten with them and differ only by anti-aliasing noise (under one pixel
+in all).
 
 - `tests/e2e/canvas.rs::a_function_card_has_a_stripe_on_both_edges_a_field_on_the_left_and_a_type_none()`
 - `tests/e2e/canvas.rs::a_constructor_is_hatched_over_its_whole_card()`
