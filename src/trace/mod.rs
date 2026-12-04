@@ -88,7 +88,9 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { members: Members::Connected, order: Order::Source, traced: Fold::Open, connected: Fold::Open, signatures: Signatures::Auto }
+        // As the reference opens: public members first, and the callers or
+        // dependencies as folded cards.
+        Self { members: Members::Connected, order: Order::Access, traced: Fold::Open, connected: Fold::Folded, signatures: Signatures::Auto }
     }
 }
 
@@ -110,6 +112,10 @@ pub struct Frame {
     pub direction: Direction,
     /// The caller or dependency picked in the column: the relative focus.
     pub focus: Option<ConstructKey>,
+    /// With a relative focus: whether the members are shown as if there were
+    /// none (the Filter of the notice turned off). Picking a row narrows them
+    /// again.
+    pub unfiltered: bool,
     /// The construct the frame was widened from, kept in view.
     pub scope: Option<ConstructKey>,
     /// Which place of the perspective is current, 0-based.
@@ -131,6 +137,9 @@ pub struct TraceState {
     pub tray: TrayMode,
     /// The height of the docked tray.
     pub height: f32,
+    /// Whether that height was chosen (the handle, the arrows, the fit to
+    /// the content). Until it is, the tray takes at most a third of the canvas.
+    pub sized: bool,
     /// A height asked for (the arrows on the bar, the fit to the content),
     /// taken by the next frame.
     pub resize_to: Option<f32>,
@@ -153,11 +162,12 @@ pub const MAX_HISTORY: usize = 200;
 impl TraceState {
     pub fn new(key: ConstructKey, direction: Direction) -> Self {
         Self {
-            history: vec![Frame { trail: vec![Step { key, via: None }], primary: 0, direction, focus: None, scope: None, call_site: 0 }],
+            history: vec![Frame { trail: vec![Step { key, via: None }], primary: 0, direction, focus: None, unfiltered: false, scope: None, call_site: 0 }],
             cursor: 0,
             options: Options::default(),
             tray: TrayMode::Docked,
             height: DEFAULT_HEIGHT,
+            sized: false,
             resize_to: None,
             column_width: DEFAULT_COLUMN_WIDTH,
             keys: true,
@@ -182,7 +192,7 @@ impl TraceState {
             return;
         }
         let primary = trail.len() - 1;
-        self.commit(Frame { trail, primary, direction: Direction::Dependencies, focus: None, scope: None, call_site: 0 });
+        self.commit(Frame { trail, primary, direction: Direction::Dependencies, focus: None, unfiltered: false, scope: None, call_site: 0 });
     }
 
     pub fn frame(&self) -> &Frame {
@@ -222,13 +232,14 @@ impl TraceState {
 
     /// Starts a new trail at `key`.
     pub fn explore(&mut self, key: ConstructKey, direction: Direction) {
-        self.commit(Frame { trail: vec![Step { key, via: None }], primary: 0, direction, focus: None, scope: None, call_site: 0 });
+        self.commit(Frame { trail: vec![Step { key, via: None }], primary: 0, direction, focus: None, unfiltered: false, scope: None, call_site: 0 });
     }
 
     pub fn set_direction(&mut self, direction: Direction) {
         let mut frame = self.frame().clone();
         frame.direction = direction;
         frame.focus = None;
+        frame.unfiltered = false;
         frame.call_site = 0;
         self.commit(frame);
     }
@@ -239,8 +250,21 @@ impl TraceState {
         let frame = self.frame_mut();
         if frame.focus != key {
             frame.focus = key;
+            frame.unfiltered = false;
             frame.call_site = 0;
         }
+    }
+
+    /// Narrows the members to the ones the picked row touches (`on`), or
+    /// shows them as with no row picked. The row stays picked either way.
+    /// False when no row is picked.
+    pub fn set_filter(&mut self, on: bool) -> bool {
+        let frame = self.frame_mut();
+        if frame.focus.is_none() {
+            return false;
+        }
+        frame.unfiltered = !on;
+        true
     }
 
     /// Lets go of the relative focus. False when there was none.
@@ -282,6 +306,7 @@ impl TraceState {
         }
         frame.primary = frame.trail.len() - 1;
         frame.focus = None;
+        frame.unfiltered = false;
         frame.scope = None;
         frame.call_site = 0;
         self.commit(frame);
@@ -321,6 +346,7 @@ impl TraceState {
         let mut frame = self.frame().clone();
         frame.primary = index;
         frame.focus = None;
+        frame.unfiltered = false;
         frame.scope = None;
         frame.call_site = 0;
         self.commit(frame);
@@ -360,6 +386,7 @@ impl TraceState {
         let old = std::mem::replace(&mut frame.trail[at].key, to);
         frame.scope = Some(old);
         frame.focus = None;
+        frame.unfiltered = false;
         frame.call_site = 0;
         self.commit(frame);
     }
@@ -742,7 +769,8 @@ pub struct MemberView {
     pub shown: Vec<ConstructKey>,
     /// Members the traced construct has.
     pub total: usize,
-    /// The caller or dependency the members are narrowed to.
+    /// The caller or dependency the members are narrowed to: the relative
+    /// focus, unless its filter is off.
     pub narrowed_to: Option<ConstructKey>,
 }
 
@@ -751,11 +779,15 @@ pub fn visible_members(scene: &Scene, frame: &Frame, options: &Options) -> Membe
     let primary = frame.primary_key();
     let all = members(scene, primary);
     let total = all.len();
-    let narrowed = frame.focus.as_ref();
+    let narrowed = frame.focus.as_ref().filter(|_| !frame.unfiltered);
     let order: HashMap<ConstructKey, usize> = all.iter().cloned().enumerate().map(|(at, key)| (key, at)).collect();
     let within_scope = frame.scope.as_ref().and_then(|scope| all.iter().find(|member| scene.is_within(scope, member)).cloned());
     let touched = touched_of(scene, &all, primary, frame.direction, narrowed);
+    // A picked row with its filter off lists every member, whatever Members
+    // says: that is what the filter is switched off for.
+    let unfiltered = frame.focus.is_some() && frame.unfiltered;
     let mut shown: Vec<ConstructKey> = match (narrowed, options.members) {
+        _ if unfiltered => all,
         (Some(_), _) | (None, Members::Connected) => all.into_iter().filter(|member| touched.contains(member)).collect(),
         (None, Members::All) => all,
     };

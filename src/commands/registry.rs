@@ -804,6 +804,13 @@ fn trace_commands(v: &mut Vec<Command>) {
     v.push(cmd("trace:goTo", "Trace: go to the construct on the canvas", |s, _| actions::go_to(s, None)).when(open));
     v.push(cmd("trace:openOnCanvas", "Trace: open the file on the canvas", |s, _| actions::open_on_canvas(s)).when(open));
     v.push(cmd("trace:clearFocus", "Trace: let go of the relative focus", |s, _| actions::clear_focus(s)).when(open));
+    v.push(
+        cmd("trace:toggleFilter", "Trace: list only the members the picked row touches, or all of them", |s, _| {
+            let off = s.trace.as_ref().is_some_and(|trace| trace.frame().unfiltered);
+            actions::filter(s, off)
+        })
+        .when(open),
+    );
     v.push(cmd("trace:toggleMaximize", "Trace: maximize or restore", |s, _| actions::toggle_maximize(s)).when(open));
     v.push(cmd("trace:minimize", "Trace: minimize or open", |s, _| actions::toggle_minimize(s)).when(open));
     v.push(cmd("trace:close", "Trace: close", |s, _| actions::close(s)).when(open));

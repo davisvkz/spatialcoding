@@ -57,6 +57,8 @@ const SAMPLE_SIZE: egui::Vec2 = vec2(46.0, 14.0);
 /// Size of the closed legend (its button) and of the open one.
 const CLOSED: egui::Vec2 = vec2(64.0, 24.0);
 const OPEN: egui::Vec2 = vec2(286.0, 206.0);
+/// The room the legend takes from the left edge of the canvas when open.
+pub const WIDTH: f32 = OPEN.x + 20.0;
 
 /// Draws the legend at the bottom left of `canvas`: the button, and the
 /// panel above it while `open`. It is laid out in the canvas's own `ui`, at a

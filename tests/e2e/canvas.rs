@@ -25,17 +25,7 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
             })
             .collect::<Vec<_>>()
     };
-    let anchor = |app: &App| {
-        let state = app.app_state();
-        state
-            .node_store
-            .get_file(id)
-            .unwrap()
-            .line_anchor_y(3, state.settings.font_size)
-    };
-    let original_anchor = anchor(&app);
     let center = app.app_state().canvas_rect.center();
-    let world_center = app.app_state().viewport.screen_to_world(center);
     assert!(texts(&app).iter().any(|s| s.trim() == "return"));
 
     // The relations of a level are worked out on a worker that asks for
@@ -72,17 +62,19 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     assert!(module.iter().any(|s| s == "read"));
     assert!(module.iter().any(|s| s == "METHOD"));
     assert!(!module.iter().any(|s| s.contains("value;")));
-    assert_eq!(anchor(&app), original_anchor);
     assert!(app.app_state().viewport.zoom < 1.0);
-    assert!((app.app_state().viewport.screen_to_world(center) - world_center).length() < 0.01);
+    // Module draws the file as its cards: the file is laid out again at that size.
+    {
+        let state = app.app_state();
+        let node = state.node_store.get_file(id).unwrap();
+        let cards = node.cards().expect("the file is drawn as its cards");
+        assert_eq!(node.world_rect(state.settings.node_width, state.settings.font_size).width(), cards.x);
+    }
 
     let method = painted_token_rect(&app, "read", app.app_state().canvas_rect);
     let sibling = painted_token_rect(&app, "reset", app.app_state().canvas_rect);
-    assert!(method.center().x < sibling.center().x);
-    assert!(
-        (method.top() - sibling.top()).abs() < 1.0,
-        "siblings are arranged in a row inside the class"
-    );
+    assert!((method.left() - sibling.left()).abs() < 1.0, "the methods of a class are stacked: {method:?} {sibling:?}");
+    assert!(method.top() < sibling.top());
     click_at_stepping(&mut app, method.center(), Modifiers::NONE);
     let selected = &app.app_state().selection.symbols()[0];
     assert_eq!(
@@ -90,14 +82,8 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
         (id, 1, 4)
     );
 
-    let selected_at = |app: &App| {
-        let state = app.app_state();
-        let symbol = &state.selection.symbols()[0];
-        let node = state.node_store.get_file(symbol.node_id).unwrap();
-        let rect = node.world_rect(state.settings.node_width, state.settings.font_size);
-        let y = node.line_anchor_y(symbol.span.start, state.settings.font_size).unwrap();
-        state.viewport.world_to_screen(Pos2::new(rect.center().x, y))
-    };
+    // The selected card, on the screen.
+    let selected_at = |app: &App| app.state().card_on_screen(id, 1).expect("the card of `read`").left_top();
     let selected_before = selected_at(&app);
     // The click on the method asked a language server about it: its answer
     // and its toast ask for repaints, so the frames are stepped, not run to
@@ -117,15 +103,7 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     assert!(texts(&app).iter().any(|s| s.trim() == "return"));
     let read_code = painted_token_rect(&app, "return", app.app_state().canvas_rect);
     let reset_code = painted_token_rect(&app, "this", app.app_state().canvas_rect);
-    assert!(
-        read_code.center().x < reset_code.center().x,
-        "the two code bodies belong to separate cards"
-    );
-    assert!(
-        (read_code.top() - reset_code.top()).abs() < 25.0,
-        "sibling code bodies remain side by side"
-    );
-    assert_eq!(anchor(&app), original_anchor);
+    assert!(read_code.bottom() < reset_code.top(), "the two code bodies belong to cards one under the other");
     let reset_name = painted_token_rect(&app, "reset", app.app_state().canvas_rect);
     click_at_stepping(&mut app, reset_name.center(), Modifiers::NONE);
     assert_eq!(app.app_state().selection.symbols()[0].span.start, 5);
@@ -192,7 +170,12 @@ fn semantic_canvas_double_click_drills_in_without_losing_the_pointer_anchor() {
     assert_eq!(app.app_state().canvas_mode(), CanvasMode::Package);
     double_click_at(&mut app, CANVAS_SPOT);
     assert_eq!(app.app_state().canvas_mode(), CanvasMode::Module);
-    assert!((app.app_state().viewport.screen_to_world(CANVAS_SPOT) - at).length() < 0.01);
+    // Module lays the file out as its cards: what was under the pointer
+    // starts at the pointer, so the file is still there.
+    let state = app.app_state();
+    let file = state.node_store.get_file(id).unwrap().world_rect(state.settings.node_width, state.settings.font_size);
+    assert!(state.viewport.world_to_screen_rect(file).contains(CANVAS_SPOT + Vec2::splat(2.0)), "{file:?}");
+    let _ = at;
 }
 
 /// Two nodes side by side at zoom 0.5, `a` centered on `CANVAS_SPOT`.
@@ -1599,7 +1582,9 @@ fn explore_selects_the_block_and_opens_the_tray_on_it_without_zooming() {
     assert_eq!(app.app_state().viewport.zoom, zoom);
     let trace = app.app_state().trace.as_ref().expect("the tray is open on the block");
     assert!(trace.primary().as_str().ends_with("read()"), "{}", trace.primary());
-    assert!(app.app_state().canvas_rect.height() < canvas.height(), "the tray takes room from the canvas");
+    // The tray floats over the canvas, which keeps its room.
+    assert_eq!(app.app_state().canvas_rect, canvas);
+    assert!(app.app_state().trace_rect.is_some_and(|tray| canvas.contains_rect(tray)), "the tray is drawn inside the canvas");
 }
 
 /// The wires drawn this frame: the cubic curves (points, width) and the long
@@ -1632,13 +1617,16 @@ fn two_files_at(fx: &Fixture, level: spatialcoding::canvas::semantic::CanvasMode
     let main = app.open(&fx.path("src/main.rs"));
     let util = app.open(&fx.path("src/util.rs"));
     app.settle_edges();
+    // The level first: Module and Code lay the files out again at the size
+    // of their cards, which would undo the places given below.
+    app.app_state_mut().settings.canvas_mode = level;
+    app.run();
     {
         let state = app.app_state_mut();
         let (left, right) = if forward { (main, util) } else { (util, main) };
         state.node_store.get_file_mut(left).unwrap().position = Pos2::new(0.0, 0.0);
         state.node_store.get_file_mut(right).unwrap().position = Pos2::new(gap, 0.0);
         state.right_panel = None;
-        state.settings.canvas_mode = level;
     }
     app.show_at(Pos2::new(gap / 2.0, 100.0), Pos2::new(700.0, 300.0));
     app.app_state_mut().viewport.zoom_to(zoom, Pos2::new(700.0, 300.0));
@@ -1680,11 +1668,12 @@ fn a_code_card_has_a_title_with_the_name_the_kind_and_the_visibility() {
         .unwrap();
     let code = painted_token_rect(&app, "hello", file);
     assert!(title.y < code.top(), "the title is above the declaration: {title:?} {code:?}");
-    // The file is as tall as its source and the title of its card.
+    // The file is drawn as its cards: as tall as its source and the title of its card.
     let s = app.app_state();
     let node = s.node_store.get_file(util).unwrap();
-    assert!(node.extra_rows >= spatialcoding::canvas::semantic::TITLE_ROWS);
-    assert_eq!(node.size(s.settings.node_width, s.settings.font_size), node.slot_size(s.settings.node_width, s.settings.font_size));
+    let cards = node.cards().expect("the file is drawn as its cards at Code");
+    assert!(cards.y >= node.line_count as f32 + spatialcoding::canvas::semantic::TITLE_ROWS, "{cards:?}");
+    assert_eq!(node.size(s.settings.node_width, s.settings.font_size).x, cards.x);
 }
 
 #[test]
@@ -1787,9 +1776,6 @@ fn a_wire_that_goes_back_is_a_loop_in_the_semantic_levels_and_still_a_curve_in_c
     let (mut app, main, util) = two_files_at(&fx, CanvasMode::Module, 0.6, 1100.0, false);
     let (curves, loops) = drawn_wires(&app);
     assert!(!loops.is_empty(), "the importer is to the right of its dependency: a loop");
-    let importer = screen_rect(&app, main);
-    let exported = screen_rect(&app, util);
-    let _ = (importer, exported);
     assert!(
         loops.iter().all(|l| {
             let (first, last) = (l[0], l[l.len() - 1]);
@@ -1802,8 +1788,16 @@ fn a_wire_that_goes_back_is_a_loop_in_the_semantic_levels_and_still_a_curve_in_c
         "no red backwards curve"
     );
 
-    // The plain canvas keeps its red curve.
+    // The plain canvas keeps its red curve. It lays the files out again as
+    // their source: put them back the wrong way round.
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Classic, None);
+    app.run();
+    {
+        let state = app.app_state_mut();
+        state.node_store.get_file_mut(util).unwrap().position = Pos2::new(0.0, 0.0);
+        state.node_store.get_file_mut(main).unwrap().position = Pos2::new(1100.0, 0.0);
+    }
+    app.show_at(Pos2::new(550.0, 100.0), Pos2::new(700.0, 300.0));
     app.run();
     let (curves, loops) = drawn_wires(&app);
     assert!(loops.is_empty());
@@ -1856,8 +1850,12 @@ fn a_wire_that_would_cross_a_third_file_is_drawn_as_two_ends() {
     let (importer, exported) = (screen_rect(&app, main), screen_rect(&app, util));
     let (curves, _) = drawn_wires(&app);
     let on = |rect: egui::Rect, at: Pos2| rect.expand(25.0).contains(at);
+    // A file drawn as its cards is no taller than they are: only the wire
+    // level with it would run through it.
+    let between = screen_rect(&app, middle).shrink(2.0);
+    let through = |p: &[Pos2; 4]| (0..=32).any(|i| between.contains(spatialcoding::edges::geometry::cubic(*p, i as f32 / 32.0)));
     assert!(
-        !curves.iter().any(|(p, _, _)| on(importer, p[0]) && on(exported, p[3])),
+        !curves.iter().any(|(p, _, _)| on(importer, p[0]) && on(exported, p[3]) && through(p)),
         "no single wire runs through the file in between: {:?}",
         curves.iter().map(|c| c.0).collect::<Vec<_>>()
     );
@@ -2301,7 +2299,9 @@ fn anatomy_app(fx: &Fixture) -> (App, egui::Rect) {
     .unwrap();
     let mut app = app_with(fx);
     let id = app.open(&path);
+    // Code lays the file out again as its cards: before the camera is placed.
     app.app_state_mut().settings.canvas_mode = CanvasMode::Code;
+    app.run();
     app.app_state_mut().viewport.zoom = 1.0;
     app.app_state_mut().viewport.target_zoom = 1.0;
     app.show_at(app.node_position(id), Pos2::new(420.0, 60.0));
@@ -2441,8 +2441,10 @@ fn code_at_a_semantic_level_has_no_line_numbers() {
     };
     assert_eq!(numbers(&app), 0, "the Code level draws no line numbers");
     // The code starts a little inside its well, where the gutter was.
-    let keyword = painted_token_rect(&app, "pub", file);
-    assert!(keyword.left() - file.left() < 40.0, "{keyword:?} in {file:?}");
+    let id = *app.app_state().node_store.file_nodes.keys().next().unwrap();
+    let card = app.state().card_on_screen(id, 0).expect("the card of the struct");
+    let keyword = painted_token_rect(&app, "pub", card);
+    assert!(keyword.left() - card.left() < 40.0, "{keyword:?} in {card:?}");
     // Classic keeps its numbers.
     app.app_state_mut().settings.canvas_mode = CanvasMode::Classic;
     app.run();
@@ -2470,14 +2472,14 @@ fn zoomed_out_code_bars_follow_the_cards() {
         })
         .collect();
     assert!(bars.len() >= 6, "keywords are drawn as bars: {}", bars.len());
-    // The file has 19 lines; drawn as source its last bar would end by then.
-    // The titles of its cards push the last lines further down.
-    let state = app.app_state();
-    let line_h = spatialcoding::nodes::file_node::line_height(state.settings.font_size) * 0.25;
-    let as_source = file.top() + (spatialcoding::nodes::file_node::HEADER_HEIGHT * 0.25) + 19.0 * line_h;
-    let lowest = bars.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max);
-    assert!(lowest > as_source + 4.0 * line_h, "the bars follow the cards: {lowest} vs {as_source}");
-    assert!(lowest < file.bottom());
+    // Every bar is in a card: the struct and its two impls.
+    let cards: Vec<egui::Rect> = [0, 4, 14].iter().map(|&line| app.state().card_on_screen(id, line).expect("a card")).collect();
+    for bar in &bars {
+        assert!(cards.iter().any(|card| card.contains(bar.center())), "the bars follow the cards: {bar:?} in {cards:?}");
+    }
+    // The impls use the struct: they are not all in one column.
+    assert!(cards.iter().any(|card| card.left() > cards[0].right() || card.right() < cards[0].left()), "{cards:?}");
+    assert!(bars.iter().all(|bar| bar.bottom() < file.bottom()));
 }
 
 /// The folder of the fixture at `rel`, and where its box is on the screen.
@@ -2883,16 +2885,21 @@ fn the_middle_of_a_bridge_shows_as_the_pointer_nears_it() {
     assert!(dashes(&app).is_empty());
     let whole = (255.0 * BRIDGE_MIDDLE_ALPHA).round() as u8;
 
-    // 30 px beside it: half way in.
-    move_pointer(&mut app, start + Vec2::new(0.0, 30.0));
+    // 30 px beside it: half way in. The file has a second wire, a little
+    // above or below, which shows less: the pointer goes the other way.
+    let other = drawn_wires(&app).0.iter().map(|(points, _, _)| points[3]).filter(|end| (*end - start).length() > 2.0).min_by(|a, b| (*a - start).length().total_cmp(&(*b - start).length()));
+    let away = Vec2::new(0.0, if other.is_some_and(|other| other.y > start.y) { -1.0 } else { 1.0 });
+    move_pointer(&mut app, start + away * 30.0);
     let near = dashes(&app);
     assert!(!near.is_empty(), "the middle shows");
-    assert!(near.iter().all(|alpha| (*alpha as i32 - whole as i32 / 2).abs() <= 6), "about half of {whole}: {near:?}");
+    let most = *near.iter().max().unwrap() as i32;
+    assert!((most - whole as i32 / 2).abs() <= 6, "about half of {whole}: {near:?}");
     // On the end itself the wire is pointed at and its middle is whole.
     move_pointer(&mut app, start);
     let on = dashes(&app);
-    assert!(!on.is_empty() && on.iter().all(|alpha| (*alpha as i32 - whole as i32).abs() <= 2), "{on:?}");
+    assert!(on.iter().any(|alpha| (*alpha as i32 - whole as i32).abs() <= 2), "{on:?}");
+    assert!(on.iter().all(|alpha| *alpha as i32 <= whole as i32 + 2), "{on:?}");
     // 100 px away it is gone again.
-    move_pointer(&mut app, start + Vec2::new(0.0, 100.0));
+    move_pointer(&mut app, start + away * 100.0);
     assert!(dashes(&app).is_empty());
 }

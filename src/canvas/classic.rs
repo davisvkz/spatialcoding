@@ -17,6 +17,9 @@ pub const FOLDER_NAME: Color32 = Color32::from_rgb(0x43, 0x45, 0x4A);
 pub const FOLDER_LABEL_WORLD_PX: f32 = 36.0;
 /// Largest a folder's name is drawn, in screen pixels.
 pub const FOLDER_LABEL_MAX_PX: f32 = 16.0;
+/// Smallest a folder's name is drawn, in screen pixels: zoomed out it stays
+/// this size instead of shrinking away.
+pub const FOLDER_LABEL_MIN_PX: f32 = 13.6;
 
 /// A collapsed folder: fill, outline, name and the line under it.
 pub const CARD_FILL: Color32 = Color32::from_rgb(0x0C, 0x0C, 0x0E);
@@ -29,12 +32,10 @@ pub fn card_border() -> Color32 {
 }
 
 /// The size of a folder's name on the screen: its world size at this zoom,
-/// never under a floor of 10 to 16 px that Folders › Min Size (0 to 1)
-/// chooses, and never over 16 px. The name is readable at any zoom; Min
-/// Size raises the floor and never hides the name (decision-91).
-pub fn folder_label_px(zoom: f32, min_size: f32) -> f32 {
-    let floor = 10.0 + 6.0 * min_size.clamp(0.0, 1.0);
-    (FOLDER_LABEL_WORLD_PX * zoom).clamp(floor, FOLDER_LABEL_MAX_PX)
+/// never under [`FOLDER_LABEL_MIN_PX`] and never over 16 px, so the name is
+/// readable at any zoom and is never hidden (decision-91).
+pub fn folder_label_px(zoom: f32) -> f32 {
+    (FOLDER_LABEL_WORLD_PX * zoom).clamp(FOLDER_LABEL_MIN_PX, FOLDER_LABEL_MAX_PX)
 }
 
 /// A folder's frame: an unfilled square outline one pixel wide, the same at
@@ -230,23 +231,14 @@ mod tests {
     #[test]
     fn a_folder_name_follows_the_zoom_between_a_floor_and_sixteen_pixels() {
         // Zoomed in, the cap; in between, the world size.
-        assert_eq!(folder_label_px(1.0, 0.0), 16.0);
-        assert_eq!(folder_label_px(0.4, 0.0), 36.0 * 0.4);
-        // Zoomed out as far as the canvas goes, the floor: 10 px with Min Size at 0.
-        assert_eq!(folder_label_px(0.02, 0.0), 10.0);
-        assert_eq!(folder_label_px(0.13, 0.0), 10.0);
-    }
-
-    #[test]
-    fn min_size_raises_the_floor_and_never_hides_the_name() {
-        assert_eq!(folder_label_px(0.02, 0.5), 13.0);
-        assert_eq!(folder_label_px(0.02, 1.0), 16.0);
-        assert_eq!(folder_label_px(0.02, 7.0), 16.0, "out of range is clamped");
-        for min_size in [0.0, 0.3, 0.6, 1.0] {
-            for zoom in [0.02_f32, 0.1, 0.167, 0.5, 2.0] {
-                let px = folder_label_px(zoom, min_size);
-                assert!((10.0..=16.0).contains(&px), "{zoom} {min_size}: {px}");
-            }
+        assert_eq!(folder_label_px(1.0), 16.0);
+        assert_eq!(folder_label_px(0.4), 36.0 * 0.4);
+        // Zoomed out as far as the canvas goes, the floor, never hidden.
+        assert_eq!(folder_label_px(0.02), 13.6);
+        assert_eq!(folder_label_px(0.13), 13.6);
+        for zoom in [0.02_f32, 0.1, 0.167, 0.5, 2.0] {
+            let px = folder_label_px(zoom);
+            assert!((13.6..=16.0).contains(&px), "{zoom}: {px}");
         }
     }
 

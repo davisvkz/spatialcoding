@@ -52,12 +52,6 @@ pub fn draw_folders_panel(ui: &mut egui::Ui, state: &mut AppState) {
             ],
         );
         switch(ui, &mut folders.show_folder_names, "Folder Names");
-        ui.add_enabled_ui(folders.show_folder_names, |ui| {
-            slider_row(ui, "Min Size", &mut folders.min_size_pct, 0.0..=1.0, |v| {
-                format!("{:.0}%", v * 100.0)
-            })
-            .on_hover_text("Hide a folder name when it would be drawn smaller than this.");
-        });
     });
 
     section(ui, "Diff", |ui| {

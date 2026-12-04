@@ -18,6 +18,16 @@ pub fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
+/// `color` at an opacity as a browser composites it: each channel times the
+/// opacity, with no gamma. The colors measured on the design are a web
+/// page's, so "info at 10%" needs this: [`with_alpha`] premultiplies in
+/// linear space and a faint wash over a dark surface comes out several times
+/// brighter.
+pub fn css_alpha(color: Color32, alpha: u8) -> Color32 {
+    let scaled = |channel: u8| ((channel as u16 * alpha as u16 + 127) / 255) as u8;
+    Color32::from_rgba_premultiplied(scaled(color.r()), scaled(color.g()), scaled(color.b()), alpha)
+}
+
 /// The look of a callout: the box over the name at a call site of the trace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Callout {
@@ -37,6 +47,16 @@ impl Callout {
             Self::Focus => (with_alpha(tokens.focus, 18), with_alpha(tokens.focus, 140)),
             Self::Member => (with_alpha(Color32::WHITE, 10), with_alpha(Color32::WHITE, 89)),
             Self::Relative => (with_alpha(tokens.relative, 18), with_alpha(tokens.relative, 140)),
+        }
+    }
+
+    /// The fill and the stroke of the box under the pointer.
+    pub fn hover_colors(self) -> (Color32, Color32) {
+        let tokens = tokens();
+        match self {
+            Self::Focus => (css_alpha(oklch(0.80, 0.15, 220.0), 51), css_alpha(oklch(0.86, 0.13, 220.0), 242)),
+            Self::Member => (css_alpha(Color32::WHITE, 31), css_alpha(Color32::WHITE, 204)),
+            Self::Relative => (css_alpha(tokens.relative, 51), css_alpha(tokens.relative, 242)),
         }
     }
 }
@@ -84,10 +104,23 @@ pub struct Tokens {
     /// Where a wire off the selection ends: a little lighter than it starts.
     pub wire_dim_end: Color32,
     pub trace_gold: Color32,
-    /// Ring around the focused scope and the trace tray's frame.
+    /// Ring around the focused scope, on the canvas and in the trace tray.
     pub focus: Color32,
     /// The relative-focus tint (the scope the trace is narrowed to).
     pub relative: Color32,
+    /// The dashed outline of the relative-focus slot, and its text.
+    pub relative_ring: Color32,
+    pub relative_text: Color32,
+    // -- Overlays (the trace tray's chrome); these carry their own alpha ------
+    /// Fill of a pill button on an overlay.
+    pub overlay_bg: Color32,
+    /// Fill of a floating overlay: the canvas shows through a little.
+    pub overlay_bg_strong: Color32,
+    pub overlay_border: Color32,
+    /// The surface an earlier step of the trail sits on: its outline and the
+    /// lines of its hatch.
+    pub trace_surface_border: Color32,
+    pub trace_surface_hatch: Color32,
     // -- Syntax ---------------------------------------------------------------
     pub syn_type: Color32,
     pub syn_comment: Color32,
@@ -150,6 +183,13 @@ impl Tokens {
             trace_gold: oklch(0.7952, 0.1617, 86.05),
             focus: oklch(0.78, 0.15, 220.0),
             relative: oklch(0.72, 0.12, 182.5),
+            relative_ring: oklch(0.76, 0.12, 182.5),
+            relative_text: oklch(0.84, 0.1, 182.5),
+            overlay_bg: css_alpha(oklch(0.1785, 0.0041, 285.98), 158),
+            overlay_bg_strong: css_alpha(oklch(0.1553, 0.0042, 285.9), 199),
+            overlay_border: css_alpha(Color32::WHITE, 26),
+            trace_surface_border: css_alpha(oklch(0.80, 0.025, 250.0), 128),
+            trace_surface_hatch: css_alpha(oklch(0.86, 0.02, 250.0), 31),
             syn_type: oklch(0.828, 0.189, 84.4),
             syn_comment: oklch(0.792, 0.209, 151.7),
             syn_doc: oklch(0.871, 0.15, 154.4),
@@ -251,6 +291,13 @@ pub const WIRE_WIDTH_DENSE: f32 = 1.5;
 /// Ring around a focused scope: width and gap.
 pub const FOCUS_RING_WIDTH: f32 = 2.0;
 pub const FOCUS_RING_GAP: f32 = 2.0;
+/// The frame of the exploration in the trace tray: the alpha of its outline
+/// (on `focus`) and of its fill (on `info`), out of 255.
+pub const EXPLORATION_BORDER_ALPHA: u8 = 153;
+pub const EXPLORATION_FILL_ALPHA: u8 = 26;
+/// The relative-focus slot: the alpha of its wash and of its dashed border.
+pub const RELATIVE_WASH_ALPHA: u8 = 20;
+pub const RELATIVE_BORDER_ALPHA: u8 = 140;
 /// Hatching of a constructor: stroke, period, alpha out of 255.
 pub const HATCH_STROKE: f32 = 3.0;
 pub const HATCH_PERIOD: f32 = 10.0;

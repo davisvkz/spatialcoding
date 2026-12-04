@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use super::*;
+use super::actions::CanvasTrace;
 use crate::analysis::dependencies::LineSpan;
 use crate::edges::edge_store::{EdgeKind, EdgeStore, NameSpan};
 
@@ -152,6 +153,95 @@ fn relative_focus_narrows_the_members_to_the_ones_the_focus_touches() {
 }
 
 #[test]
+fn the_filter_lists_every_member_again_and_the_row_stays_picked() {
+    let world = World::new();
+    let scene = world.scene();
+    let options = Options::default();
+    let mut state = TraceState::new(parse(), Direction::Callers);
+    assert!(!state.set_filter(false), "no row is picked: nothing to filter");
+
+    state.select(Some(key("src/main.rs::main()")));
+    assert_eq!(visible_members(&scene, state.frame(), &options).shown, [key("src/parse.rs::alpha()")]);
+    // Off: all six, whatever Members says, and the row is still the focus.
+    assert!(state.set_filter(false));
+    let view = visible_members(&scene, state.frame(), &options);
+    assert_eq!((view.shown.len(), view.total, view.narrowed_to), (6, 6, None));
+    assert_eq!(state.frame().focus, Some(key("src/main.rs::main()")));
+    assert_eq!(state.perspective(), Some((key("src/main.rs::main()"), Direction::Callers)), "the call sites are still the row's");
+    assert!(state.set_filter(true));
+    assert_eq!(visible_members(&scene, state.frame(), &options).shown.len(), 1);
+
+    // Another row starts filtered again; so does the same row picked later.
+    assert!(state.set_filter(false));
+    state.select(Some(key("src/run.rs::run()")));
+    assert!(!state.frame().unfiltered);
+    assert_eq!(visible_members(&scene, state.frame(), &options).shown.len(), 4);
+    assert!(state.set_filter(false));
+    assert!(state.release_focus());
+    assert!(!state.frame().unfiltered, "letting go of the row forgets its filter");
+}
+
+#[test]
+fn the_tray_opens_as_the_design_does() {
+    let options = Options::default();
+    assert_eq!((options.members, options.order), (Members::Connected, Order::Access));
+    assert_eq!((options.traced, options.connected), (Fold::Open, Fold::Folded), "the traced cards open, the connected ones folded");
+    assert_eq!(options.signatures, Signatures::Auto);
+    let state = TraceState::new(parse(), Direction::Callers);
+    assert!(!state.sized, "a third of the canvas until the tray is resized");
+}
+
+/// What the canvas marks: read from the tray as it is.
+#[test]
+fn the_canvas_lights_both_sides_and_only_the_trail_is_gold() {
+    use super::actions::canvas_of;
+
+    let world = World::new();
+    let scene = world.scene();
+    let marks = |state: &TraceState| {
+        let sites = super::actions::sites(state, &scene);
+        let callers = rows(&connected(&scene, state.primary(), Direction::Callers));
+        let dependencies = rows(&connected(&scene, state.primary(), Direction::Dependencies));
+        canvas_of(state, &scene, &sites, &callers, &dependencies)
+    };
+    // parse.rs, read by its callers: its dependency is lit too.
+    let mut state = TraceState::new(parse(), Direction::Callers);
+    let open = marks(&state);
+    assert_eq!(open.callers.iter().map(|mark| mark.node).collect::<Vec<_>>(), [MAIN_NODE, RUN_NODE]);
+    assert_eq!(open.dependencies.iter().map(|mark| mark.node).collect::<Vec<_>>(), [TYPES_NODE]);
+    assert_eq!(open.lit().len(), 3);
+    assert!(open.trail.is_empty() && open.steps.is_empty(), "one step: nothing is gold but its ring");
+    assert_eq!(open.lines_of(PARSE_NODE), (0..6).collect(), "every member of the traced file");
+    assert_eq!(open.nodes(), [PARSE_NODE, RUN_NODE, MAIN_NODE, TYPES_NODE].into_iter().collect());
+
+    // run() is picked: one pair, and the four members it touches.
+    state.select(Some(key("src/run.rs::run()")));
+    let picked = marks(&state);
+    let primary = picked.primary.unwrap();
+    assert_eq!(picked.lit(), [(picked.focus.unwrap(), primary)], "a caller uses the traced construct");
+    assert_eq!(picked.neighbours().iter().map(|mark| mark.node).collect::<Vec<_>>(), [RUN_NODE]);
+    assert_eq!(picked.lines_of(PARSE_NODE), [0, 1, 2, 3].into_iter().collect());
+    assert!(picked.lines_of(MAIN_NODE).is_empty() && picked.lines_of(TYPES_NODE).is_empty());
+    assert_eq!(picked.nodes(), [PARSE_NODE, RUN_NODE].into_iter().collect());
+    // The filter is the tray's: the canvas keeps what the row touches.
+    state.set_filter(false);
+    assert_eq!(marks(&state), picked);
+
+    // Followed: run() is traced, and its link to parse.rs is the trail.
+    state.step_into();
+    let followed = marks(&state);
+    assert_eq!(followed.primary.map(|mark| (mark.node, mark.decl_line)), Some((RUN_NODE, 2)));
+    assert_eq!(followed.steps.iter().map(|mark| mark.node).collect::<Vec<_>>(), [PARSE_NODE]);
+    assert_eq!(followed.trail, [(followed.primary.unwrap(), followed.steps[0])], "run() uses parse.rs: user first");
+    assert!(followed.focus.is_none());
+    assert!(followed.callers.is_empty(), "nobody in this world calls run()");
+    assert!(followed.lines_of(MAIN_NODE).is_empty() && followed.lines_of(TYPES_NODE).is_empty(), "nothing of the step before");
+    // A pair is lit once however it is reached.
+    let twice = CanvasTrace { callers: vec![primary, primary], ..open.clone() };
+    assert_eq!(twice.lit().len(), 2, "the caller once, the dependency once");
+}
+
+#[test]
 fn dependencies_narrow_to_the_member_that_uses_the_focus() {
     let world = World::new();
     let scene = world.scene();
@@ -170,7 +260,7 @@ fn access_order_puts_public_first_and_keeps_source_order_inside() {
     let options = Options { members: Members::All, order: Order::Access, ..Options::default() };
     let view = visible_members(&scene, state.frame(), &options);
     assert!(!view.shown.is_empty());
-    let source = visible_members(&scene, state.frame(), &Options { members: Members::All, ..Options::default() });
+    let source = visible_members(&scene, state.frame(), &Options { members: Members::All, order: Order::Source, ..Options::default() });
     assert_eq!(view.shown.len(), source.shown.len());
 }
 

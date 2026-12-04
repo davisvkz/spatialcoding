@@ -577,9 +577,18 @@ pub fn refresh_relations_in_background(state: &mut AppState, repaint: Option<egu
 /// What the user is looking at stays where it is on screen: the point under
 /// `pointer` when given, else the selected symbol or file when it is in view,
 /// else the center of the canvas. `Classic` only turns the levels off.
+///
+/// The canvas does it next frame, where the cards are known: the selected
+/// card stays where it is rather than the middle of its file. A level that
+/// lays the files out at another shape (Module and Code draw them as their
+/// cards) lays them out again, and puts the construct under that point back
+/// where it was on screen.
 pub fn set_detail_level(state: &mut AppState, level: CanvasMode, pointer: Option<egui::Pos2>) {
+    let from = state.settings.canvas_mode;
     state.settings.canvas_mode = level;
-    let Some(zoom) = level.preset_zoom() else { return };
+    if from.shape() == level.shape() && level.preset_zoom().is_none() {
+        return;
+    }
     let rect = if state.canvas_rect.is_positive() {
         state.canvas_rect
     } else {
@@ -588,7 +597,22 @@ pub fn set_detail_level(state: &mut AppState, level: CanvasMode, pointer: Option
     let at = pointer
         .or_else(|| selection_screen_anchor(state).filter(|at| rect.contains(*at)))
         .unwrap_or_else(|| rect.center());
-    state.viewport.zoom_to(zoom, at);
+    // The first level chosen since the last frame says what the files are
+    // drawn as now, to read what is under the point.
+    let from = state.pending_reframe.map_or(from, |pending| pending.from);
+    state.pending_reframe = Some(crate::state::Reframe { at, zoom: level.preset_zoom(), from, pointer: pointer.is_some() });
+}
+
+/// Puts back the pins of the shape the files are laid out at now: a file
+/// pinned at that shape goes where it was pinned, the others are free.
+pub fn apply_pins_of_shape(state: &mut AppState, shape: crate::nodes::file_node::Shape) {
+    state.pins.set_shape(shape);
+    for file in state.node_store.file_nodes.values_mut() {
+        match state.pins.get(&file.path) {
+            Some(position) => (file.position, file.pinned) = (position, true),
+            None => file.pinned = false,
+        }
+    }
 }
 
 /// Where the selected symbol (its first line) or file is on screen now.
@@ -613,10 +637,12 @@ pub fn center_on_screen_point(state: &mut AppState, screen_point: egui::Pos2) {
     center_on_world_point(state, world);
 }
 
-/// Brings `world` to the middle of the canvas, without changing the zoom.
+/// Brings `world` to the middle of the canvas (of the part of it the
+/// floating trace tray does not cover), without changing the zoom.
 pub fn center_on_world_point(state: &mut AppState, world: egui::Pos2) {
     let rect = if state.canvas_rect.is_positive() {
-        state.canvas_rect
+        // The middle of what the trace tray leaves in view.
+        state.above_tray(state.canvas_rect, state.canvas_rect.left(), state.canvas_rect.right())
     } else {
         egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))
     };

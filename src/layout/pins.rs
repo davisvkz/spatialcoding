@@ -8,6 +8,10 @@
 //! the settings, so that positions, which change all the time, do not make
 //! `settings.json` change.
 //!
+//! Module and Code lay the files out as their cards, the other levels as
+//! their source (see [`Shape`]), so a file has two places, and its pins are
+//! kept apart: a pin made at one shape is used at that shape only.
+//!
 //! A pin is keyed by the file's path from the project root, with `/`, the
 //! same text a [`ConstructKey`](crate::model::ConstructKey) of a file starts
 //! with, so it does not depend on where the project is on disk or on the ids
@@ -19,9 +23,12 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::nodes::file_node::Shape;
+
 /// The version of the pins file. Version 2 added the session; a version 1
-/// file is read as one without a session.
-pub const VERSION: u32 = 2;
+/// file is read as one without a session. Version 3 added the pins of the
+/// files drawn as their cards; an older file has only the others.
+pub const VERSION: u32 = 3;
 
 /// What was on the canvas when the project was last used: the files that
 /// were open, where the camera was and the detail level.
@@ -56,6 +63,9 @@ struct PinsFile {
     /// Where the project was when the file was written; for a person reading it.
     root: String,
     files: BTreeMap<String, [f32; 2]>,
+    /// The pins made while the files were drawn as their cards.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    cards: BTreeMap<String, [f32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session: Option<Session>,
 }
@@ -63,7 +73,12 @@ struct PinsFile {
 #[derive(Debug, Default, Clone)]
 pub struct PinStore {
     root: Option<PathBuf>,
+    /// The pins of the files drawn as their source.
     pins: BTreeMap<String, [f32; 2]>,
+    /// The pins of the files drawn as their cards.
+    cards: BTreeMap<String, [f32; 2]>,
+    /// The shape the pins are read and made at now.
+    shape: Shape,
     /// The directory the pins file goes in; `None` keeps them in memory only.
     directory: Option<PathBuf>,
     changed: bool,
@@ -81,6 +96,7 @@ impl PinStore {
                 Ok(text) => match serde_json::from_str::<PinsFile>(&text) {
                     Ok(read) if read.version <= VERSION => {
                         store.pins = read.files.into_iter().filter(|(relative, _)| root.join(relative).exists()).collect();
+                        store.cards = read.cards.into_iter().filter(|(relative, _)| root.join(relative).exists()).collect();
                         store.session = read.session.map(|mut session| {
                             session.open.retain(|relative| root.join(relative).is_file());
                             session
@@ -126,44 +142,71 @@ impl PinStore {
         Some(self.root.as_ref()?.join(relative))
     }
 
-    /// The pinned position of the file at `path`, if it is pinned.
-    pub fn get(&self, path: &Path) -> Option<egui::Pos2> {
-        let key = relative_to(self.root.as_ref()?, path)?;
-        self.pins.get(&key).map(|[x, y]| egui::pos2(*x, *y))
+    /// The shape the pins are for now.
+    pub fn shape(&self) -> Shape {
+        self.shape
     }
 
-    /// Pins the file at `path` at `position`. A file outside the project is
-    /// not pinned.
+    /// Reads and makes the pins of `shape` from now on.
+    pub fn set_shape(&mut self, shape: Shape) {
+        self.shape = shape;
+    }
+
+    fn active(&self) -> &BTreeMap<String, [f32; 2]> {
+        match self.shape {
+            Shape::Source => &self.pins,
+            Shape::Cards => &self.cards,
+        }
+    }
+
+    fn active_mut(&mut self) -> &mut BTreeMap<String, [f32; 2]> {
+        match self.shape {
+            Shape::Source => &mut self.pins,
+            Shape::Cards => &mut self.cards,
+        }
+    }
+
+    /// The pinned position of the file at `path` at the current shape, if
+    /// it is pinned there.
+    pub fn get(&self, path: &Path) -> Option<egui::Pos2> {
+        let key = relative_to(self.root.as_ref()?, path)?;
+        self.active().get(&key).map(|[x, y]| egui::pos2(*x, *y))
+    }
+
+    /// Pins the file at `path` at `position`, at the current shape. A file
+    /// outside the project is not pinned.
     pub fn pin(&mut self, path: &Path, position: egui::Pos2) {
         let Some(key) = self.root.as_ref().and_then(|root| relative_to(root, path)) else { return };
         let value = [position.x, position.y];
-        if self.pins.insert(key, value) != Some(value) {
+        if self.active_mut().insert(key, value) != Some(value) {
             self.changed = true;
         }
     }
 
     pub fn unpin(&mut self, path: &Path) {
         if let Some(key) = self.root.as_ref().and_then(|root| relative_to(root, path))
-            && self.pins.remove(&key).is_some()
+            && self.active_mut().remove(&key).is_some()
         {
             self.changed = true;
         }
     }
 
-    /// Forgets every pin of the project.
+    /// Forgets every pin of the project, at both shapes.
     pub fn clear(&mut self) {
-        if !self.pins.is_empty() {
+        if !self.pins.is_empty() || !self.cards.is_empty() {
             self.pins.clear();
+            self.cards.clear();
             self.changed = true;
         }
     }
 
+    /// The pins at the current shape.
     pub fn len(&self) -> usize {
-        self.pins.len()
+        self.active().len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.pins.is_empty()
+        self.active().is_empty()
     }
 
     pub fn root(&self) -> Option<&Path> {
@@ -190,6 +233,7 @@ impl PinStore {
             version: VERSION,
             root: root.to_string_lossy().into_owned(),
             files: self.pins.clone(),
+            cards: self.cards.clone(),
             session: self.session.clone(),
         })
         .unwrap_or_default();
@@ -252,6 +296,37 @@ mod tests {
         let mut pins = again;
         pins.set_session(None);
         assert!(pins.is_changed() && pins.session().is_none());
+    }
+
+    #[test]
+    fn each_shape_has_its_own_pins_and_a_version_2_file_has_only_the_source_ones() {
+        let (dir, root) = project();
+        let layouts = dir.path().join("layouts");
+        let a = root.join("src/a.rs");
+        let mut pins = PinStore::for_root(&root, Some(layouts.clone()));
+        pins.pin(&a, egui::pos2(1.0, 2.0));
+        pins.set_shape(Shape::Cards);
+        assert_eq!(pins.get(&a), None, "a pin made at the source shape is not one at the cards shape");
+        pins.pin(&a, egui::pos2(300.0, 400.0));
+        assert_eq!(pins.get(&a), Some(egui::pos2(300.0, 400.0)));
+        pins.save_if_changed();
+
+        let mut again = PinStore::for_root(&root, Some(layouts.clone()));
+        assert_eq!(again.shape(), Shape::Source);
+        assert_eq!(again.get(&a), Some(egui::pos2(1.0, 2.0)));
+        again.set_shape(Shape::Cards);
+        assert_eq!(again.get(&a), Some(egui::pos2(300.0, 400.0)));
+        again.clear();
+        assert!(again.is_empty());
+        again.set_shape(Shape::Source);
+        assert!(again.is_empty(), "forgetting the pins forgets both shapes");
+
+        let file = PinStore::file_for(&layouts, &root);
+        std::fs::write(&file, r#"{"version": 2, "root": "x", "files": {"src/a.rs": [5.0, 6.0]}}"#).unwrap();
+        let mut old = PinStore::for_root(&root, Some(layouts));
+        assert_eq!(old.get(&a), Some(egui::pos2(5.0, 6.0)));
+        old.set_shape(Shape::Cards);
+        assert_eq!(old.get(&a), None);
     }
 
     #[test]

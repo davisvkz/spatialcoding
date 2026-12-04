@@ -385,6 +385,8 @@ fn folder_frames_show_by_default_and_names_follow_the_display_switches() {
         "{texts:?}"
     );
 
+    // Folder Names is a switch alone: no Min Size slider.
+    assert!(app.query_by_label("Min Size").is_none());
     app.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Folder Names")
         .click();
     app.run();
@@ -454,22 +456,19 @@ fn classic_folder_names_stay_readable_at_minimum_zoom() {
     assert_eq!(font.family, egui::FontFamily::Proportional);
     assert_eq!(font.size, 16.0, "36 world px at zoom 0.5, capped at 16");
     assert!(fallback == FOLDER_NAME || color == FOLDER_NAME, "dim grey: {fallback:?} {color:?}");
-    // Zoomed out as far as the canvas goes, with Min Size at its lowest and at its highest.
+    // Zoomed out as far as the canvas goes, the name stays at its floor.
     // (Names that overlap would join into one text; each is read apart here.)
     let src = folder(&app, &fx, "src");
     let corner = app.app_state().node_store.get_folder(src).unwrap().bounds.min;
-    for (min_size, expected) in [(0.0, 10.0), (0.6, 13.6), (1.0, 16.0)] {
-        {
-            let s = app.app_state_mut();
-            s.settings.folders.min_size_pct = min_size;
-            s.settings.folders.merge_overlapping_labels = false;
-            s.viewport.zoom = spatialcoding::nodes::lod::MIN_ZOOM;
-            s.viewport.target_zoom = spatialcoding::nodes::lod::MIN_ZOOM;
-        }
-        app.show_at(corner, CANVAS_SPOT);
-        let (font, ..) = name_of(&app).unwrap_or_else(|| panic!("the name is drawn with Min Size at {min_size}"));
-        assert!((font.size - expected).abs() < 1e-3, "Min Size {min_size}: {}", font.size);
+    {
+        let s = app.app_state_mut();
+        s.settings.folders.merge_overlapping_labels = false;
+        s.viewport.zoom = spatialcoding::nodes::lod::MIN_ZOOM;
+        s.viewport.target_zoom = spatialcoding::nodes::lod::MIN_ZOOM;
     }
+    app.show_at(corner, CANVAS_SPOT);
+    let (font, ..) = name_of(&app).expect("the name is drawn zoomed out");
+    assert!((font.size - 13.6).abs() < 1e-3, "{}", font.size);
 }
 
 #[test]

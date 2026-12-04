@@ -58,6 +58,43 @@ pub enum ParseResult {
 
 const UTIL: &str = "pub fn run(set: &GlobSet) -> bool {\n    set.is_empty()\n}\n";
 
+/// A file whose functions call one another, as in the reference: `main →
+/// run → {types, special} → print_stats`, with modules and a `use` line
+/// that use nothing of it.
+const MAIN: &str = "\
+use std::io;
+
+mod flags;
+mod haystack;
+mod logger;
+mod search;
+
+fn main() {
+    if let Err(err) = run() {
+        eprintln!(\"{err:#}\");
+    }
+}
+
+fn run() -> io::Result<()> {
+    let total = types();
+    special(total);
+    Ok(())
+}
+
+fn types() -> usize {
+    print_stats(3);
+    3
+}
+
+fn special(n: usize) {
+    print_stats(n);
+}
+
+fn print_stats(n: usize) {
+    println!(\"{n}\");
+}
+";
+
 /// The project in a folder of a fixed name, rewritten each time.
 fn project() -> PathBuf {
     let root = std::env::temp_dir().join("etchpad-snap");
@@ -65,6 +102,7 @@ fn project() -> PathBuf {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("src/lib.rs"), LIB).unwrap();
     std::fs::write(root.join("src/util.rs"), UTIL).unwrap();
+    std::fs::write(root.join("src/main.rs"), MAIN).unwrap();
     std::fs::canonicalize(root).unwrap()
 }
 
@@ -82,14 +120,22 @@ fn rendered(size: Vec2) -> App {
 
 /// The project open, `lib.rs` shown at `level`.
 fn at_level(level: CanvasMode) -> App {
+    showing("src/lib.rs", &["src/lib.rs", "src/util.rs"], level)
+}
+
+/// The files `open` of the project open, `shown` at the top left of the
+/// canvas at `level`. The level is chosen first: Module and Code lay the
+/// files out at the size of their cards.
+fn showing(shown: &str, open: &[&str], level: CanvasMode) -> App {
     let root = project();
     let mut app = rendered(Vec2::new(1400.0, 900.0));
     app.state_mut().open_folder(root.clone());
     app.run();
-    let id = app.open(&root.join("src/lib.rs"));
-    app.open(&root.join("src/util.rs"));
-    app.show_at(app.node_position(id), Pos2::new(420.0, 160.0));
+    let ids: Vec<u64> = open.iter().map(|path| app.open(&root.join(path))).collect();
+    let id = ids[open.iter().position(|path| *path == shown).expect("the file shown is open")];
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), level, None);
+    app.run();
+    app.show_at(app.node_position(id), Pos2::new(420.0, 160.0));
     app.run();
     app
 }
@@ -116,6 +162,18 @@ fn module() {
 #[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
 fn code() {
     at_level(CanvasMode::Code).snapshot("etchpad_code");
+}
+
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn module_columns() {
+    showing("src/main.rs", &["src/main.rs"], CanvasMode::Module).snapshot("etchpad_module_columns");
+}
+
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn code_columns() {
+    showing("src/main.rs", &["src/main.rs"], CanvasMode::Code).snapshot("etchpad_code_columns");
 }
 
 const STORE: &str = "\
@@ -306,9 +364,35 @@ fn trace_tray() {
     app.run();
     let mut world = crate::trace_tray::world_on(fx, app);
     crate::trace_tray::explore(&mut world.app, "src/parse.rs", "callers");
+    // Taller than a third of the canvas: the picked card and its ribbons fit.
+    spatialcoding::trace::actions::resize_to(world.app.app_state_mut(), 520.0).unwrap();
     crate::trace_tray::press(&mut world.app, Key::J);
     crate::trace_tray::press(&mut world.app, Key::J);
+    world.app.run();
     world.app.snapshot("etchpad_trace_tray");
+}
+
+/// A trail of three steps: the two already walked are columns with their
+/// cards on the hatched surface, joined by gold ribbons to the next step.
+#[test]
+#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
+fn trace_trail() {
+    use egui::Key;
+    let fx = fixture_named("etchpad-snap-trace-trail");
+    crate::trace_tray::write_files(&fx);
+    let mut app = rendered(Vec2::new(1400.0, 900.0));
+    app.state_mut().open_folder(fx.root.clone());
+    app.run();
+    let mut world = crate::trace_tray::world_on(fx, app);
+    crate::trace_tray::explore(&mut world.app, "src/boot.rs::boot()", "dependencies");
+    spatialcoding::trace::actions::resize_to(world.app.app_state_mut(), 420.0).unwrap();
+    // boot → run → alpha.
+    crate::trace_tray::press(&mut world.app, Key::J);
+    crate::trace_tray::press(&mut world.app, Key::Enter);
+    crate::trace_tray::press(&mut world.app, Key::J);
+    crate::trace_tray::press(&mut world.app, Key::L);
+    world.app.run();
+    world.app.snapshot("etchpad_trace_trail");
 }
 
 /// The trace on the canvas: `run()` is read at Module, so its card has the

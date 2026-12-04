@@ -89,7 +89,7 @@ pub fn sites(trace: &TraceState, scene: &Scene) -> Vec<CallSite> {
 
 /// A construct of the trace as the canvas finds it: the file node it is in
 /// and its lines there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CanvasMark {
     pub node: u64,
     /// First and last line; `None` for a whole file.
@@ -98,13 +98,25 @@ pub struct CanvasMark {
     pub decl_line: usize,
 }
 
-/// What the canvas shows of the open tray: the construct being traced, its
-/// callers or dependencies, the one in focus and the current call site.
+/// What the canvas shows of the open tray. The trail is gold; what the
+/// traced construct meets is lit in the wires' own colors; everything else
+/// is quiet. With a caller or dependency picked (the relative focus) only it
+/// and the members it touches stay lit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanvasTrace {
     pub primary: Option<CanvasMark>,
-    pub connected: Vec<CanvasMark>,
+    /// The other steps of the trail.
+    pub steps: Vec<CanvasMark>,
+    /// The links of the trail, as (user, used), in the order of the steps.
+    pub trail: Vec<(CanvasMark, CanvasMark)>,
+    /// What uses the traced construct and what it uses: both sides, whatever
+    /// column the tray has open.
+    pub callers: Vec<CanvasMark>,
+    pub dependencies: Vec<CanvasMark>,
     pub focus: Option<CanvasMark>,
+    /// The members of the traced construct that are part of the trace: all
+    /// of them, or with a focus the ones it touches.
+    pub members: Vec<CanvasMark>,
     pub direction: Direction,
     /// File node and 0-based line of the current call site.
     pub site: Option<(u64, usize)>,
@@ -117,29 +129,50 @@ pub struct CanvasTrace {
 }
 
 impl CanvasTrace {
-    /// The ends of the wires on the traced path, as (user, used): a caller
-    /// uses the traced construct, which uses its dependencies.
-    pub fn wires(&self) -> Vec<(CanvasMark, CanvasMark)> {
+    /// The ends of the wires that are lit, as (user, used): a caller uses
+    /// the traced construct, which uses its dependencies. With a focus, the
+    /// one pair it makes with the traced construct. Each pair is there once.
+    pub fn lit(&self) -> Vec<(CanvasMark, CanvasMark)> {
         let Some(primary) = self.primary else { return Vec::new() };
-        self.connected
-            .iter()
-            .map(|other| match self.direction {
-                Direction::Callers => (*other, primary),
-                Direction::Dependencies => (primary, *other),
-            })
-            .collect()
+        let mut pairs: Vec<(CanvasMark, CanvasMark)> = match self.focus {
+            Some(focus) => vec![match self.direction {
+                Direction::Callers => (focus, primary),
+                Direction::Dependencies => (primary, focus),
+            }],
+            None => self.callers.iter().map(|caller| (*caller, primary)).chain(self.dependencies.iter().map(|used| (primary, *used))).collect(),
+        };
+        let mut seen = std::collections::HashSet::new();
+        pairs.retain(|pair| seen.insert(*pair));
+        pairs
+    }
+
+    /// The constructs next to the traced one that are lit: the picked one,
+    /// or with none picked every caller and dependency.
+    pub fn neighbours(&self) -> Vec<CanvasMark> {
+        match self.focus {
+            Some(focus) => vec![focus],
+            None => self.callers.iter().chain(&self.dependencies).copied().collect(),
+        }
     }
 
     /// The lines of file `node` that are part of the trace: a card that
-    /// holds none of them is not.
+    /// holds none of them is veiled.
     pub fn lines_of(&self, node: u64) -> std::collections::HashSet<usize> {
         self.primary
             .iter()
-            .chain(&self.connected)
-            .chain(&self.focus)
+            .filter(|primary| primary.lines.is_some())
+            .chain(&self.steps)
+            .chain(&self.neighbours())
+            .chain(&self.members)
             .filter(|mark| mark.node == node)
             .map(|mark| mark.decl_line)
             .collect()
+    }
+
+    /// The files that hold something of the trace: at the levels that draw
+    /// no cards, the others are veiled.
+    pub fn nodes(&self) -> std::collections::HashSet<u64> {
+        self.primary.iter().chain(&self.steps).chain(&self.neighbours()).map(|mark| mark.node).collect()
     }
 }
 
@@ -153,9 +186,10 @@ fn rows_of(trace: &TraceState, scene: &Scene) -> Vec<ConstructKey> {
     rows(&connected(scene, trace.primary(), trace.direction()))
 }
 
-/// The marks of the tray on the canvas, from the places and the rows already
-/// worked out.
-pub(super) fn canvas_of(trace: &TraceState, scene: &Scene, places: &[CallSite], rows: &[ConstructKey]) -> CanvasTrace {
+/// The marks of the tray on the canvas, from the places and the callers and
+/// dependencies already worked out. Read from the tray as it is now, so the
+/// canvas never shows the marks of the step before.
+pub(super) fn canvas_of(trace: &TraceState, scene: &Scene, places: &[CallSite], callers: &[ConstructKey], dependencies: &[ConstructKey]) -> CanvasTrace {
     let mark = |key: &ConstructKey| {
         let construct = scene.construct(key)?;
         let node = scene.open_node_of(key)?;
@@ -167,15 +201,39 @@ pub(super) fn canvas_of(trace: &TraceState, scene: &Scene, places: &[CallSite], 
         })
     };
     let frame = trace.frame();
+    let primary = trace.primary();
     let place = places.get(frame.call_site.min(places.len().saturating_sub(1))).filter(|site| !super::reach::is_closed_id(site.node));
     let site_name = place.and_then(|site| {
         let line = scene.file(&site.from)?.line_bytes(site.line);
         (site.bytes != line && site.bytes.start >= line.start).then(|| (site.bytes.start - line.start, site.bytes.end - line.start))
     });
+    // A step is a dependency of the one before it (which uses it) or a
+    // caller of it.
+    let trail = frame
+        .trail
+        .windows(2)
+        .filter_map(|pair| {
+            let (before, after) = (mark(&pair[0].key)?, mark(&pair[1].key)?);
+            Some(match pair[1].via? {
+                Direction::Dependencies => (before, after),
+                Direction::Callers => (after, before),
+            })
+        })
+        .collect();
+    let mut members: Vec<CanvasMark> = match &frame.focus {
+        Some(focus) => super::touched(scene, primary, frame.direction, Some(focus)).iter().filter_map(mark).collect(),
+        None => super::members(scene, primary).iter().filter_map(mark).collect(),
+    };
+    // The touched ones come out of a set: the same marks are always equal.
+    members.sort_by_key(|mark| (mark.node, mark.decl_line));
     CanvasTrace {
-        primary: mark(trace.primary()),
-        connected: rows.iter().filter_map(mark).collect(),
+        primary: mark(primary),
+        steps: frame.trail.iter().enumerate().filter(|(index, _)| *index != frame.primary).filter_map(|(_, step)| mark(&step.key)).collect(),
+        trail,
+        callers: callers.iter().filter_map(mark).collect(),
+        dependencies: dependencies.iter().filter_map(mark).collect(),
         focus: frame.focus.as_ref().and_then(mark),
+        members,
         direction: trace.direction(),
         site: place.map(|site| (site.node, site.line)),
         site_name,
@@ -205,6 +263,7 @@ pub fn describe(state: &AppState) -> Value {
         "rows": rows(&shown).iter().map(|key| key.as_str().to_owned()).collect::<Vec<_>>(),
         "calls": totals(&shown).0,
         "focus": frame.focus.as_ref().map(|key| key.as_str()),
+        "filter": frame.focus.is_some() && !frame.unfiltered,
         "members": { "shown": view.shown.len(), "total": view.total },
         "call_site": { "index": if places.is_empty() { 0 } else { frame.call_site + 1 }, "count": places.len() },
         "position": { "at": trace.position().0, "of": trace.position().1 },
@@ -425,6 +484,16 @@ pub fn clear_focus(state: &mut AppState) -> Outcome {
     require_open(state)?;
     if let Some(trace) = &mut state.trace {
         trace.release_focus();
+    }
+    Ok(describe(state))
+}
+
+/// The Filter of the relative notice: narrows the members to the ones the
+/// picked row touches, or shows them all with the row still picked.
+pub fn filter(state: &mut AppState, on: bool) -> Outcome {
+    require_open(state)?;
+    if !state.trace.as_mut().is_some_and(|trace| trace.set_filter(on)) {
+        return Err("pick a caller or a dependency first".into());
     }
     Ok(describe(state))
 }

@@ -102,10 +102,21 @@ fn trace(app: &App) -> &spatialcoding::trace::TraceState {
     app.app_state().trace.as_ref().expect("the tray is open")
 }
 
+/// Where the tray is drawn, over the canvas.
+fn tray_rect(app: &App) -> egui::Rect {
+    app.app_state().trace_rect.expect("the tray is drawn")
+}
+
+/// Makes the docked tray tall enough for a picked card and its lines.
+fn tall(app: &mut App) {
+    spatialcoding::trace::actions::resize_to(app.app_state_mut(), 520.0).unwrap();
+    app.run();
+}
+
 #[test]
 fn callers_narrow_the_members_and_count_the_call_sites() {
     let mut w = world();
-    let canvas_before = w.app.app_state().canvas_rect.height();
+    let canvas_before = w.app.app_state().canvas_rect;
     explore(&mut w.app, "src/parse.rs", "callers");
 
     // Both columns are counted from the start; the callers are listed.
@@ -114,7 +125,16 @@ fn callers_narrow_the_members_and_count_the_call_sites() {
     assert!(shown(&w.app, "Showing 4 of 6 members: the ones with callers"));
     assert!(shown(&w.app, "run \u{b7} 4 calls") && shown(&w.app, "main \u{b7} 1 call"));
     assert!(!shown(&w.app, "No call sites"), "nothing is picked yet");
-    assert!(w.app.app_state().canvas_rect.height() < canvas_before, "the tray takes room from the canvas");
+    // The tray floats over the canvas, a margin away from its edges, and
+    // takes no room from it: a third of its height at most until resized.
+    let canvas = w.app.app_state().canvas_rect;
+    assert_eq!(canvas, canvas_before, "the canvas keeps its room");
+    let tray = tray_rect(&w.app);
+    let inset = spatialcoding::ui::trace_tray::INSET;
+    assert!(canvas.shrink(inset - 0.5).contains_rect(tray), "inside the canvas, {inset} px from its edges: {tray:?} in {canvas:?}");
+    assert!((tray.bottom() - (canvas.bottom() - inset)).abs() < 1.0 && (tray.center().x - canvas.center().x).abs() < 1.0, "at the bottom, centered");
+    assert!(tray.height() <= canvas.height() / 3.0 + 0.5, "a third of the canvas at most");
+    assert!(w.app.app_state().under_tray(tray.center()) && !w.app.app_state().under_tray(canvas.center_top() + egui::vec2(0.0, 20.0)));
 
     // main: one of the six members, one place.
     press(&mut w.app, Key::J);
@@ -142,7 +162,8 @@ fn callers_narrow_the_members_and_count_the_call_sites() {
     assert!(shown(&w.app, "Showing 4 of 6 members: the ones with callers"), "all the connected members are back");
     press(&mut w.app, Key::Escape);
     assert!(w.app.app_state().trace.is_none());
-    assert!((w.app.app_state().canvas_rect.height() - canvas_before).abs() < 1.0, "the canvas has its room back");
+    assert!(w.app.app_state().trace_rect.is_none(), "nothing is over the canvas now");
+    assert_eq!(w.app.app_state().canvas_rect, canvas_before);
 }
 
 #[test]
@@ -222,6 +243,11 @@ fn a_construct_with_no_relation_says_so_and_never_shows_a_bare_zero() {
     explore(&mut w.app, "src/parse.rs::eps()", "callers");
     assert!(shown(&w.app, "No callers in the 5 open files and 6 closed ones"), "the rest of the folder was read too");
     assert!(shown(&w.app, "Callers \u{b7} 0"), "settled, so zero is true");
+    // Two steps that no place in the code joins: the gutter has a dash where
+    // the position would be.
+    spatialcoding::commands::run(w.app.app_state_mut(), "trace:exploreTrail", &json!({ "keys": ["src/types.rs", "src/parse.rs::eps()"] })).unwrap();
+    w.app.run();
+    assert!(shown(&w.app, "No call sites") && !shown(&w.app, "Call site 1/1"));
 
     // While the indexer waits, an empty column is a column still loading.
     let fx = fixture();
@@ -259,39 +285,42 @@ fn the_tray_maximizes_minimizes_and_closes_without_moving_the_canvas() {
     let zoom = w.app.app_state().viewport.zoom;
     let offset = w.app.app_state().viewport.offset;
     explore(&mut w.app, "src/parse.rs", "callers");
-    let docked = w.app.app_state().canvas_rect.height();
-    assert!(docked < canvas.height());
+    let docked = tray_rect(&w.app);
+    assert!(docked.height() < canvas.height() && docked.width() < canvas.width());
 
     w.app.get_by_label("Maximize the trace tray").click();
     for _ in 0..3 {
         w.app.step();
     }
     assert_eq!(trace(&w.app).tray, TrayMode::Maximized);
-    assert!(w.app.app_state().canvas_rect.height() < docked, "a maximized tray leaves less of the canvas");
+    assert_eq!(tray_rect(&w.app), canvas, "a maximized tray covers the canvas");
+    assert!(w.app.query_by_label("Trace tray bar").is_none(), "nothing to resize while it is maximized");
     w.app.get_by_label("Restore the trace tray").click();
     for _ in 0..3 {
         w.app.step();
     }
     assert_eq!(trace(&w.app).tray, TrayMode::Docked);
+    assert_eq!(tray_rect(&w.app), docked);
 
     w.app.get_by_label("Minimize the trace tray").click();
     for _ in 0..3 {
         w.app.step();
     }
     assert_eq!(trace(&w.app).tray, TrayMode::Minimized);
-    assert!(w.app.app_state().canvas_rect.height() > docked, "only the header is left");
+    assert!(tray_rect(&w.app).height() < 60.0, "only the header is left");
     assert!(w.app.query_by_label("Callers \u{b7} 2").is_none(), "the columns are folded away");
     w.app.get_by_label("Open the trace tray").click();
     for _ in 0..3 {
         w.app.step();
     }
+    assert_eq!(w.app.app_state().canvas_rect, canvas, "the canvas kept its room all along");
 
     w.app.get_by_label("Close the trace tray").click();
     for _ in 0..3 {
         w.app.step();
     }
     assert!(w.app.app_state().trace.is_none());
-    assert!((w.app.app_state().canvas_rect.height() - canvas.height()).abs() < 1.0);
+    assert_eq!(w.app.app_state().canvas_rect, canvas);
     assert_eq!((w.app.app_state().viewport.zoom, w.app.app_state().viewport.offset), (zoom, offset), "closing does not move the camera");
 }
 
@@ -320,17 +349,33 @@ fn go_to_pans_to_the_construct_and_the_commands_answer_with_the_state() {
 
 #[test]
 fn the_focused_card_shows_its_code_with_the_call_site_marked() {
+    use spatialcoding::ui::trace_tray::Emphasis;
     let mut w = world();
     explore(&mut w.app, "src/parse.rs", "callers");
+    tall(&mut w.app);
     press(&mut w.app, Key::J);
     press(&mut w.app, Key::J);
     let shapes = frame_shapes(&w.app);
     assert!(texts_equal(&shapes, "    parse::alpha();") >= 1, "the caller's code is in its card");
     assert!(texts_equal(&shapes, "pub fn alpha() {}") >= 1, "and the traced file's members in theirs");
-    // The marked row is in the tray's own color, not the amber of the canvas.
-    let mark = spatialcoding::ui::tokens::with_alpha(spatialcoding::ui::tokens::tokens().relative, 70);
-    let marked = shapes.iter().filter(|shape| matches!(shape, egui::Shape::Rect(r) if r.fill == mark)).count();
-    assert_eq!(marked, 1, "one row is marked: the place in main()'s card");
+    // The row of each call site is washed in the color of its ribbon: the
+    // one being read in the relative focus's, the other three receded.
+    let washed = |emphasis: Emphasis| shapes.iter().filter(|shape| matches!(shape, egui::Shape::Rect(r) if r.fill == emphasis.wash())).count();
+    assert_eq!((washed(Emphasis::Selected), washed(Emphasis::Receded)), (1, 3), "the four calls in run()'s card");
+    // The row being read has an edge in the same color, and the name it uses
+    // is underlined in it.
+    let edge = Emphasis::Selected.edge();
+    assert_eq!(shapes.iter().filter(|shape| matches!(shape, egui::Shape::Rect(r) if r.stroke.color == edge && r.stroke.width == 1.0)).count(), 1, "the edge of the row");
+    assert!(shapes.iter().any(|shape| matches!(shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == edge && stroke.width == 2.0)), "the used name is underlined");
+    // The traced construct, the gutter and the callers sit in one frame in
+    // the color of the exploration.
+    let tokens = spatialcoding::ui::tokens::tokens();
+    let frame = spatialcoding::ui::tokens::css_alpha(tokens.focus, spatialcoding::ui::tokens::EXPLORATION_BORDER_ALPHA);
+    let framed: Vec<egui::Rect> = shapes.iter().filter_map(|shape| if let egui::Shape::Rect(r) = shape { (r.stroke.color == frame).then_some(r.rect) } else { None }).collect();
+    assert_eq!(framed.len(), 1, "one exploration frame");
+    for label in ["Card run", "Card alpha", "Call site 1/4"] {
+        assert!(framed[0].contains(center_of(&w.app.get_by_label(label))), "{label} is inside the frame");
+    }
     let amber = w.app.app_state().theme.accent.gamma_multiply(0.28);
     assert!(!shapes.iter().any(|shape| matches!(shape, egui::Shape::Rect(r) if r.fill == amber)));
     // The members the focus does not touch are out of the column.
@@ -338,28 +383,29 @@ fn the_focused_card_shows_its_code_with_the_call_site_marked() {
     assert!(shown(&w.app, "Card alpha") && shown(&w.app, "Card run"));
 }
 
-/// The ribbons are meshes in the tray's tint; nothing else in the tray is.
-/// The one of the current call site is strong, the others faint.
-fn ribbons_of(app: &App, alpha: u8) -> usize {
-    use spatialcoding::ui::tokens::{tokens, with_alpha};
-    let tint = with_alpha(tokens().relative, alpha);
+/// The ribbons are meshes in the fill of their emphasis; nothing else in
+/// the tray is.
+fn ribbons_of(app: &App, emphasis: spatialcoding::ui::trace_tray::Emphasis) -> usize {
+    let tint = emphasis.fill();
     frame_shapes(app)
         .iter()
-        .filter(|shape| matches!(shape, egui::Shape::Mesh(mesh) if mesh.vertices.iter().all(|v| v.color == tint)))
+        .filter(|shape| matches!(shape, egui::Shape::Mesh(mesh) if !mesh.vertices.is_empty() && mesh.vertices.iter().all(|v| v.color == tint)))
         .count()
 }
 
+/// The ribbons of the call site being read under the relative focus.
 fn ribbons(app: &App) -> usize {
-    ribbons_of(app, spatialcoding::ui::trace_tray::CURRENT_ALPHA)
+    ribbons_of(app, spatialcoding::ui::trace_tray::Emphasis::Selected)
 }
 
 #[test]
 fn every_call_site_has_a_ribbon_and_the_current_one_is_the_strong_one() {
     let mut w = world();
     explore(&mut w.app, "src/parse.rs", "callers");
+    tall(&mut w.app);
     press(&mut w.app, Key::J);
     press(&mut w.app, Key::J);
-    let other = spatialcoding::ui::trace_tray::OTHER_ALPHA;
+    let other = spatialcoding::ui::trace_tray::Emphasis::Receded;
     let focus = |app: &App| trace(app).frame().focus.as_ref().map(|key| key.as_str().to_owned());
     // run() calls four of the functions: the current place, and three more.
     assert_eq!(focus(&w.app).as_deref(), Some("src/run.rs::run()"));
@@ -417,7 +463,7 @@ fn the_options_are_in_the_header_when_it_is_wide_and_the_tree_of_callers_folds()
 }
 
 #[test]
-fn a_narrow_tray_keeps_its_options_in_a_menu() {
+fn a_narrow_tray_wraps_its_options_and_keeps_them_all_in_view() {
     let fx = fixture();
     write_files(&fx);
     let mut app = app_sized(egui::Vec2::new(900.0, 700.0), DEFAULT_STEP_DT);
@@ -425,10 +471,13 @@ fn a_narrow_tray_keeps_its_options_in_a_menu() {
     app.run();
     let mut w = world_on(fx, app);
     explore(&mut w.app, "src/parse.rs", "callers");
-    assert!(w.app.query_by_label("Members: All").is_none(), "no room for the options in the header");
-    w.app.get_by_label("Options").click();
-    w.app.run();
-    w.app.get_by_label("All").click();
+    assert!(w.app.query_by_label("Options").is_none(), "no menu: the row wraps");
+    let tray = tray_rect(&w.app);
+    for label in ["Members: All", "Order: Source", "Traced: Folded", "Connected: Open", "Signatures: Off"] {
+        let at = center_of(&w.app.get_by_label(label));
+        assert!(tray.contains(at), "{label} is inside the tray: {at:?} in {tray:?}");
+    }
+    w.app.get_by_label("Members: All").click();
     w.app.run();
     assert_eq!(trace(&w.app).options.members, spatialcoding::trace::Members::All);
 }
@@ -440,6 +489,9 @@ fn the_open_tray_marks_the_trace_on_the_canvas() {
 
     let mut w = world();
     w.app.app_state_mut().settings.canvas_mode = CanvasMode::Module;
+    w.app.run();
+    // Module lays the files out again at the size of their cards: show them all.
+    w.app.app_state_mut().pending_fit = true;
     w.app.run();
     assert!(on_canvas(w.app.app_state()).is_none(), "nothing with the tray closed");
     let gold = spatialcoding::ui::tokens::tokens().trace_gold;
@@ -457,14 +509,23 @@ fn the_open_tray_marks_the_trace_on_the_canvas() {
     explore(&mut w.app, "src/run.rs::run()", "dependencies");
     let marks = on_canvas(w.app.app_state()).unwrap();
     assert_eq!(marks.primary.map(|mark| (mark.node, mark.decl_line)), Some((w.run, 2)));
-    // run() uses four functions of parse.rs: four ends, and the wires to them.
-    assert_eq!(marks.connected.len(), 4);
-    assert!(marks.connected.iter().all(|mark| mark.node == w.parse));
-    assert_eq!(marks.wires().len(), 4);
-    assert!(marks.wires().iter().all(|(from, to)| from.node == w.run && to.node == w.parse));
+    // run() uses four functions of parse.rs and boot() uses it: both sides
+    // are lit whatever column the tray has open, each pair of ends once.
+    assert_eq!(marks.dependencies.len(), 4);
+    assert!(marks.dependencies.iter().all(|mark| mark.node == w.parse));
+    assert_eq!(marks.callers.iter().map(|mark| mark.node).collect::<Vec<_>>(), [w.boot]);
+    let lit = marks.lit();
+    assert_eq!(lit.len(), 5);
+    assert_eq!(lit.iter().filter(|(from, to)| from.node == w.run && to.node == w.parse).count(), 4);
+    assert_eq!(lit.iter().filter(|(from, to)| from.node == w.boot && to.node == w.run).count(), 1);
     assert_eq!(marks.lines_of(w.parse), [0, 1, 2, 3].into_iter().collect());
     assert!(marks.lines_of(w.types).is_empty(), "a file the trace does not reach");
-    assert!(golden(&w.app) >= 1, "the traced card's ring or its wires are gold");
+    // Gold is the trail's: one step has none, so only the ring is gold.
+    assert!(marks.trail.is_empty());
+    let shapes = frame_shapes(&w.app);
+    let gold_wires = shapes.iter().filter(|shape| matches!(shape, egui::Shape::CubicBezier(curve) if matches!(curve.stroke.color, egui::epaint::ColorMode::Solid(color) if color == gold))).count();
+    assert_eq!(gold_wires, 0, "what run() meets is lit in the wires' own colors");
+    assert!(golden(&w.app) >= 1, "the traced card has its gold ring");
     // The focused dependency and the place it is used at.
     press(&mut w.app, Key::J);
     let marks = on_canvas(w.app.app_state()).unwrap();
@@ -473,7 +534,8 @@ fn the_open_tray_marks_the_trace_on_the_canvas() {
     // Callers read the other way: the wires end on the traced construct.
     explore(&mut w.app, "src/run.rs::run()", "callers");
     let marks = on_canvas(w.app.app_state()).unwrap();
-    assert!(marks.wires().iter().all(|(from, to)| from.node == w.boot && to.node == w.run), "{:?}", marks.wires());
+    assert_eq!(marks.direction, Direction::Callers);
+    assert!(marks.lit().contains(&(marks.callers[0], marks.primary.unwrap())), "{:?}", marks.lit());
     press(&mut w.app, Key::Escape);
     press(&mut w.app, Key::Escape);
     assert!(on_canvas(w.app.app_state()).is_none());
@@ -484,14 +546,356 @@ fn the_open_tray_marks_the_trace_on_the_canvas() {
 fn the_call_site_is_joined_to_the_traced_card_by_a_ribbon() {
     let mut w = world();
     explore(&mut w.app, "src/parse.rs", "callers");
+    tall(&mut w.app);
     assert_eq!(ribbons(&w.app), 0, "no caller is read yet, so no call site is marked");
     press(&mut w.app, Key::J);
     press(&mut w.app, Key::J);
-    assert_eq!(ribbons(&w.app), 1, "the marked line of main()'s card runs to the traced card");
+    assert_eq!(ribbons(&w.app), 1, "the marked line of run()'s card runs to the card of what it calls");
     // Closing the tray takes it away with the cards.
     press(&mut w.app, Key::Escape);
     press(&mut w.app, Key::Escape);
+    assert_eq!(ribbons(&w.app), 0);
     let _ = (w.entry, w.types, w.boot);
+}
+
+/// The tray is over the canvas, so what the pointer does on it is the
+/// tray's: the canvas under it does not zoom, pan, select or hover, and what
+/// sits at the bottom of the canvas moves above the tray.
+#[test]
+fn the_canvas_under_the_tray_is_out_of_reach_and_its_corners_move_above_it() {
+    // With the Workspace panel open the canvas is narrow enough for the
+    // tray to reach under the minimap.
+    let mut w = world();
+    let canvas = w.app.app_state().canvas_rect;
+    let (minimap_before, _) = w.app.state().minimap_geometry().expect("a minimap");
+    explore(&mut w.app, "src/parse.rs", "callers");
+    spatialcoding::trace::actions::resize_to(w.app.app_state_mut(), 400.0).unwrap();
+    w.app.run();
+    assert_eq!(w.app.app_state().canvas_rect, canvas, "resizing the tray takes no room from the canvas");
+    let tray = tray_rect(&w.app);
+    let camera = |app: &App| (app.app_state().viewport.zoom, app.app_state().viewport.offset);
+    let (before, selected) = (camera(&w.app), w.app.selected());
+
+    // The wheel, a click and a drag on the tray's own header.
+    let on_tray = egui::pos2(tray.center().x, tray.top() + 20.0);
+    wheel(&mut w.app, on_tray, egui::vec2(40.0, 25.0), Modifiers::NONE);
+    wheel(&mut w.app, on_tray, egui::vec2(0.0, -120.0), Modifiers::CTRL);
+    click_at(&mut w.app, on_tray, Modifiers::NONE);
+    drag(&mut w.app, on_tray, on_tray + egui::vec2(-80.0, 0.0));
+    assert_eq!(camera(&w.app), before, "the canvas neither zoomed nor panned");
+    assert_eq!(w.app.selected(), selected, "and nothing under the tray was selected");
+    assert!(w.app.app_state().hover_screen.is_none(), "the pointer is not on the canvas");
+    assert!(w.app.app_state().trace.is_some(), "the tray is still open");
+    // Above the tray the canvas is the canvas.
+    let above = egui::pos2(tray.center().x, canvas.top() + 30.0);
+    wheel(&mut w.app, above, egui::vec2(40.0, 25.0), Modifiers::NONE);
+    assert_ne!(camera(&w.app).1, before.1, "the wheel still pans the canvas above the tray");
+    wheel(&mut w.app, above, egui::vec2(0.0, -120.0), Modifiers::CTRL);
+    assert_ne!(camera(&w.app).0, before.0, "and zooms it");
+
+    // What sits at the bottom of the canvas is cut above the tray where the
+    // tray is under it, and left alone where it is not.
+    let state = w.app.app_state();
+    assert_eq!(state.above_tray(canvas, tray.left() + 10.0, tray.right() - 10.0).bottom(), tray.top());
+    assert_eq!(state.above_tray(canvas, canvas.left(), tray.left() - 1.0), canvas, "the tray does not reach these columns");
+    let (minimap, _) = w.app.state().minimap_geometry().expect("a minimap");
+    assert!(minimap.bottom() <= tray.top() && minimap.bottom() < minimap_before.bottom(), "the minimap moved above the tray: {minimap:?}");
+    // Maximized, there is no canvas left to keep clear.
+    spatialcoding::trace::actions::toggle_maximize(w.app.app_state_mut()).unwrap();
+    w.app.run();
+    assert_eq!(w.app.app_state().above_tray(canvas, canvas.left(), canvas.right()), canvas);
+}
+
+/// The gold wires of the frame: the trail's.
+fn gold_wires(app: &App) -> usize {
+    let gold = spatialcoding::ui::tokens::tokens().trace_gold;
+    frame_shapes(app)
+        .iter()
+        .filter(|shape| matches!(shape, egui::Shape::CubicBezier(curve) if matches!(curve.stroke.color, egui::epaint::ColorMode::Solid(color) if color == gold)))
+        .count()
+}
+
+/// The canvas at Module with every file in view, so the wires are drawn.
+fn at_module(app: &mut App) {
+    app.app_state_mut().settings.canvas_mode = spatialcoding::canvas::semantic::CanvasMode::Module;
+    app.run();
+    app.app_state_mut().pending_fit = true;
+    app.run();
+}
+
+/// The demo shows the marks of the step before for a while after the trail
+/// moves. Here they are read from the tray as it is: the moment a step is
+/// followed, before any frame is drawn, nothing of the old step is left.
+#[test]
+fn following_a_step_leaves_no_mark_of_the_step_before_on_the_canvas() {
+    use spatialcoding::trace::actions::{on_canvas, step_into};
+
+    let mut w = world();
+    at_module(&mut w.app);
+    explore(&mut w.app, "src/parse.rs", "callers");
+    let before = on_canvas(w.app.app_state()).unwrap();
+    let nodes = |marks: &[spatialcoding::trace::actions::CanvasMark]| marks.iter().map(|mark| mark.node).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(nodes(&before.neighbours()), [w.run, w.entry, w.types].into_iter().collect(), "run() and main() call it, it uses HiArgs");
+    assert_eq!(gold_wires(&w.app), 0, "one step: no trail yet");
+    press(&mut w.app, Key::J);
+    press(&mut w.app, Key::J);
+
+    // Followed, with no frame in between.
+    step_into(w.app.app_state_mut()).unwrap();
+    let after = on_canvas(w.app.app_state()).unwrap();
+    assert_eq!(after.primary.map(|mark| (mark.node, mark.decl_line)), Some((w.run, 2)), "run() is the one being read");
+    assert_eq!(nodes(&after.callers), [w.boot].into_iter().collect());
+    assert_eq!(nodes(&after.dependencies), [w.parse].into_iter().collect());
+    assert!(after.focus.is_none() && !after.relative, "the focus was the step that was followed");
+    assert!(after.lines_of(w.entry).is_empty() && after.lines_of(w.types).is_empty(), "main() and HiArgs were the step before's");
+    // The trail is the link that was followed: run() uses parse.rs.
+    assert_eq!(after.trail.len(), 1);
+    let (user, used) = after.trail[0];
+    assert_eq!((user.node, user.lines.is_some(), used.node, used.lines), (w.run, true, w.parse, None));
+    w.app.run();
+    assert_eq!(gold_wires(&w.app), 4, "the four calls of run() into parse.rs are the trail, in gold");
+
+    // Going back in the history takes the trail away the same way.
+    spatialcoding::commands::run(w.app.app_state_mut(), "trace:back", &json!({})).unwrap();
+    let back = on_canvas(w.app.app_state()).unwrap();
+    assert!(back.trail.is_empty() && back.primary.is_some_and(|mark| mark.node == w.parse));
+    w.app.run();
+    assert_eq!(gold_wires(&w.app), 0);
+}
+
+/// The demo's canvas does not follow the relative focus. Here a picked
+/// caller leaves one pair of ends lit, and of the traced file only the
+/// members that caller touches.
+#[test]
+fn the_relative_focus_narrows_the_canvas_to_the_picked_row_and_what_it_touches() {
+    use spatialcoding::trace::actions::on_canvas;
+
+    let mut w = world();
+    at_module(&mut w.app);
+    explore(&mut w.app, "src/parse.rs", "callers");
+    let open = on_canvas(w.app.app_state()).unwrap();
+    assert_eq!(open.lit().len(), 3, "run() and main() into parse.rs, parse.rs into HiArgs");
+    assert_eq!(open.lines_of(w.parse), (0..6).collect(), "with nothing picked every member is part of it");
+    assert_eq!(open.nodes(), [w.parse, w.run, w.entry, w.types].into_iter().collect());
+
+    // run() is picked: D7's "4 of 6 members".
+    press(&mut w.app, Key::J);
+    press(&mut w.app, Key::J);
+    assert!(shown(&w.app, "Showing 4 of 6 members: those run touches"));
+    let marks = on_canvas(w.app.app_state()).unwrap();
+    let lit = marks.lit();
+    assert_eq!(lit.len(), 1, "one pair of ends: {lit:?}");
+    assert_eq!((lit[0].0.node, lit[0].0.decl_line, lit[0].1.node, lit[0].1.lines), (w.run, 2, w.parse, None), "from run()'s card into parse.rs");
+    assert_eq!(marks.lines_of(w.parse), [0, 1, 2, 3].into_iter().collect(), "eps() and zeta() are veiled");
+    assert_eq!(marks.lines_of(w.run), [2].into_iter().collect());
+    assert!(marks.lines_of(w.entry).is_empty() && marks.lines_of(w.types).is_empty(), "the other caller and the dependency are veiled");
+    assert_eq!(marks.nodes(), [w.parse, w.run].into_iter().collect());
+
+    // The Filter of the tray shows every member again in the tray; the row
+    // stays picked, so the canvas keeps the same marks.
+    w.app.get_by_label("Filter").click();
+    w.app.run();
+    assert!(shown(&w.app, "Showing 6 of 6 members"), "every member is listed");
+    assert_eq!(describe(&mut w.app)["filter"], json!(false));
+    assert_eq!(describe(&mut w.app)["focus"], json!("src/run.rs::run()"));
+    assert_eq!(on_canvas(w.app.app_state()).unwrap(), marks);
+    w.app.get_by_label("Filter").click();
+    w.app.run();
+    assert!(shown(&w.app, "Showing 4 of 6 members: those run touches"));
+
+    // The other row: one member, one pair.
+    press(&mut w.app, Key::K);
+    let marks = on_canvas(w.app.app_state()).unwrap();
+    assert_eq!(marks.lit().len(), 1);
+    assert_eq!(marks.lines_of(w.parse), [0].into_iter().collect(), "main() calls alpha() alone");
+    assert!(marks.lines_of(w.run).is_empty());
+}
+
+/// The demo dims some unrelated things and not others, and keeps some dim
+/// after the focus is let go. Here there is one rule (what is not of the
+/// trace is quiet), it is the same before and after a focus, and closing the
+/// tray clears it all.
+#[test]
+fn what_is_not_of_the_trace_is_quiet_by_one_rule_and_closing_clears_it() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+    use spatialcoding::trace::actions::on_canvas;
+
+    let mut w = world();
+    at_module(&mut w.app);
+    explore(&mut w.app, "src/parse.rs", "callers");
+    let open = on_canvas(w.app.app_state()).unwrap();
+    assert!(open.lines_of(w.boot).is_empty(), "boot() meets run(), not what is traced");
+    // Picking and letting go gives back exactly the marks from before.
+    press(&mut w.app, Key::J);
+    assert_ne!(on_canvas(w.app.app_state()).unwrap(), open);
+    press(&mut w.app, Key::Escape);
+    assert_eq!(on_canvas(w.app.app_state()).unwrap(), open, "nothing stays dim after the focus is let go");
+    // The selection does not light anything while the tray is open: the
+    // marks do not depend on it.
+    w.app.app_state_mut().selection.select(w.boot);
+    w.app.run();
+    assert_eq!(on_canvas(w.app.app_state()).unwrap(), open);
+
+    // At the levels with no cards the same files are the trace's.
+    w.app.app_state_mut().settings.canvas_mode = CanvasMode::Package;
+    w.app.run();
+    w.app.app_state_mut().pending_fit = true;
+    w.app.run();
+    assert_eq!(on_canvas(w.app.app_state()).unwrap().nodes(), [w.parse, w.run, w.entry, w.types].into_iter().collect());
+    let veil = spatialcoding::ui::tokens::tokens().bg2.gamma_multiply(spatialcoding::canvas::card_style::VEIL_ALPHA);
+    let veils = |app: &App| frame_shapes(app).iter().filter(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.fill == veil)).count();
+    assert_eq!(veils(&w.app), 1, "boot.rs alone is veiled");
+
+    // Closed: no mark, no veil.
+    press(&mut w.app, Key::Escape);
+    assert!(on_canvas(w.app.app_state()).is_none());
+    assert_eq!(veils(&w.app), 0);
+}
+
+/// The demo lights wires that are no relation of the code and draws some
+/// twice. Here a pair of ends is lit once however many edges join it, and an
+/// open overlay document lights nothing.
+#[test]
+fn a_pair_of_ends_is_lit_once_and_an_overlay_lights_nothing() {
+    use spatialcoding::trace::actions::on_canvas;
+
+    let fx = fixture();
+    let doc = fx.path(".spatialcoding/docs/architecture/tour.md");
+    std::fs::create_dir_all(doc.parent().unwrap()).unwrap();
+    std::fs::write(doc, "---\nkind: walkthrough\ntitle: A tour\n---\n\n## Start\nWhere it boots.\n\n- `src/boot.rs::boot()`\n- `src/types.rs`\n").unwrap();
+    let mut w = world_in(fx);
+    at_module(&mut w.app);
+    // run() calls alpha() a second and a third time, on the same line.
+    uses(&mut w.app, w.run, 3, 20, w.parse, 0);
+    uses(&mut w.app, w.run, 3, 26, w.parse, 0);
+    w.app.run();
+    explore(&mut w.app, "src/parse.rs::alpha()", "callers");
+    let marks = on_canvas(w.app.app_state()).unwrap();
+    let lit = marks.lit();
+    assert_eq!(lit.len(), 2, "run() and main() call alpha(): {lit:?}");
+    let unique: std::collections::HashSet<_> = lit.iter().collect();
+    assert_eq!(unique.len(), lit.len(), "no pair twice");
+    assert_eq!(describe(&mut w.app)["rows"], json!(["src/entry.rs::main()", "src/run.rs::run()"]), "a caller is one row however many times it calls");
+
+    // An overlay document with a hull over boot() and types.rs.
+    w.app.app_state_mut().right_panel = Some(spatialcoding::state::RightPanel::Overlays);
+    w.app.run();
+    w.app.get_by_label("A tour").click();
+    w.app.run();
+    w.app.get_by_label("Group Start").click();
+    w.app.settle_edges();
+    assert_eq!(w.app.app_state().overlays.group, Some(0), "the hull is drawn");
+    let with_overlay = on_canvas(w.app.app_state()).unwrap();
+    assert_eq!(with_overlay, marks, "the overlay adds no mark");
+    assert!(with_overlay.lines_of(w.boot).is_empty() && with_overlay.lines_of(w.types).is_empty(), "what the hull is around is not of the trace");
+    assert_eq!(gold_wires(&w.app), 0);
+}
+
+/// The steps already walked are columns of their own, each with its card and
+/// the place that leads to the next step, joined to it by a gold ribbon.
+#[test]
+fn the_steps_of_the_trail_are_columns_joined_by_gold_ribbons() {
+    use spatialcoding::ui::trace_tray::Emphasis;
+
+    let mut w = world();
+    // The whole window for the canvas: three columns fit side by side.
+    w.app.app_state_mut().left_panel = None;
+    w.app.run();
+    explore(&mut w.app, "src/boot.rs::boot()", "dependencies");
+    tall(&mut w.app);
+    assert_eq!(ribbons_of(&w.app, Emphasis::Step), 0, "one step: nothing to join");
+    press(&mut w.app, Key::J);
+    press(&mut w.app, Key::Enter);
+    press(&mut w.app, Key::J);
+    press(&mut w.app, Key::L);
+    w.app.run();
+    assert_eq!(trace(&w.app).primary().as_str(), "src/parse.rs::alpha()");
+    // boot and run each have a column, with their card and their code.
+    assert!(shown(&w.app, "Step 1: boot") && shown(&w.app, "Step 2: run"));
+    assert!(shown(&w.app, "Card boot") && shown(&w.app, "Card run") && shown(&w.app, "Card alpha"));
+    let shapes = frame_shapes(&w.app);
+    assert!(texts_equal(&shapes, "    run::run();") >= 1, "the place in boot() that leads to run()");
+    assert!(texts_equal(&shapes, "TRACE \u{b7} UPSTREAM") >= 2, "both steps are upstream of alpha()");
+    // A step's card lies on a hatched surface.
+    let hatch = spatialcoding::ui::tokens::tokens().trace_surface_hatch;
+    assert!(shapes.iter().any(|shape| matches!(shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == hatch)), "the hatching of a step's surface");
+    // boot() → run() and run() → alpha(): one gold ribbon each, and the row
+    // of each place washed in gold.
+    assert_eq!(ribbons_of(&w.app, Emphasis::Step), 2);
+    let washed = shapes.iter().filter(|shape| matches!(shape, egui::Shape::Rect(r) if r.fill == Emphasis::Step.wash())).count();
+    assert_eq!(washed, 2);
+    assert_eq!(ribbons_of(&w.app, Emphasis::Selected), 0, "no row is picked");
+
+    // Read from run() again, alpha() is a step after it: downstream.
+    w.app.get_by_label("Step 2: run").click();
+    w.app.run();
+    assert_eq!(trace(&w.app).primary().as_str(), "src/run.rs::run()");
+    assert!(shown(&w.app, "Step 1: boot") && shown(&w.app, "Step 3: alpha"));
+    assert!(texts_equal(&frame_shapes(&w.app), "TRACE \u{b7} DOWNSTREAM") >= 1);
+    assert_eq!(ribbons_of(&w.app, Emphasis::Step), 2, "the trail keeps both links");
+}
+
+/// The picked row is open in the slot of the relative focus, which says what
+/// it narrows, lets go of it and follows it; a click on the callout of a
+/// call site reads that place.
+#[test]
+fn the_picked_row_has_its_slot_and_a_click_on_a_callout_reads_that_call_site() {
+    let mut w = world();
+    explore(&mut w.app, "src/parse.rs", "callers");
+    tall(&mut w.app);
+    assert!(!shown(&w.app, "Let go of run") && !shown(&w.app, "Explore run"));
+    // A click on a card of the column picks it.
+    w.app.get_by_label("Card run").click();
+    w.app.run();
+    assert_eq!(describe(&mut w.app)["focus"], json!("src/run.rs::run()"));
+    assert!(shown(&w.app, "Let go of run") && shown(&w.app, "Explore run"));
+    assert!(texts_equal(&frame_shapes(&w.app), "filters parse.rs") >= 1, "the tab says what the focus narrows");
+    // The third call of run(): under the pointer its callout is drawn in
+    // its hover colors, and a click reads it.
+    assert!(shown(&w.app, "Call site 1/4"));
+    let hover = spatialcoding::ui::tokens::Callout::Member.hover_colors();
+    let hovered = |app: &App| frame_shapes(app).iter().filter(|shape| matches!(shape, egui::Shape::Rect(r) if r.fill == hover.0 && r.stroke.color == hover.1)).count();
+    assert_eq!(hovered(&w.app), 0);
+    let third = center_of(&w.app.get_by_label("Read call site 3"));
+    w.app.input_mut().events.push(egui::Event::PointerMoved(third));
+    w.app.run();
+    assert_eq!(hovered(&w.app), 1, "the callout under the pointer");
+    w.app.get_by_label("Read call site 3").click();
+    w.app.run();
+    assert!(shown(&w.app, "Call site 3/4"));
+    assert_eq!(w.app.app_state().lsp.target.map(|target| (target.node_id, target.start_line)), Some((w.run, 5)), "the canvas marks the same line");
+    // The tab lets go of the focus; the tray stays open.
+    w.app.get_by_label("Let go of run").click();
+    w.app.run();
+    assert_eq!(describe(&mut w.app)["focus"], json!(null));
+    assert!(w.app.app_state().trace.is_some());
+    // The button of the slot follows the row.
+    w.app.get_by_label("Card run").click();
+    w.app.run();
+    w.app.get_by_label("Explore run").click();
+    w.app.run();
+    assert_eq!(trace(&w.app).primary().as_str(), "src/run.rs::run()");
+    assert_eq!(trace(&w.app).frame().trail.len(), 2);
+}
+
+/// With the connected cards open and no row picked, every call site has a
+/// ribbon in the wires' colors to the member it reaches.
+#[test]
+fn open_connected_cards_have_a_ribbon_for_every_call_site() {
+    use spatialcoding::ui::trace_tray::Emphasis;
+
+    let mut w = world();
+    explore(&mut w.app, "src/parse.rs", "callers");
+    tall(&mut w.app);
+    assert_eq!(trace(&w.app).options.connected, spatialcoding::trace::Fold::Folded, "folded until asked");
+    assert_eq!(ribbons_of(&w.app, Emphasis::Connection), 0);
+    w.app.get_by_label("Connected: Open").click();
+    w.app.run();
+    assert_eq!(ribbons_of(&w.app, Emphasis::Connection), 5, "four calls of run() and one of main()");
+    // Picking a row leaves its own ribbons alone.
+    press(&mut w.app, Key::J);
+    assert_eq!(ribbons_of(&w.app, Emphasis::Connection), 0);
+    assert_eq!(ribbons_of(&w.app, Emphasis::Selected), 1);
 }
 
 /// Only `util.rs` is open: `main.rs`, which calls `hello`, is not.
@@ -583,7 +987,7 @@ fn the_canvas_reads_the_same_edges_and_relations_with_the_closed_files_read() {
     app.settle_edges();
     let on_canvas = spatialcoding::trace::actions::on_canvas(app.app_state()).unwrap();
     assert!(on_canvas.primary.is_some());
-    assert!(on_canvas.connected.is_empty() && on_canvas.site.is_none());
+    assert!(on_canvas.neighbours().is_empty() && on_canvas.lit().is_empty() && on_canvas.site.is_none());
 }
 
 #[test]
@@ -947,12 +1351,12 @@ fn the_trace_tray_keeps_its_palette_in_classic() {
     explore(&mut w.app, "src/parse.rs", "callers");
     w.app.app_state_mut().settings.canvas_mode = CanvasMode::Classic;
     w.app.run();
-    let canvas = w.app.app_state().canvas_rect;
+    let tray = tray_rect(&w.app);
     let keyword = SyntaxPalette::Etchpad.class_color(TokenClass::Keyword);
     let mut tray_keywords = 0;
     for shape in frame_shapes(&w.app) {
         let egui::Shape::Text(text) = shape else { continue };
-        if text.pos.y < canvas.bottom() {
+        if !tray.contains(text.pos) {
             continue;
         }
         for section in &text.galley.job.sections {

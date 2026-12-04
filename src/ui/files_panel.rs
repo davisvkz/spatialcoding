@@ -5,7 +5,7 @@
 use crate::git::changes::ChangesStatus;
 use crate::state::AppState;
 use crate::ui::icons;
-use crate::ui::panel::{action_group, icon_action, section, slider_row, switch};
+use crate::ui::panel::{action_group, icon_action, section, switch};
 use crate::workspace::{self, ImportDirection};
 
 pub fn draw_files_panel(ui: &mut egui::Ui, state: &mut AppState) {
@@ -81,12 +81,6 @@ pub fn draw_files_panel(ui: &mut egui::Ui, state: &mut AppState) {
     section(ui, "File Names", |ui| {
         let files = &mut state.settings.files;
         switch(ui, &mut files.show_names, "File Names");
-        ui.add_enabled_ui(files.show_names, |ui| {
-            slider_row(ui, "Min Size", &mut files.min_size_pct, 0.0..=1.0, |v| {
-                format!("{:.0}%", v * 100.0)
-            })
-            .on_hover_text("Hide a file name when it would be drawn smaller than this.");
-        });
     });
 
     section(ui, "Details", |ui| draw_details(ui, state));

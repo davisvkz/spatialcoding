@@ -1,4 +1,5 @@
-//! The trace tray: a dock under the canvas that reads the code's relations.
+//! The trace tray: a card that floats over the canvas and reads the code's
+//! relations.
 //!
 //! Left to right: the steps of the trail already walked, the callers (when the
 //! tray reads callers), the construct being traced with its members, and the
@@ -9,28 +10,35 @@ mod card;
 mod column;
 mod ribbon;
 
-pub use ribbon::{CURRENT_ALPHA, OTHER_ALPHA};
+pub use ribbon::Emphasis;
 
-use egui::{Color32, Frame, Layout, RichText, Vec2};
+use egui::{Color32, FontId, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 use crate::highlight::syntect_hl::Highlighter;
 use crate::model::ConstructKey;
 use crate::state::AppState;
 use crate::trace::actions::{self, scene_of};
-use crate::trace::{CallSite, Direction, Fold, Members, Options, Order, Signatures, TraceState, TrayMode};
+use crate::trace::{CallSite, DEFAULT_HEIGHT, Direction, Fold, Members, Options, Order, Signatures, TraceState, TrayMode};
 use crate::ui::icons;
-use crate::ui::panel::segmented;
 use crate::ui::theme::Theme;
+use crate::ui::tokens::tokens;
 
-const HEADER_HEIGHT: f32 = 30.0;
-/// What a maximized tray leaves of the canvas.
-const MAXIMIZED_MARGIN: f32 = 48.0;
+/// How far the docked tray is from the edges of the canvas.
+pub const INSET: f32 = 12.0;
+/// The strip along the top edge that resizes the docked tray.
+const HANDLE: f32 = 8.0;
+const RADIUS: f32 = 8.0;
 const MIN_HEIGHT: f32 = 140.0;
-/// The stroke of the tray's frame: it is part of the height the tray has.
-const FRAME_STROKE: f32 = 1.5;
-/// The separator and the room under the columns, added to their content
-/// when the tray is fitted to it.
-const FIT_MARGIN: f32 = 22.0;
+/// The narrowest the tray is: room for its header.
+const MIN_WIDTH: f32 = 480.0;
+/// The room on each side of the header and of the options.
+const PAD_X: f32 = 16.0;
+/// The room on each side of the columns, and under them.
+const BODY_PAD_X: f32 = 8.0;
+const BODY_PAD_BOTTOM: f32 = 12.0;
+const HEADER_ROW: f32 = 24.0;
+/// A minimized tray: the handle's room, the header and as much under it.
+const MINIMIZED_HEIGHT: f32 = HANDLE + HEADER_ROW + HANDLE;
 
 /// What a click on the tray asks for; done after drawing, when nothing of the
 /// state is borrowed.
@@ -50,10 +58,12 @@ pub(super) enum Act {
     StepIn,
     Site(i64),
     ClearFocus,
+    /// Narrows the members to the ones the picked row touches, or shows all.
+    Filter(bool),
     Options(Options),
-    /// Makes the tray this much taller (the arrows on the bar).
+    /// Makes the tray this much taller (the arrows on the handle).
     Resize(f32),
-    /// Makes the tray this tall (the fit to its content).
+    /// Makes the tray this tall (the handle, the fit to its content).
     ResizeTo(f32),
     ColumnWidth(f32),
     /// Gives the plain keys back to the tray.
@@ -62,6 +72,12 @@ pub(super) enum Act {
 
 /// What the tallest column has in it, as the columns measure it each frame.
 pub(super) const CONTENT_HEIGHT: &str = "trace-content-height";
+/// How wide the columns are together, as they were laid out last frame: the
+/// docked tray is as wide as what it shows.
+pub(super) const CONTENT_WIDTH: &str = "trace-content-width";
+/// The height a tray fitted to its content has: what is over the columns,
+/// the tallest column and the room under them.
+const FIT_HEIGHT: &str = "trace-fit-height";
 
 /// Everything a column needs to draw, read-only.
 pub(super) struct View<'a> {
@@ -75,145 +91,219 @@ pub(super) struct View<'a> {
     pub loading: bool,
 }
 
-/// Draws the tray when it is open.
-pub fn draw(ctx: &egui::Context, state: &mut AppState, highlighter: &mut Highlighter) {
-    profiling::function_scope!();
-    let Some(trace) = &mut state.trace else { return };
-    let (tray, height) = (trace.tray, trace.height);
-    let asked = trace.resize_to.take();
-    let theme = state.theme.clone();
-    let available = ctx.available_rect().height();
-
-    let panel = egui::TopBottomPanel::bottom("trace_tray")
-        // The tray is framed in its own color, the teal of the design's trace
-        // overlay; the focus color stays the selection's.
-        .frame(Frame::NONE.fill(theme.panel_bg).stroke(egui::Stroke::new(
-            FRAME_STROKE,
-            crate::ui::tokens::with_alpha(crate::ui::tokens::tokens().relative, 150),
-        )));
-    let panel = match tray {
-        TrayMode::Minimized => panel.resizable(false).exact_height(HEADER_HEIGHT),
-        TrayMode::Maximized => panel.resizable(false).exact_height((available - MAXIMIZED_MARGIN).max(MIN_HEIGHT)),
-        TrayMode::Docked => {
-            let tallest = (available * 0.85).max(MIN_HEIGHT + 20.0);
-            match asked {
-                // A height asked for is this frame's; the panel keeps it after.
-                Some(asked) => panel.resizable(true).exact_height(asked.clamp(MIN_HEIGHT, tallest) - 2.0 * FRAME_STROKE),
-                None => panel.resizable(true).default_height(height).height_range(MIN_HEIGHT..=tallest),
-            }
-        }
-    };
-    let mut acts = Vec::new();
-    let shown = panel.show(ctx, |ui| body(ui, state, &theme, highlighter, tray, &mut acts));
-    if tray == TrayMode::Docked
-        && let Some(trace) = &mut state.trace
-    {
-        trace.height = shown.response.rect.height();
+/// Where the tray is over `canvas`: all of it when maximized, else a card
+/// inset from its bottom edge, centered and as wide as `content` asks.
+fn place(canvas: Rect, tray: TrayMode, height: f32, content: f32) -> Rect {
+    if tray == TrayMode::Maximized {
+        return canvas;
     }
+    let widest = (canvas.width() - 2.0 * INSET).max(0.0);
+    let width = (content + 2.0 * BODY_PAD_X).clamp(MIN_WIDTH.min(widest), widest);
+    let height = if tray == TrayMode::Minimized { MINIMIZED_HEIGHT } else { height };
+    let min = Pos2::new((canvas.center().x - width / 2.0).round(), (canvas.bottom() - INSET - height).round());
+    Rect::from_min_size(min, Vec2::new(width.round(), height.round()))
+}
+
+/// The height of the docked tray over a canvas `canvas` tall: the one that
+/// was chosen, or else the default and no more than a third of the canvas.
+fn docked_height(trace: &TraceState, canvas: f32) -> f32 {
+    let tallest = (canvas - 2.0 * INSET).max(MIN_HEIGHT);
+    let wanted = if trace.sized { trace.height } else { DEFAULT_HEIGHT.min(canvas / 3.0) };
+    wanted.clamp(MIN_HEIGHT, tallest)
+}
+
+/// Draws the tray when it is open: a card that floats over `canvas`, the
+/// rect the canvas is drawn in this frame, which keeps its size.
+pub fn draw(ctx: &egui::Context, canvas: Rect, state: &mut AppState, highlighter: &mut Highlighter) {
+    profiling::function_scope!();
+    let Some(trace) = &mut state.trace else {
+        state.trace_rect = None;
+        return;
+    };
+    if let Some(asked) = trace.resize_to.take() {
+        trace.height = asked;
+        trace.sized = true;
+    }
+    let tray = trace.tray;
+    let height = docked_height(trace, canvas.height());
+    if tray == TrayMode::Docked {
+        trace.height = height;
+    }
+    let fallback = 2.0 * trace.column_width + column::GUTTER_WIDTH + 40.0;
+    let content = ctx.data(|data| data.get_temp::<f32>(Id::new(CONTENT_WIDTH))).unwrap_or(fallback);
+    let rect = place(canvas, tray, height, content);
+    state.trace_rect = Some(rect);
+    let theme = state.theme.clone();
+    let mut acts = Vec::new();
+    egui::Area::new(Id::new("trace_tray")).order(egui::Order::Middle).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+        // All of the tray takes the pointer: the canvas under it does not
+        // answer a click, a drag or the wheel there.
+        ui.allocate_rect(rect, Sense::click_and_drag());
+        backdrop(ui.painter(), rect, tray);
+        let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::top_down(egui::Align::Min)));
+        content.set_clip_rect(rect.intersect(ui.clip_rect()));
+        body(&mut content, state, &theme, highlighter, tray, rect, &mut acts);
+    });
     apply(state, acts);
 }
 
-fn body(ui: &mut egui::Ui, state: &AppState, theme: &Theme, highlighter: &mut Highlighter, tray: TrayMode, acts: &mut Vec<Act>) {
+/// The card the tray is drawn on: translucent over the canvas with a soft
+/// shadow when it floats, opaque when it covers the canvas.
+fn backdrop(painter: &egui::Painter, rect: Rect, tray: TrayMode) {
+    let t = tokens();
+    if tray == TrayMode::Maximized {
+        painter.rect_filled(rect, 0.0, t.bg1);
+        return;
+    }
+    let shadow = egui::epaint::Shadow { offset: [0, 12], blur: 40, spread: 0, color: Color32::from_black_alpha(140) };
+    painter.add(shadow.as_shape(rect, RADIUS));
+    painter.rect(rect, RADIUS, t.overlay_bg_strong, Stroke::new(1.0_f32, t.overlay_border), egui::StrokeKind::Inside);
+}
+
+fn body(ui: &mut egui::Ui, state: &AppState, theme: &Theme, highlighter: &mut Highlighter, tray: TrayMode, rect: Rect, acts: &mut Vec<Act>) {
     let Some(trace) = &state.trace else { return };
     let scene = scene_of(state);
     let Some(worked) = crate::trace::view::worked(state) else { return };
     let view = View { state, scene: &scene, trace, theme, sites: &worked.sites, worked: &worked, loading: actions::is_loading(state) };
+    ui.spacing_mut().item_spacing.y = 0.0;
+    if tray == TrayMode::Docked {
+        handle(ui, &view, rect, acts);
+    }
+    ui.add_space(HANDLE);
     header(ui, &view, tray, acts);
     if tray == TrayMode::Minimized {
         return;
     }
-    ui.separator();
-    column::columns(ui, &view, highlighter, acts);
+    ui.add_space(2.0);
+    tools(ui, &view, acts);
+    ui.add_space(6.0);
+    let chrome = ui.cursor().top() - rect.top();
+    let columns = Rect::from_min_max(Pos2::new(rect.left() + BODY_PAD_X, ui.cursor().top()), Pos2::new(rect.right() - BODY_PAD_X, rect.bottom() - BODY_PAD_BOTTOM));
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(columns).layout(Layout::top_down(egui::Align::Min)));
+    inner.set_clip_rect(columns.intersect(ui.clip_rect()));
+    column::columns(&mut inner, &view, highlighter, acts);
+    let tallest = ui.data(|data| data.get_temp::<f32>(Id::new(CONTENT_HEIGHT))).unwrap_or(0.0);
+    ui.data_mut(|data| data.insert_temp(Id::new(FIT_HEIGHT), chrome + tallest + column::FIT_ROOM + BODY_PAD_BOTTOM));
 }
 
+/// The strip along the top edge of the docked tray: dragged, it resizes the
+/// tray; a double click fits the tray to what it shows; with the strip
+/// focused the up and down arrows make the tray taller and shorter.
+fn handle(ui: &mut egui::Ui, view: &View, rect: Rect, acts: &mut Vec<Act>) {
+    let strip = Rect::from_min_size(rect.min, Vec2::new(rect.width(), HANDLE));
+    let bar = ui.interact(strip, Id::new("trace-tray-handle"), Sense::click_and_drag());
+    bar.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Trace tray bar"));
+    if bar.double_clicked() {
+        if let Some(fitted) = ui.data(|data| data.get_temp::<f32>(Id::new(FIT_HEIGHT))) {
+            acts.push(Act::ResizeTo(fitted));
+        }
+    } else if bar.dragged() && bar.drag_delta().y != 0.0 {
+        acts.push(Act::ResizeTo(view.trace.height - bar.drag_delta().y));
+    } else if bar.clicked() {
+        bar.request_focus();
+    }
+    if bar.has_focus() {
+        // The arrows are the handle's: they do not move the focus away.
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(bar.id, egui::EventFilter { vertical_arrows: true, ..Default::default() }));
+        let steps = ui.input(|input| i32::from(input.key_pressed(egui::Key::ArrowUp)) - i32::from(input.key_pressed(egui::Key::ArrowDown)));
+        if steps != 0 {
+            acts.push(Act::Resize(steps as f32 * actions::RESIZE_STEP));
+        }
+    }
+    let t = tokens();
+    let lit = bar.hovered() || bar.dragged() || bar.has_focus();
+    let grip = Rect::from_center_size(strip.center(), Vec2::new(36.0, 3.0));
+    ui.painter().rect_filled(grip, 1.5, if lit { t.info } else { t.border1 });
+    bar.on_hover_cursor(egui::CursorIcon::ResizeVertical)
+        .on_hover_text("Drag or \u{2191}/\u{2193} to resize the tray \u{b7} double click to fit its contents");
+}
+
+fn icon_font(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name(icons::ICON_FAMILY.into()))
+}
+
+/// A square button of the header (back, forward): bordered, with an icon.
+fn step_button(ui: &mut egui::Ui, glyph: &str, label: &str, enabled: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(HEADER_ROW), if enabled { Sense::click() } else { Sense::hover() });
+    let accessible = label.to_owned();
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, accessible.clone()));
+    let t = tokens();
+    let (fill, text) = if enabled && response.hovered() { (t.bg4, t.fg1) } else { (t.bg3, t.fg2) };
+    let fade = if enabled { 1.0 } else { 0.4 };
+    ui.painter().rect(rect, 6.0, fill.gamma_multiply(fade), Stroke::new(1.0_f32, t.border2.gamma_multiply(fade)), egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, glyph, icon_font(12.0), text.gamma_multiply(fade));
+    response.on_hover_text(label.to_owned())
+}
+
+/// A pill of the header (maximize, minimize, close): an icon on the overlay's
+/// own fill.
+fn pill_button(ui: &mut egui::Ui, glyph: &str, label: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), Sense::click());
+    let accessible = label.to_owned();
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, accessible.clone()));
+    let t = tokens();
+    let (fill, text) = if response.hovered() { (t.bg4, t.fg1) } else { (t.overlay_bg, t.fg2) };
+    ui.painter().rect(rect, 10.0, fill, Stroke::new(1.0_f32, t.overlay_border), egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, glyph, icon_font(12.0), text);
+    response.on_hover_text(label.to_owned())
+}
+
+/// The first row: the title, the history and, on the right, the buttons
+/// that size and close the tray.
 fn header(ui: &mut egui::Ui, view: &View, tray: TrayMode, acts: &mut Vec<Act>) {
     let trace = view.trace;
-    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), HEADER_HEIGHT), Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.add_space(8.0);
-        // The bar: a double click fits the tray to what it shows, and with
-        // the bar focused the up and down arrows make it taller and shorter.
-        let bar = ui.add(
-            egui::Label::new(RichText::new("TRACE").monospace().strong().size(10.5).extra_letter_spacing(1.4).color(view.theme.text_secondary))
-                .selectable(false)
-                .sense(egui::Sense::click()),
-        );
-        bar.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Trace tray bar"));
-        if bar.double_clicked() {
-            let content = ui.data(|data| data.get_temp::<f32>(egui::Id::new(CONTENT_HEIGHT))).unwrap_or(0.0);
-            acts.push(Act::ResizeTo(HEADER_HEIGHT + content + FIT_MARGIN));
-        } else if bar.clicked() {
-            bar.request_focus();
+    let t = tokens();
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), HEADER_ROW), Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.add_space(PAD_X + 4.0);
+        let title = RichText::new("TRACE").family(egui::FontFamily::Name(icons::MEDIUM_FAMILY.into())).size(10.0).extra_letter_spacing(0.8).color(t.fg4);
+        ui.add(egui::Label::new(title).selectable(false));
+        ui.add_space(4.0);
+        if step_button(ui, icons::UNDO, "Back in the trace history", trace.can_go_back()).clicked() {
+            acts.push(Act::GoBack);
         }
-        if bar.has_focus() {
-            // The arrows are the bar's: they do not move the focus away.
-            ui.memory_mut(|memory| memory.set_focus_lock_filter(bar.id, egui::EventFilter { vertical_arrows: true, ..Default::default() }));
-            let steps = ui.input(|input| i32::from(input.key_pressed(egui::Key::ArrowUp)) - i32::from(input.key_pressed(egui::Key::ArrowDown)));
-            if steps != 0 {
-                acts.push(Act::Resize(steps as f32 * actions::RESIZE_STEP));
-            }
+        if step_button(ui, icons::REDO, "Forward in the trace history", trace.can_go_forward()).clicked() {
+            acts.push(Act::GoForward);
         }
-        let bar = bar.on_hover_text("Double click: fit to the content. Focused: \u{2191} \u{2193} resize");
-        if bar.has_focus() {
-            ui.painter().rect_stroke(bar.rect.expand(2.0), 3.0, egui::Stroke::new(1.0_f32, crate::ui::tokens::tokens().relative), egui::StrokeKind::Outside);
-        }
-        ui.add_space(6.0);
         let (at, of) = trace.position();
-        ui.add_enabled_ui(trace.can_go_back(), |ui| {
-            if icons::tool_icon_button(ui, icons::CHEVRON_LEFT, "Back in the trace history").clicked() {
-                acts.push(Act::GoBack);
-            }
-        });
-        ui.label(RichText::new(format!("History {at}/{of}")).size(11.0).color(view.theme.text_muted));
-        ui.add_enabled_ui(trace.can_go_forward(), |ui| {
-            if icons::tool_icon_button(ui, icons::CHEVRON_RIGHT, "Forward in the trace history").clicked() {
-                acts.push(Act::GoForward);
-            }
-        });
-        ui.add_space(8.0);
-        // The options are in the header itself when there is room for them
-        // beside the buttons on the right, and in a menu when there is not.
-        if ui.available_width() >= INLINE_OPTIONS_WIDTH {
-            inline_options(ui, view.theme, trace.options, acts);
-        } else {
-            options_menu(ui, trace.options, acts);
-        }
+        let position = ui.add(egui::Label::new(RichText::new(format!("{at}/{of}")).monospace().size(10.0).color(t.fg4)).selectable(false));
+        position.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("History {at}/{of}")));
 
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(6.0);
-            if icons::tool_icon_button(ui, icons::CLOSE, "Close the trace tray").clicked() {
+            ui.add_space(PAD_X);
+            if pill_button(ui, icons::CLOSE, "Close the trace tray").clicked() {
                 acts.push(Act::Close);
             }
-            let maximize = if tray == TrayMode::Maximized { "Restore the trace tray" } else { "Maximize the trace tray" };
-            if icons::tool_icon_button(ui, icons::MAXIMIZE, maximize).clicked() {
-                acts.push(Act::ToggleMaximize);
-            }
-            let minimize = if tray == TrayMode::Minimized { "Open the trace tray" } else { "Minimize the trace tray" };
-            let glyph = if tray == TrayMode::Minimized { icons::CHEVRON_UP } else { icons::CHEVRON_DOWN };
-            if icons::tool_icon_button(ui, glyph, minimize).clicked() {
+            let (glyph, minimize) = if tray == TrayMode::Minimized { (icons::CHEVRON_UP, "Open the trace tray") } else { (icons::MINUS, "Minimize the trace tray") };
+            if pill_button(ui, glyph, minimize).clicked() {
                 acts.push(Act::ToggleMinimize);
             }
-            if view.loading {
-                ui.label(RichText::new("Reading the language servers\u{2026}").size(11.0).color(view.theme.text_muted));
+            let (glyph, maximize) = if tray == TrayMode::Maximized { (icons::MINIMIZE, "Restore the trace tray") } else { (icons::MAXIMIZE_2, "Maximize the trace tray") };
+            if pill_button(ui, glyph, maximize).clicked() {
+                acts.push(Act::ToggleMaximize);
             }
-            if !trace.keys && crate::ui::widgets::chip(ui, "Keys: canvas", view.theme.text_muted).on_hover_text("h j k l act on the canvas. Shift+Space or a click gives them back to the tray").interact(egui::Sense::click()).clicked() {
+            if view.loading {
+                ui.label(RichText::new("Reading the language servers\u{2026}").size(10.0).color(t.fg4));
+            }
+            if !trace.keys && crate::ui::widgets::chip(ui, "Keys: canvas", view.theme.text_muted).on_hover_text("h j k l act on the canvas. Shift+Space or a click gives them back to the tray").interact(Sense::click()).clicked() {
                 acts.push(Act::TakeKeys);
             }
         });
     });
 }
 
-/// The room the options need in the header, with the buttons on its right.
-const INLINE_OPTIONS_WIDTH: f32 = 720.0;
-
-/// One option of the header: its name and its choices in mono, the chosen
-/// one in the tray's color. Returns whether the choice changed.
-fn inline_choice<T: PartialEq + Copy>(ui: &mut egui::Ui, theme: &Theme, name: &str, value: &mut T, choices: &[(T, &str)]) -> bool {
+/// One option of the second row: its name and its choices in small mono, the
+/// chosen one in the info color. Returns whether the choice changed. The
+/// widgets go straight into the row, which wraps: a group of its own would
+/// ask for the whole width and leave the first line empty.
+fn choice<T: PartialEq + Copy>(ui: &mut egui::Ui, name: &str, value: &mut T, choices: &[(T, &str)]) -> bool {
+    let t = tokens();
     let mut changed = false;
-    ui.label(RichText::new(format!("{name}:")).monospace().size(10.5).color(theme.text_muted));
+    ui.add(egui::Label::new(RichText::new(format!("{name}:")).monospace().size(OPTION_FONT).color(t.fg4)).selectable(false));
     for (choice, text) in choices {
         let chosen = *value == *choice;
-        let color = if chosen { crate::ui::tokens::tokens().relative } else { theme.text_secondary };
-        let response = ui.add(egui::Button::new(RichText::new(*text).monospace().size(10.5).color(color)).frame(false));
+        let color = if chosen { t.info } else { t.fg4 };
+        let response = ui.add(egui::Button::new(RichText::new(*text).monospace().size(OPTION_FONT).color(color)).frame(false));
         let label = format!("{name}: {text}");
         response.widget_info(move || egui::WidgetInfo::selected(egui::WidgetType::Button, true, chosen, label.clone()));
         if response.clicked() && !chosen {
@@ -221,43 +311,37 @@ fn inline_choice<T: PartialEq + Copy>(ui: &mut egui::Ui, theme: &Theme, name: &s
             changed = true;
         }
     }
-    ui.add_space(8.0);
+    ui.add_space(OPTION_GAP);
     changed
 }
 
-fn inline_options(ui: &mut egui::Ui, theme: &Theme, options: Options, acts: &mut Vec<Act>) {
-    let mut edited = options;
+/// The size of the options' text: the design's smallest.
+const OPTION_FONT: f32 = 9.0;
+/// The room between one option and the next.
+const OPTION_GAP: f32 = 12.0;
+
+/// The second row: what the tray lists and how. It wraps when the tray is
+/// narrow, so every option is always in view.
+fn tools(ui: &mut egui::Ui, view: &View, acts: &mut Vec<Act>) {
+    let mut edited = view.trace.options;
     let mut changed = false;
-    ui.spacing_mut().item_spacing.x = 4.0;
-    changed |= inline_choice(ui, theme, "Members", &mut edited.members, &[(Members::Connected, "Connected"), (Members::All, "All")]);
-    changed |= inline_choice(ui, theme, "Order", &mut edited.order, &[(Order::Source, "Source"), (Order::Access, "Access")]);
-    changed |= inline_choice(ui, theme, "Traced", &mut edited.traced, &[(Fold::Open, "Open"), (Fold::Folded, "Folded")]);
-    changed |= inline_choice(ui, theme, "Connected", &mut edited.connected, &[(Fold::Open, "Open"), (Fold::Folded, "Folded")]);
-    changed |= inline_choice(ui, theme, "Signatures", &mut edited.signatures, &[(Signatures::Auto, "Auto"), (Signatures::On, "On"), (Signatures::Off, "Off")]);
+    // One line high: the row grows down by itself when it wraps.
+    let top = ui.cursor().top();
+    let row = Rect::from_min_max(Pos2::new(ui.max_rect().left() + PAD_X, top), Pos2::new(ui.max_rect().right() - PAD_X, top + OPTION_FONT + 4.0));
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(row).layout(Layout::left_to_right(egui::Align::Center).with_main_wrap(true)), |ui| {
+        let spacing = ui.spacing_mut();
+        spacing.item_spacing = Vec2::new(4.0, 2.0);
+        spacing.button_padding = Vec2::new(0.0, 0.0);
+        spacing.interact_size.y = OPTION_FONT + 4.0;
+        changed |= choice(ui, "Members", &mut edited.members, &[(Members::Connected, "Connected"), (Members::All, "All")]);
+        changed |= choice(ui, "Order", &mut edited.order, &[(Order::Access, "Access"), (Order::Source, "Source")]);
+        changed |= choice(ui, "Traced", &mut edited.traced, &[(Fold::Open, "Open"), (Fold::Folded, "Folded")]);
+        changed |= choice(ui, "Connected", &mut edited.connected, &[(Fold::Open, "Open"), (Fold::Folded, "Folded")]);
+        changed |= choice(ui, "Signatures", &mut edited.signatures, &[(Signatures::Auto, "Auto"), (Signatures::On, "On"), (Signatures::Off, "Off")]);
+    });
     if changed {
         acts.push(Act::Options(edited));
     }
-}
-
-fn options_menu(ui: &mut egui::Ui, options: Options, acts: &mut Vec<Act>) {
-    ui.menu_button(RichText::new("Options").size(11.0), |ui| {
-        ui.set_min_width(230.0);
-        let mut edited = options;
-        let mut changed = false;
-        ui.label(RichText::new("Members").size(11.0));
-        changed |= segmented(ui, &mut edited.members, &[(Members::Connected, "Connected"), (Members::All, "All")]);
-        ui.label(RichText::new("Order").size(11.0));
-        changed |= segmented(ui, &mut edited.order, &[(Order::Source, "Source"), (Order::Access, "Access")]);
-        ui.label(RichText::new("Traced cards").size(11.0));
-        changed |= segmented(ui, &mut edited.traced, &[(Fold::Open, "Open"), (Fold::Folded, "Folded")]);
-        ui.label(RichText::new("Connected cards").size(11.0));
-        changed |= segmented(ui, &mut edited.connected, &[(Fold::Open, "Open "), (Fold::Folded, "Folded ")]);
-        ui.label(RichText::new("Signatures").size(11.0));
-        changed |= segmented(ui, &mut edited.signatures, &[(Signatures::Auto, "Auto"), (Signatures::On, "On"), (Signatures::Off, "Off")]);
-        if changed {
-            acts.push(Act::Options(edited));
-        }
-    });
 }
 
 fn apply(state: &mut AppState, acts: Vec<Act>) {
@@ -296,6 +380,7 @@ fn apply(state: &mut AppState, acts: Vec<Act>) {
             Act::StepIn => actions::step_into(state),
             Act::Site(delta) => actions::call_site(state, delta),
             Act::ClearFocus => actions::clear_focus(state),
+            Act::Filter(on) => actions::filter(state, on),
             Act::Options(options) => {
                 if let Some(trace) = &mut state.trace {
                     trace.options = options;

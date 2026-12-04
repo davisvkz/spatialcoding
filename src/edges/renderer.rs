@@ -41,8 +41,80 @@ pub struct WireContext {
     pub focus: Option<WireFocus>,
     /// Where the pointer is on the canvas, to find the wire under it.
     pub pointer: Option<Pos2>,
-    /// The ends of the path being traced, drawn in gold over everything.
+    /// The ends of the links of the trail being traced, as (user, used):
+    /// drawn in gold over everything.
     pub trace: Vec<(WireFocus, WireFocus)>,
+    /// The ends of the links the trace lights in the wires' own colors: the
+    /// traced construct and what it meets.
+    pub lit: Vec<(WireFocus, WireFocus)>,
+    /// The trace tray is open: every wire that is neither on the trail nor
+    /// lit by it is quiet, whatever is selected or under the pointer.
+    pub tracing: bool,
+}
+
+/// What is known of a wire when it is painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WireMarks {
+    /// On the trail being traced.
+    pub traced: bool,
+    /// Lit by the trace: between the traced construct and what it meets.
+    pub lit: bool,
+    /// Part of the selection (or a highlighted change).
+    pub connected: bool,
+    /// Touches the card under the pointer.
+    pub focused: bool,
+    /// The pointer is on the wire itself.
+    pub pointed: bool,
+    /// Something is selected and this is not part of it.
+    pub lowlight: bool,
+    /// It has a color of its own (a change, a barrel, a re-export).
+    pub own_color: bool,
+    /// It closes a cycle.
+    pub cycle: bool,
+}
+
+/// The colors a wire is painted in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WireTone {
+    /// Gold: the trail.
+    Trace,
+    /// Its own color.
+    Own,
+    /// Grey: not part of what is being read.
+    Lowlight,
+    /// Blue to red.
+    Cycle,
+    /// Blue to purple.
+    Normal,
+}
+
+/// How a wire is painted: its colors and how strong it is, out of 255. With
+/// the trace tray open there is one rule: the trail is gold, what the trace
+/// lights and the wire under the pointer are whole, and every other wire is
+/// grey and half seen, selected or not.
+pub fn wire_tone(marks: WireMarks, tracing: bool) -> (WireTone, u8) {
+    let own = |marks: WireMarks| {
+        if marks.own_color {
+            WireTone::Own
+        } else if marks.cycle {
+            WireTone::Cycle
+        } else {
+            WireTone::Normal
+        }
+    };
+    if marks.traced {
+        return (WireTone::Trace, 255);
+    }
+    if tracing {
+        return if marks.lit || marks.pointed { (own(marks), 255) } else { (WireTone::Lowlight, LOWLIGHT_STRENGTH) };
+    }
+    let lit = marks.connected || marks.focused || marks.pointed;
+    match (lit, marks.lowlight) {
+        (true, _) => (own(marks), 255),
+        (false, true) if marks.own_color => (WireTone::Own, LOWLIGHT_STRENGTH),
+        (false, true) => (WireTone::Lowlight, LOWLIGHT_STRENGTH),
+        (false, false) => (own(marks), IDLE_STRENGTH),
+    }
 }
 
 /// A file, or the lines of one of its cards.
@@ -90,8 +162,10 @@ struct WireJob {
     lowlight: bool,
     /// Touches the card under the pointer.
     focused: bool,
-    /// On the path being traced.
+    /// On the trail being traced.
     traced: bool,
+    /// Lit by the trace.
+    lit: bool,
     cycle: bool,
     override_color: Option<Color32>,
     count: usize,
@@ -403,6 +477,10 @@ pub fn draw_edges(
                 let ends = |focus: &WireFocus| {
                     focus.holds(edge.source_node, edge.source_span) || focus.holds(edge.target_node, edge.target_span)
                 };
+                // The edge runs from the user to the used, as the pairs do.
+                let joins = |pairs: &[(WireFocus, WireFocus)]| {
+                    pairs.iter().any(|(from, to)| from.holds(edge.source_node, edge.source_span) && to.holds(edge.target_node, edge.target_span))
+                };
                 jobs.push(WireJob {
                     src: src_screen,
                     tgt: tgt_screen,
@@ -413,9 +491,8 @@ pub fn draw_edges(
                     connected: connected_pass,
                     lowlight: !nothing_selected && emphasize_selection && !is_connected,
                     focused: context.focus.as_ref().is_some_and(ends),
-                    traced: context.trace.iter().any(|(from, to)| {
-                        from.holds(edge.source_node, edge.source_span) && to.holds(edge.target_node, edge.target_span)
-                    }),
+                    traced: joins(&context.trace),
+                    lit: joins(&context.lit),
                     cycle: world_backwards || context.cycles.contains(&edge.id),
                     override_color,
                     count: 1,
@@ -527,6 +604,7 @@ fn merge_wires(jobs: Vec<WireJob>) -> Vec<WireJob> {
                 wire.connected |= job.connected;
                 wire.focused |= job.focused;
                 wire.traced |= job.traced;
+                wire.lit |= job.lit;
                 wire.cycle |= job.cycle;
                 wire.lowlight &= job.lowlight;
                 wire.override_color = wire.override_color.or(job.override_color);
@@ -650,9 +728,23 @@ fn paint_wires(
             .map(|(index, _)| index)
     });
     // The quiet web first, then what is being read, then the traced path.
-    let rank = |index: usize| {
+    let marks_of = |index: usize| {
         let wire = &wires[index];
-        (wire.traced, hovered == Some(index), wire.connected || wire.focused)
+        WireMarks {
+            traced: wire.traced,
+            lit: wire.lit,
+            connected: wire.connected,
+            focused: wire.focused,
+            pointed: hovered == Some(index),
+            lowlight: wire.lowlight,
+            own_color: wire.override_color.is_some(),
+            cycle: false,
+        }
+    };
+    let rank = |index: usize| {
+        let marks = marks_of(index);
+        let read = if context.tracing { marks.lit } else { marks.connected || marks.focused };
+        (marks.traced, marks.pointed, read)
     };
     let mut order: Vec<usize> = (0..wires.len()).collect();
     order.sort_by_key(|&index| rank(index));
@@ -660,23 +752,20 @@ fn paint_wires(
     for index in order {
         let wire = &wires[index];
         let pointed = hovered == Some(index);
-        let lit = wire.connected || wire.focused || wire.traced || pointed;
         let (curve, kind) = shape(wire);
-        let colors = match (wire.override_color, kind) {
-            _ if wire.traced => WireColors::trace(),
-            (Some(color), _) => WireColors { start: color, end: color },
-            (None, _) if wire.lowlight && !lit => WireColors::lowlight(),
-            (None, WireKind::Cycle) => WireColors::cycle(),
-            (None, _) => WireColors::normal(),
+        let (tone, strength) = wire_tone(WireMarks { cycle: kind == WireKind::Cycle, ..marks_of(index) }, context.tracing);
+        // A wire that is read whole has the marks of its way.
+        let lit = strength == 255;
+        let colors = match (tone, wire.override_color) {
+            (WireTone::Trace, _) => WireColors::trace(),
+            (WireTone::Own, Some(color)) => WireColors { start: color, end: color },
+            (WireTone::Lowlight, _) => WireColors::lowlight(),
+            (WireTone::Cycle, _) => WireColors::cycle(),
+            (WireTone::Normal | WireTone::Own, _) => WireColors::normal(),
         };
-        let strength = if lit {
-            255
-        } else if wire.lowlight {
-            LOWLIGHT_STRENGTH
-        } else {
-            IDLE_STRENGTH
-        };
-        let strength = symbol_dimmed(strength, wire.connected || wire.traced, symbol_dim);
+        // What the trace reads stays whole when a symbol dims the rest.
+        let kept = wire.traced || if context.tracing { wire.lit } else { wire.connected };
+        let strength = symbol_dimmed(strength, kept, symbol_dim);
         if strength < 2 {
             continue;
         }
@@ -931,6 +1020,35 @@ fn draw_arrow_head(painter: &egui::Painter, from: Pos2, to: Pos2, color: Color32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_the_trace_open_one_rule_says_which_wires_are_lit() {
+        let marks = |traced, lit, pointed| WireMarks { traced, lit, pointed, ..WireMarks::default() };
+        assert_eq!(wire_tone(marks(true, false, false), true), (WireTone::Trace, 255), "the trail is gold");
+        assert_eq!(wire_tone(marks(true, true, false), true), (WireTone::Trace, 255), "and gold comes before lit");
+        assert_eq!(wire_tone(marks(false, true, false), true), (WireTone::Normal, 255), "what the trace meets keeps the wires' colors");
+        assert_eq!(wire_tone(marks(false, false, true), true), (WireTone::Normal, 255), "the wire under the pointer is still read");
+        // Everything else is quiet, whatever is selected, hovered or colored.
+        for bits in 0..16 {
+            let other = WireMarks { connected: bits & 1 != 0, focused: bits & 2 != 0, lowlight: bits & 4 != 0, own_color: bits & 8 != 0, ..WireMarks::default() };
+            assert_eq!(wire_tone(other, true), (WireTone::Lowlight, LOWLIGHT_STRENGTH), "{other:?}");
+        }
+        assert_eq!(wire_tone(WireMarks { lit: true, cycle: true, ..WireMarks::default() }, true), (WireTone::Cycle, 255));
+        assert_eq!(wire_tone(WireMarks { lit: true, own_color: true, ..WireMarks::default() }, true), (WireTone::Own, 255));
+    }
+
+    #[test]
+    fn with_the_trace_closed_the_selection_and_the_pointer_light_the_wires() {
+        let idle = WireMarks::default();
+        assert_eq!(wire_tone(idle, false), (WireTone::Normal, IDLE_STRENGTH));
+        assert_eq!(wire_tone(WireMarks { connected: true, ..idle }, false), (WireTone::Normal, 255));
+        assert_eq!(wire_tone(WireMarks { focused: true, lowlight: true, ..idle }, false), (WireTone::Normal, 255));
+        assert_eq!(wire_tone(WireMarks { lowlight: true, ..idle }, false), (WireTone::Lowlight, LOWLIGHT_STRENGTH));
+        assert_eq!(wire_tone(WireMarks { lowlight: true, own_color: true, ..idle }, false), (WireTone::Own, LOWLIGHT_STRENGTH));
+        assert_eq!(wire_tone(WireMarks { cycle: true, ..idle }, false), (WireTone::Cycle, IDLE_STRENGTH));
+        // Lit by a trace means nothing once the tray is closed.
+        assert_eq!(wire_tone(WireMarks { lit: true, lowlight: true, ..idle }, false), (WireTone::Lowlight, LOWLIGHT_STRENGTH));
+    }
 
     fn file(content: &str, x: f32) -> FileNode {
         FileNode::new(1, "a.rs".into(), content.to_string(), egui::pos2(x, 0.0))

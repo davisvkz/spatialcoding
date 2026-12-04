@@ -101,6 +101,10 @@ pub struct AppState {
     /// Fit the view to every node next frame, once the canvas size is known
     /// (startup, File nodes › "Fit to nodes", Shift+F).
     pub pending_fit: bool,
+    /// A level was chosen: the canvas shows it next frame at its zoom,
+    /// keeping what was looked at where it was on screen, and lays the files
+    /// out again when the level draws them at another shape.
+    pub pending_reframe: Option<Reframe>,
     /// The context bar over a block, and what it waits on.
     pub hover_bar: HoverBar,
     /// The positions the user gave to files, kept for the project.
@@ -118,6 +122,9 @@ pub struct AppState {
     pub trace: Option<crate::trace::TraceState>,
     /// What the tray reads past the open files (see `trace::reach`).
     pub reach: crate::trace::reach::Reach,
+    /// Where the tray is on the screen this frame, over the canvas; `None`
+    /// with the tray closed.
+    pub trace_rect: Option<egui::Rect>,
     /// What the tray shows, kept while nothing it reads changes (see `trace::view`).
     pub trace_view: crate::trace::view::TraceView,
     /// A direction the Dependency Edges panel's Trace should show next.
@@ -207,7 +214,6 @@ pub struct FoldersSettings {
     pub merge_empty: bool,
     pub merge_overlapping_labels: bool,
     pub show_folder_names: bool,
-    pub min_size_pct: f32,
     pub diff_highlight: bool,
     /// What names a folder frame: its path, its namespace, both or nothing.
     pub namespace_view: crate::namespaces::NamespaceView,
@@ -242,7 +248,6 @@ impl Default for FoldersSettings {
             merge_empty: true,
             merge_overlapping_labels: true,
             show_folder_names: true,
-            min_size_pct: 0.6,
             diff_highlight: true,
             namespace_view: Default::default(),
         }
@@ -256,7 +261,6 @@ pub struct FilesSettings {
     pub collapse_long: bool,
     pub long_max_lines: usize,
     pub show_names: bool,
-    pub min_size_pct: f32,
 }
 
 impl Default for FilesSettings {
@@ -266,7 +270,6 @@ impl Default for FilesSettings {
             collapse_long: true,
             long_max_lines: 1000,
             show_names: true,
-            min_size_pct: 0.5,
         }
     }
 }
@@ -516,6 +519,25 @@ impl AppState {
         self.settings.canvas_mode
     }
 
+    /// `canvas` without what the floating trace tray covers of it, for what
+    /// is placed between the columns `left` and `right`: cut above the tray
+    /// when the tray reaches those columns. A maximized tray covers
+    /// everything, so nothing is cut for it.
+    pub fn above_tray(&self, canvas: egui::Rect, left: f32, right: f32) -> egui::Rect {
+        let Some(tray) = self.trace_rect else { return canvas };
+        let maximized = self.trace.as_ref().is_some_and(|trace| trace.tray == crate::trace::TrayMode::Maximized);
+        if maximized || tray.right() <= left || tray.left() >= right || tray.top() <= canvas.top() {
+            return canvas;
+        }
+        egui::Rect::from_min_max(canvas.min, egui::pos2(canvas.right(), canvas.bottom().min(tray.top())))
+    }
+
+    /// Whether `at` is under the floating trace tray: the canvas does not
+    /// answer the pointer there.
+    pub fn under_tray(&self, at: egui::Pos2) -> bool {
+        self.trace_rect.is_some_and(|tray| tray.contains(at))
+    }
+
     /// The files with a code result of the Search panel, while it is open:
     /// the canvas fills them at the farthest zoom level.
     pub fn search_hit_files(&self) -> std::collections::HashSet<std::path::PathBuf> {
@@ -617,6 +639,7 @@ impl Default for AppState {
             git_comparison: Default::default(),
             pending_focus: None,
             pending_fit: false,
+            pending_reframe: None,
             hover_bar: HoverBar::default(),
             pins: Default::default(),
             constructs: Default::default(),
@@ -626,6 +649,7 @@ impl Default for AppState {
             reach: Default::default(),
             trace_view: Default::default(),
             trace: None,
+            trace_rect: None,
             trace_request: None,
             layout_dirty: false,
             changes: Default::default(),
@@ -661,4 +685,19 @@ impl Default for AppState {
             command_proposals: Vec::new(),
         }
     }
+}
+
+/// What to keep in place on screen when the files are laid out at another
+/// shape (see [`AppState::pending_reframe`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reframe {
+    /// The point of the screen the user looked at: the pointer, the
+    /// selection or the middle of the canvas.
+    pub at: egui::Pos2,
+    /// The zoom to show the new level at; `None` keeps the zoom.
+    pub zoom: Option<f32>,
+    /// The level the files were drawn at, to find what was under `at`.
+    pub from: crate::canvas::semantic::CanvasMode,
+    /// `at` is the pointer: the point under it stays, whatever is selected.
+    pub pointer: bool,
 }

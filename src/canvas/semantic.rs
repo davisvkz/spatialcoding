@@ -18,7 +18,7 @@ use super::card_style;
 use super::ghosts::CardShape;
 use super::scope_palette::{ScopePalette, scope_palette};
 use crate::ui::tokens::{LevelGeometry, MIN_SCOPE_WIDTH};
-use crate::nodes::file_node::FileNode;
+use crate::nodes::file_node::{FileNode, Shape};
 use crate::nodes::selection::SelectedSymbol;
 
 /// How the canvas presents the code. `Classic` is the plain canvas; the other
@@ -49,6 +49,12 @@ impl CanvasMode {
 
     pub fn is_overview(self) -> bool {
         matches!(self, Self::Architecture | Self::Package)
+    }
+
+    /// What files are laid out as at this level: their cards at Module and
+    /// Code, their source at the others.
+    pub fn shape(self) -> Shape {
+        if matches!(self, Self::Module | Self::Code) { Shape::Cards } else { Shape::Source }
     }
 
     /// The level whose preset zoom is nearest to `zoom`: where to start when
@@ -224,9 +230,10 @@ fn scope_children(blocks: &[Block], code_lines: usize) -> Vec<Vec<usize>> {
     children
 }
 
-/// Where the cards of a file are, for one level. Horizontal coordinates are
-/// fractions of the file width; vertical coordinates count rows of the file
-/// from its first line (cards side by side share rows).
+/// Where the cards of a file are at Module and Code, which share it.
+/// Horizontal coordinates are fractions of the layout's `width`; vertical
+/// coordinates count rows of the file from its first line (cards side by
+/// side share rows).
 struct CardLayout {
     cards: Vec<Rect>,
     /// One per source line. A blank line of the file or of a container has
@@ -237,154 +244,293 @@ struct CardLayout {
     /// container holds its doc comments, attributes and opening line, the
     /// last its closing line.
     wells: Vec<Vec<Rect>>,
+    /// The frame of each group of cards that use one another, under the
+    /// column of the cards and lines that use nothing of the file.
+    lanes: Vec<Rect>,
+    /// World pixels from the file's left edge to its right edge.
+    width: f32,
     /// Rows from the first to the end of the last: the lines plus the
     /// titles and the padding of the cards.
     height: f32,
 }
 
-/// What a level makes of a card: how wide its content is and how much room
-/// a line of code takes.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Measure {
-    /// The code is drawn: a card is as wide as its widest line and a line
-    /// takes a row.
-    Code,
-    /// Only titles are drawn: a card is as wide as its title and a line of
-    /// code takes this fraction of a row, in the bar that stands for it.
-    Module(f32),
-}
-
-impl Measure {
-    fn line_rows(self) -> f32 {
-        match self {
-            Measure::Code => 1.0,
-            Measure::Module(rows) => rows,
-        }
-    }
-
-    /// World pixels a character of a title's name and of its small print
-    /// take. At Module the title is drawn larger for its place on the screen.
-    fn title_advance(self) -> (f32, f32) {
-        match self {
-            Measure::Code => (7.0, 5.9),
-            Measure::Module(_) => (7.7, 8.4),
-        }
-    }
-}
-
-/// The least and the most of a row a line of code takes at Module.
-const MODULE_LINE_ROWS: std::ops::RangeInclusive<f32> = 0.1..=1.0;
-/// World pixels between two cards side by side.
-const CARD_GAP_X: f32 = 6.0;
+/// World pixels from the file's edge to its column and its lanes.
+const FILE_INSET: f32 = 6.0;
+/// World pixels from a lane's frame to its cards.
+const LANE_INSET: f32 = 10.0;
+/// Rows from a lane's frame to its cards, above and below.
+const LANE_PAD_ROWS: f32 = 0.75;
+/// Rows between the column of loose things and a lane, and between lanes.
+const LANE_GAP_ROWS: f32 = 1.0;
+/// World pixels between two columns of a lane: room for the wires.
+const COLUMN_GAP: f32 = 56.0;
+/// World pixels a character of a title's name and of its small print take.
+const TITLE_ADVANCE: (f32, f32) = (7.0, 5.9);
+/// World pixels a character of a file's name takes in its title at Code,
+/// where it is largest.
+const FILE_TITLE_ADVANCE: f32 = 6.6;
 
 struct Packing<'a> {
     blocks: &'a [Block],
     children: Vec<Vec<usize>>,
     blank: Vec<bool>,
-    /// The width each card asks for, in world pixels: its own content or its
-    /// children in one row, whichever is wider.
+    /// The width each card asks for, in world pixels: its own content or
+    /// its widest child, whichever is wider.
     natural: Vec<f32>,
-    file_width: f32,
-    measure: Measure,
 }
 
 impl CardLayout {
-    /// The Code level: each card as wide as its code.
-    fn code(blocks: &[Block], node: &FileNode, file_width: f32, char_width: f32) -> Self {
-        Self::new(blocks, node, file_width, char_width, Measure::Code)
-    }
-
-    /// The Module level: the same packing with cards as wide as their
-    /// titles. A line of code takes a fraction of a row, the same for the
-    /// whole file and as large as fits in `rows`, the height of the Code
-    /// layout: the bar of a card says how long its code is, and the map
-    /// fills the box the file has at every level.
-    fn module(blocks: &[Block], node: &FileNode, file_width: f32, char_width: f32, rows: f32) -> Self {
-        let at = |line_rows: f32| Self::new(blocks, node, file_width, char_width, Measure::Module(line_rows));
-        let (mut low, mut high) = (*MODULE_LINE_ROWS.start(), *MODULE_LINE_ROWS.end());
-        let tallest = at(high);
-        if tallest.height <= rows {
-            return tallest;
-        }
-        let mut best = at(low);
-        for _ in 0..8 {
-            let middle = (low + high) * 0.5;
-            let layout = at(middle);
-            if layout.height <= rows {
-                (low, best) = (middle, layout);
-            } else {
-                high = middle;
-            }
-        }
-        best
-    }
-
-    fn new(blocks: &[Block], node: &FileNode, file_width: f32, char_width: f32, measure: Measure) -> Self {
+    /// The cards of a file laid out as the Etchpad does: the lines of the
+    /// file and the cards that use nothing of it and are used by nothing of
+    /// it stacked in a column at the top left, in source order; under them,
+    /// one framed lane for each group of cards that use one another, the
+    /// cards in columns by how far down the uses they are (the user on the
+    /// left, what it uses on the right). `calls` are the uses between cards
+    /// of the top level, by block index.
+    fn flow(blocks: &[Block], calls: &[(usize, usize)], node: &FileNode, char_width: f32) -> Self {
         let n = node.code_lines();
         let lines: Vec<_> = node.content.lines().take(n).collect();
         let children = scope_children(blocks, n);
         let widths: Vec<f32> = (0..n)
             .map(|i| lines.get(i).map_or(0.0, |s| s.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>() as f32 * char_width))
             .collect();
-        let natural = natural_widths(blocks, &children, &widths, measure);
+        let natural = natural_widths(blocks, &children, &widths);
         let packing = Packing {
             blocks,
             children,
             blank: (0..n).map(|i| lines.get(i).is_none_or(|s| s.trim().is_empty())).collect(),
             natural,
-            file_width,
-            measure,
         };
         let mut layout = Self {
             cards: vec![Rect::NOTHING; blocks.len()],
             rows: vec![Rect::NOTHING; n],
             wells: vec![Vec::new(); blocks.len() + 1],
+            lanes: Vec::new(),
+            width: 0.0,
             height: 0.0,
         };
-        layout.height = packing.place(&mut layout, blocks.len(), 0..n, 0.0..1.0, 0.0);
+        let root = blocks.len();
+        let top = packing.complete_children(root, 0..n);
+        let at: HashMap<usize, usize> = top.iter().enumerate().map(|(position, &(block, _))| (block, position)).collect();
+        let mut uses: Vec<(usize, usize)> =
+            calls.iter().filter_map(|(from, to)| Some((*at.get(from)?, *at.get(to)?))).filter(|(from, to)| from != to).collect();
+        uses.sort_unstable();
+        uses.dedup();
+        let lanes = lanes_of(top.len(), &uses);
+        let in_lane: HashSet<usize> = lanes.iter().flatten().copied().collect();
+
+        // The column of loose things: the file's own lines and the cards in no lane.
+        let left = FILE_INSET;
+        let mut column = Flow { owner: root, x: left..left, y: 0.0, placed: false, collapse: true };
+        let mut right = left + MIN_SCOPE_WIDTH;
+        let mut source = 0;
+        let place_lines = |layout: &mut Self, column: &mut Flow, range: std::ops::Range<usize>, right: &mut f32| {
+            let widest = range.clone().filter(|&line| !packing.blank[line]).map(|line| widths[line]).fold(0.0_f32, f32::max);
+            let width = (widest + CARD_INSET * 2.0).max(MIN_SCOPE_WIDTH);
+            column.x = left..left + width;
+            packing.place_rows(layout, column, range);
+            *right = right.max(left + width);
+        };
+        for (position, &(card, lead)) in top.iter().enumerate() {
+            place_lines(&mut layout, &mut column, source..lead, &mut right);
+            let end = (blocks[card].end + 1).min(n);
+            if !in_lane.contains(&position) {
+                if column.placed {
+                    column.y += CARD_GAP_ROWS;
+                }
+                let width = packing.natural[card];
+                column.y = packing.place(&mut layout, card, lead..end, left..left + width, column.y);
+                column.placed = true;
+                right = right.max(left + width);
+            }
+            source = end;
+        }
+        place_lines(&mut layout, &mut column, source..n, &mut right);
+
+        // The lanes, under the column.
+        let mut y = column.y;
+        let mut placed = column.placed;
+        for lane in &lanes {
+            if placed {
+                y += LANE_GAP_ROWS;
+            }
+            let top_y = y;
+            let mut x = left + LANE_INSET;
+            let mut bottom = top_y + LANE_PAD_ROWS;
+            for cards in columns_of(lane, &uses) {
+                let width = cards.iter().map(|&position| packing.natural[top[position].0]).fold(0.0_f32, f32::max);
+                let mut y = top_y + LANE_PAD_ROWS;
+                for (index, &position) in cards.iter().enumerate() {
+                    let (card, lead) = top[position];
+                    if index > 0 {
+                        y += CARD_GAP_ROWS * 2.0;
+                    }
+                    let end = (blocks[card].end + 1).min(n);
+                    y = packing.place(&mut layout, card, lead..end, x..x + packing.natural[card], y);
+                }
+                bottom = bottom.max(y);
+                x += width + COLUMN_GAP;
+            }
+            let frame = Rect::from_min_max(Pos2::new(left, top_y), Pos2::new(x - COLUMN_GAP + LANE_INSET, bottom + LANE_PAD_ROWS));
+            right = right.max(frame.right());
+            layout.lanes.push(frame);
+            y = frame.bottom();
+            placed = true;
+        }
+
+        // Never narrower than the file's title: its icon, its name and the word `file`.
+        let title = node.file_name().chars().count() as f32 * FILE_TITLE_ADVANCE + 70.0;
+        layout.width = (right + FILE_INSET).max(title);
+        layout.height = y;
+        // Horizontal coordinates become fractions of the width.
+        let width = layout.width;
+        let scale = |rect: &mut Rect| {
+            if rect.is_finite() {
+                rect.min.x /= width;
+                rect.max.x /= width;
+            }
+        };
+        layout.cards.iter_mut().chain(layout.rows.iter_mut()).chain(layout.wells.iter_mut().flatten()).chain(layout.lanes.iter_mut()).for_each(scale);
         layout
     }
 }
 
+/// The groups of `count` cards that use one another (`uses` between their
+/// positions, either way), each in source order, the groups in the order of
+/// their first card. A card that uses nothing and is used by nothing is in
+/// no group.
+fn lanes_of(count: usize, uses: &[(usize, usize)]) -> Vec<Vec<usize>> {
+    fn root(parent: &mut [usize], mut at: usize) -> usize {
+        while parent[at] != at {
+            parent[at] = parent[parent[at]];
+            at = parent[at];
+        }
+        at
+    }
+    let mut parent: Vec<usize> = (0..count).collect();
+    for &(from, to) in uses {
+        let (a, b) = (root(&mut parent, from), root(&mut parent, to));
+        if a != b {
+            parent[a.max(b)] = a.min(b);
+        }
+    }
+    let linked: HashSet<usize> = uses.iter().flat_map(|&(from, to)| [from, to]).collect();
+    let mut lanes: Vec<Vec<usize>> = Vec::new();
+    let mut lane_of: HashMap<usize, usize> = HashMap::new();
+    for position in (0..count).filter(|position| linked.contains(position)) {
+        let group = root(&mut parent, position);
+        let lane = *lane_of.entry(group).or_insert_with(|| {
+            lanes.push(Vec::new());
+            lanes.len() - 1
+        });
+        lanes[lane].push(position);
+    }
+    lanes
+}
+
+/// The columns of one lane: a card is one column right of the furthest card
+/// that uses it, so what a card uses is on its right. A use that closes a
+/// cycle is left out, the one that goes back up in source order. Inside a
+/// column the cards are ordered by where the cards that use them are, then
+/// by source order.
+fn columns_of(lane: &[usize], uses: &[(usize, usize)]) -> Vec<Vec<usize>> {
+    let members: HashSet<usize> = lane.iter().copied().collect();
+    let edges: Vec<(usize, usize)> = uses.iter().copied().filter(|(from, to)| members.contains(from) && members.contains(to)).collect();
+    // Depth-first in source order: an edge to a card still on the stack is a back edge.
+    let mut state: HashMap<usize, u8> = HashMap::new();
+    let mut forward: Vec<(usize, usize)> = Vec::new();
+    fn visit(at: usize, edges: &[(usize, usize)], state: &mut HashMap<usize, u8>, forward: &mut Vec<(usize, usize)>) {
+        state.insert(at, 1);
+        for &(from, to) in edges.iter().filter(|(from, _)| *from == at) {
+            match state.get(&to).copied().unwrap_or(0) {
+                0 => {
+                    forward.push((from, to));
+                    visit(to, edges, state, forward);
+                }
+                2 => forward.push((from, to)),
+                _ => {}
+            }
+        }
+        state.insert(at, 2);
+    }
+    for &card in lane {
+        let used = edges.iter().any(|&(_, to)| to == card);
+        if !used && !state.contains_key(&card) {
+            visit(card, &edges, &mut state, &mut forward);
+        }
+    }
+    for &card in lane {
+        if !state.contains_key(&card) {
+            visit(card, &edges, &mut state, &mut forward);
+        }
+    }
+    // Longest path from the cards nothing uses.
+    let mut rank: HashMap<usize, usize> = lane.iter().map(|&card| (card, 0)).collect();
+    for _ in 0..lane.len() {
+        let mut changed = false;
+        for &(from, to) in &forward {
+            let wanted = rank[&from] + 1;
+            if rank[&to] < wanted {
+                rank.insert(to, wanted);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let count = rank.values().copied().max().map_or(0, |most| most + 1);
+    let mut columns: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for &card in lane {
+        columns[rank[&card]].push(card);
+    }
+    // Under the cards that use it: the mean place of its users in the column before.
+    for column in 1..count {
+        let (before, rest) = columns.split_at_mut(column);
+        let previous = &before[column - 1];
+        let place = |card: usize| {
+            let users: Vec<usize> =
+                forward.iter().filter(|&&(_, to)| to == card).filter_map(|&(from, _)| previous.iter().position(|&p| p == from)).collect();
+            if users.is_empty() { f32::INFINITY } else { users.iter().sum::<usize>() as f32 / users.len() as f32 }
+        };
+        rest[0].sort_by(|&a, &b| place(a).total_cmp(&place(b)).then(a.cmp(&b)));
+    }
+    columns
+}
+
 /// The width each card asks for, from the leaves up. A leaf is as wide as
-/// its title or, where code is drawn, its widest line; a container as wide
-/// as its own content or its children side by side. Never under
-/// `MIN_SCOPE_WIDTH`; a const or a static takes the width it is given.
-fn natural_widths(blocks: &[Block], children: &[Vec<usize>], widths: &[f32], measure: Measure) -> Vec<f32> {
-    let (name_advance, small_advance) = measure.title_advance();
+/// its title or its widest line; a container as wide as its own content or
+/// its widest child, since its children are stacked. Never under
+/// `MIN_SCOPE_WIDTH`.
+fn natural_widths(blocks: &[Block], children: &[Vec<usize>], widths: &[f32]) -> Vec<f32> {
+    let (name_advance, small_advance) = TITLE_ADVANCE;
     let mut natural = vec![0.0_f32; blocks.len()];
     // A block comes before the blocks inside it, so the reverse order is leaves first.
     for (index, block) in blocks.iter().enumerate().rev() {
         if block.kind == BlockKind::Statement {
             continue;
         }
-        if block.anon {
-            natural[index] = f32::INFINITY;
-            continue;
-        }
         // The icon and the padding, then the name over the kind, the note and the visibility.
         let small = block.label.len() + 14;
-        let title = 38.0 + (block.name.chars().count() as f32 * name_advance).max(small as f32 * small_advance);
-        let kids = &children[index];
-        let side_by_side = kids.iter().map(|&kid| if natural[kid].is_finite() { natural[kid] } else { MIN_SCOPE_WIDTH }).sum::<f32>()
-            + CARD_GAP_X * kids.len().saturating_sub(1) as f32;
-        let own = match measure {
-            Measure::Module(_) => 0.0,
-            Measure::Code => {
-                // The lines of the block that are in none of its cards.
-                let mut widest = 0.0_f32;
-                let mut line = block.lead;
-                for &kid in kids {
-                    let kid = &blocks[kid];
-                    widest = (line..kid.lead.min(widths.len())).map(|at| widths[at]).fold(widest, f32::max);
-                    line = line.max(kid.end + 1);
-                }
-                widest = (line..(block.end + 1).min(widths.len())).map(|at| widths[at]).fold(widest, f32::max);
-                // The text starts a little inside its well.
-                widest + CARD_INSET * 2.0
-            }
+        let title = if block.anon {
+            0.0
+        } else {
+            38.0 + (block.name.chars().count() as f32 * name_advance).max(small as f32 * small_advance) + CARD_INSET * 2.0
         };
-        natural[index] = (title.max(own).max(side_by_side) + CARD_INSET * 2.0).max(MIN_SCOPE_WIDTH);
+        let kids = &children[index];
+        let widest_kid = kids.iter().map(|&kid| natural[kid] + CARD_INSET * 2.0).fold(0.0_f32, f32::max);
+        // The lines of the block that are in none of its cards.
+        let mut widest = 0.0_f32;
+        let mut line = block.lead;
+        for &kid in kids {
+            let kid = &blocks[kid];
+            widest = (line..kid.lead.min(widths.len())).map(|at| widths[at]).fold(widest, f32::max);
+            line = line.max(kid.end + 1);
+        }
+        widest = (line..(block.end + 1).min(widths.len())).map(|at| widths[at]).fold(widest, f32::max);
+        // The text starts a little inside its well, and the well inside the card.
+        let own = widest + CARD_INSET * 4.0;
+        natural[index] = title.max(own).max(widest_kid).max(MIN_SCOPE_WIDTH);
     }
     natural
 }
@@ -399,81 +545,55 @@ struct Flow {
     placed: bool,
     /// Blank lines take no room and end a well: the file and its containers.
     collapse: bool,
-    /// The row of cards being filled: where the next card goes and the
-    /// lowest bottom so far.
-    row: Option<(f32, f32)>,
 }
 
 impl Packing<'_> {
-    /// Fill a parent in source order. A card has its title on top and its
-    /// wells and children inset. The cards inside it go in rows that wrap,
-    /// each at its own width; a run of the parent's own lines between two of
-    /// them ends the row. Statements are plain rows: they are not cards here.
+    /// Fill a card in source order, in world pixels across and rows down. A
+    /// card has its title on top and its wells and children inset; the
+    /// cards inside it are stacked, each at its own width, with the runs of
+    /// its own lines between them. Statements are plain rows: they are not
+    /// cards here. Returns the row under the card.
     fn place(
         &self,
         layout: &mut CardLayout,
-        parent: usize,
+        card: usize,
         lines: std::ops::Range<usize>,
         x: std::ops::Range<f32>,
         top: f32,
     ) -> f32 {
-        let block = self.blocks.get(parent);
-        let anon = block.is_some_and(|block| block.anon);
-        let width = x.end - x.start;
-        let (inner, y) = match block {
+        let block = &self.blocks[card];
+        let (inner, y) = if block.anon {
             // A const is its well: no title and no inset.
-            Some(_) if anon => (x.clone(), top),
-            Some(_) => {
-                let pad = (CARD_INSET / self.file_width).min(width * 0.04);
-                (x.start + pad..x.end - pad, top + TITLE_ROWS)
-            }
-            None => {
-                let pad = (CARD_INSET * 0.75 / self.file_width).min(width * 0.03);
-                (x.start + pad..x.end - pad, top)
-            }
+            (x.clone(), top)
+        } else {
+            (x.start + CARD_INSET..x.end - CARD_INSET, top + TITLE_ROWS)
         };
         let mut flow = Flow {
-            owner: parent,
+            owner: card,
             x: inner.clone(),
             y,
             placed: false,
-            collapse: block.is_none_or(|block| block.kind == BlockKind::Type),
-            row: None,
+            collapse: block.kind == BlockKind::Type,
         };
         let inner_width = inner.end - inner.start;
-        let gap = (CARD_GAP_X / self.file_width).min(inner_width * 0.03);
         let mut source = lines.start;
-        // Do not compete with the owner's first line or duplicate a line
-        // touched by two same-line declarations.
-        for (child, lead) in self.complete_children(parent, lines.clone()) {
+        for (child, lead) in self.complete_children(card, lines.clone()) {
             self.place_rows(layout, &mut flow, source..lead);
             let end = (self.blocks[child].end + 1).min(lines.end);
-            let wanted = (self.natural[child] / self.file_width).min(inner_width);
-            // The card goes beside the last one when it fits, else under the row.
-            let at = match flow.row {
-                Some((at, _)) if at + wanted <= inner.end + 1e-4 => at,
-                _ => {
-                    flow.end_row();
-                    if flow.placed {
-                        flow.y += CARD_GAP_ROWS;
-                    }
-                    inner.start
-                }
-            };
-            let bottom = self.place(layout, child, lead..end, at..at + wanted, flow.y);
-            let lowest = flow.row.map_or(bottom, |(_, lowest)| lowest.max(bottom));
-            flow.row = Some((at + wanted + gap, lowest));
+            let wanted = self.natural[child].min(inner_width);
+            if flow.placed {
+                flow.y += CARD_GAP_ROWS;
+            }
+            flow.y = self.place(layout, child, lead..end, inner.start..inner.start + wanted, flow.y);
+            flow.placed = true;
             source = end;
         }
         self.place_rows(layout, &mut flow, source..lines.end);
-        flow.end_row();
         let mut y = flow.y;
-        if block.is_some() {
-            if !anon {
-                y += CARD_PAD_ROWS;
-            }
-            layout.cards[parent] = Rect::from_min_max(Pos2::new(x.start, top), Pos2::new(x.end, y));
+        if !block.anon {
+            y += CARD_PAD_ROWS;
         }
+        layout.cards[card] = Rect::from_min_max(Pos2::new(x.start, top), Pos2::new(x.end, y));
         y
     }
 
@@ -481,25 +601,18 @@ impl Packing<'_> {
     /// wells they make. Blank lines at either end of the run take no room;
     /// between lines of code they do the same in the file and in a container,
     /// where they also end a well, and keep their row inside a function.
-    /// A run with a line of code in it goes under the row of cards before it.
     fn place_rows(&self, layout: &mut CardLayout, flow: &mut Flow, lines: std::ops::Range<usize>) {
         let is_blank = |line: usize| self.blank.get(line).copied().unwrap_or(true);
         let first = lines.clone().find(|&line| !is_blank(line));
         let last = lines.clone().rev().find(|&line| !is_blank(line));
-        if first.is_some() {
-            flow.end_row();
-        }
-        let (line_rows, pad) = (self.measure.line_rows(), WELL_PAD_ROWS * self.measure.line_rows().max(0.5));
         let mut well_top: Option<f32> = None;
         for line in lines {
             let inside = first.is_some_and(|first| line >= first) && last.is_some_and(|last| line <= last);
             if !inside || (flow.collapse && is_blank(line)) {
                 if let Some(top) = well_top.take() {
-                    flow.close_well(layout, top, pad);
+                    flow.close_well(layout, top);
                 }
-                // Under the row of cards being filled, where the next line of code would go.
-                let y = flow.row.map_or(flow.y, |(_, lowest)| lowest);
-                layout.rows[line] = Rect::from_min_max(Pos2::new(flow.x.start, y), Pos2::new(flow.x.end, y));
+                layout.rows[line] = Rect::from_min_max(Pos2::new(flow.x.start, flow.y), Pos2::new(flow.x.end, flow.y));
                 continue;
             }
             if well_top.is_none() {
@@ -507,13 +620,13 @@ impl Packing<'_> {
                     flow.y += CARD_GAP_ROWS;
                 }
                 well_top = Some(flow.y);
-                flow.y += pad;
+                flow.y += WELL_PAD_ROWS;
             }
-            layout.rows[line] = Rect::from_min_max(Pos2::new(flow.x.start, flow.y), Pos2::new(flow.x.end, flow.y + line_rows));
-            flow.y += line_rows;
+            layout.rows[line] = Rect::from_min_max(Pos2::new(flow.x.start, flow.y), Pos2::new(flow.x.end, flow.y + 1.0));
+            flow.y += 1.0;
         }
         if let Some(top) = well_top {
-            flow.close_well(layout, top, pad);
+            flow.close_well(layout, top);
         }
     }
 
@@ -542,19 +655,82 @@ impl Packing<'_> {
 
 impl Flow {
     /// Ends the well that started at `top`, under its last line.
-    fn close_well(&mut self, layout: &mut CardLayout, top: f32, pad: f32) {
-        self.y += pad;
+    fn close_well(&mut self, layout: &mut CardLayout, top: f32) {
+        self.y += WELL_PAD_ROWS;
         layout.wells[self.owner].push(Rect::from_min_max(Pos2::new(self.x.start, top), Pos2::new(self.x.end, self.y)));
         self.placed = true;
     }
+}
 
-    /// Ends the row of cards being filled: what comes next goes under it.
-    fn end_row(&mut self) {
-        if let Some((_, lowest)) = self.row.take() {
-            self.y = lowest;
-            self.placed = true;
+/// The uses between the cards of the top level of a file, by block index:
+/// a card uses another when a name in it is the other's name. A name is
+/// read from the syntax tree, so comments and strings do not count. Where
+/// two top-level cards have the name, the one that is not an `impl` wins
+/// (an `impl X` uses its `struct X`); a name only a card inside a top-level
+/// one has counts for that one when no other has it. Modules are not used:
+/// `mod x;` stays with the file's loose things.
+fn top_level_uses(tree: &tree_sitter::Tree, source: &str, blocks: &[Block]) -> Vec<(usize, usize)> {
+    // The top-level card each block is in.
+    let mut top_of = vec![usize::MAX; blocks.len()];
+    let mut stack: Vec<usize> = Vec::new();
+    for (index, block) in blocks.iter().enumerate() {
+        stack.truncate(block.depth);
+        top_of[index] = stack.first().copied().unwrap_or(index);
+        stack.push(index);
+    }
+    let tops: Vec<usize> = (0..blocks.len()).filter(|&index| blocks[index].depth == 0 && blocks[index].kind != BlockKind::Statement).collect();
+    let mut by_name: HashMap<&str, usize> = HashMap::new();
+    let mut inner: HashMap<&str, Option<usize>> = HashMap::new();
+    for (index, block) in blocks.iter().enumerate() {
+        if block.kind == BlockKind::Statement || block.name.is_empty() || block.label == "module" {
+            continue;
+        }
+        if block.depth == 0 {
+            let better = by_name.get(block.name.as_str()).is_none_or(|&known| blocks[known].label == "impl" && block.label != "impl");
+            if better {
+                by_name.insert(&block.name, index);
+            }
+        } else {
+            // A name of cards inside two different top-level cards says nothing.
+            let entry = inner.entry(&block.name).or_insert(Some(top_of[index]));
+            if *entry != Some(top_of[index]) {
+                *entry = None;
+            }
         }
     }
+    let user_at = |line: usize| {
+        let at = tops.partition_point(|&index| blocks[index].end < line);
+        tops.get(at).copied().filter(|&index| blocks[index].lead <= line)
+    };
+    let mut uses: HashSet<(usize, usize)> = HashSet::new();
+    let mut cursor = tree.walk();
+    let mut descend = true;
+    loop {
+        let node = cursor.node();
+        if descend && node.child_count() == 0 && node.kind().ends_with("identifier") {
+            let name = node.utf8_text(source.as_bytes()).unwrap_or_default();
+            let used = by_name.get(name).copied().or_else(|| inner.get(name).copied().flatten());
+            if let (Some(user), Some(used)) = (user_at(node.start_position().row), used)
+                && user != used
+            {
+                uses.insert((user, used));
+            }
+        }
+        if descend && !node.kind().contains("comment") && !node.kind().contains("string") && cursor.goto_first_child() {
+            continue;
+        }
+        if cursor.goto_next_sibling() {
+            descend = true;
+            continue;
+        }
+        if !cursor.goto_parent() {
+            break;
+        }
+        descend = false;
+    }
+    let mut uses: Vec<(usize, usize)> = uses.into_iter().collect();
+    uses.sort_unstable();
+    uses
 }
 
 impl FileBlocks {
@@ -687,23 +863,22 @@ struct CachedFile {
     owners: Vec<Option<usize>>,
     /// For a type with impls in the file, what its card adds: `+ 2 impls`.
     notes: HashMap<usize, String>,
+    /// The uses between the cards of the top level, by block index.
+    uses: Vec<(usize, usize)>,
     lines: usize,
-    /// The Module map: the same packing as `code` with cards as wide as
-    /// their titles and bars for the code.
-    module: CardLayout,
-    code: CardLayout,
-    code_metrics: (f32, f32),
+    /// Where the cards are at Module and at Code: the same at both.
+    layout: CardLayout,
+    char_width: f32,
 }
 
 impl CachedFile {
-    /// Where the cards are at a level: the Module map, or the Code layout
-    /// for every other.
-    fn layout(&self, mode: CanvasMode) -> &CardLayout {
-        if mode == CanvasMode::Module { &self.module } else { &self.code }
+    /// Where the cards are: Module draws the Code layout without the code.
+    fn layout(&self, _mode: CanvasMode) -> &CardLayout {
+        &self.layout
     }
 
-    fn new(node: &FileNode, width: f32, char_width: f32) -> Self {
-        // One parse for the blocks and the constructs: it is most of the cost.
+    fn new(node: &FileNode, char_width: f32) -> Self {
+        // One parse for the blocks, the constructs and the uses: it is most of the cost.
         let parsed = parse_tree(&node.path, &node.content);
         let blocks = FileBlocks::from_tree(parsed.as_ref().map(|(_, tree)| tree), &node.content);
         let constructs = scopes::extract_parsed(&node.path, &node.content, parsed.as_ref());
@@ -722,16 +897,16 @@ impl CachedFile {
                     .map_or(first, |line| line + 1);
             }
         }
-        let code = CardLayout::code(&blocks.0, node, width, char_width);
+        let uses = parsed.as_ref().map_or_else(Vec::new, |(_, tree)| top_level_uses(tree, &node.content, &blocks.0));
         Self {
             owners,
             notes,
             constructs,
             hash: node.content_hash,
             lines: node.code_lines(),
-            module: CardLayout::module(&blocks.0, node, width, char_width, code.height),
-            code,
-            code_metrics: (width, char_width),
+            layout: CardLayout::flow(&blocks.0, &uses, node, char_width),
+            uses,
+            char_width,
             blocks,
         }
     }
@@ -746,32 +921,31 @@ impl SemanticCache {
     /// changed are parsed several at a time (opening a folder's files parses
     /// hundreds at once, twice each), the others only follow their line count
     /// and the code metrics.
-    pub fn prepare_all<'a>(&mut self, nodes: impl IntoIterator<Item = &'a FileNode>, width: f32, char_width: f32) {
+    pub fn prepare_all<'a>(&mut self, nodes: impl IntoIterator<Item = &'a FileNode>, char_width: f32) {
         use rayon::prelude::*;
         let (new, known): (Vec<&FileNode>, Vec<&FileNode>) =
             nodes.into_iter().partition(|node| self.0.get(&node.id).is_none_or(|entry| entry.hash != node.content_hash));
         if !new.is_empty() {
             let _span = tracing::debug_span!("semantic blocks", files = new.len()).entered();
-            let built: Vec<(u64, CachedFile)> = new.par_iter().map(|node| (node.id, CachedFile::new(node, width, char_width))).collect();
+            let built: Vec<(u64, CachedFile)> = new.par_iter().map(|node| (node.id, CachedFile::new(node, char_width))).collect();
             self.0.extend(built);
         }
         for node in known {
-            self.prepare(node, width, char_width);
+            self.prepare(node, char_width);
         }
     }
 
-    pub fn prepare(&mut self, node: &FileNode, width: f32, char_width: f32) {
+    pub fn prepare(&mut self, node: &FileNode, char_width: f32) {
         let entry = self
             .0
             .entry(node.id)
-            .or_insert_with(|| CachedFile::new(node, width, char_width));
+            .or_insert_with(|| CachedFile::new(node, char_width));
         if entry.hash != node.content_hash {
-            *entry = CachedFile::new(node, width, char_width);
-        } else if entry.lines != node.code_lines() || entry.code_metrics != (width, char_width) {
+            *entry = CachedFile::new(node, char_width);
+        } else if entry.lines != node.code_lines() || entry.char_width != char_width {
             entry.lines = node.code_lines();
-            entry.code = CardLayout::code(&entry.blocks.0, node, width, char_width);
-            entry.module = CardLayout::module(&entry.blocks.0, node, width, char_width, entry.code.height);
-            entry.code_metrics = (width, char_width);
+            entry.layout = CardLayout::flow(&entry.blocks.0, &entry.uses, node, char_width);
+            entry.char_width = char_width;
         }
     }
 
@@ -783,16 +957,17 @@ impl SemanticCache {
 
     /// The cards of a file as the Module level places them, each with its
     /// hue and how many cards it is inside, then the wells of the file (its
-    /// lines that are in no card) and the rows of its body: what the ghosts
-    /// of the Package level are made from. `None` until the file has been
-    /// prepared, and for a file without cards.
-    pub fn module_shapes(&self, id: u64) -> Option<(Vec<CardShape>, &[Rect], f32)> {
+    /// lines that are in no card) and the size of the layout (world pixels
+    /// across, rows down): what the ghosts of the Package level are made
+    /// from. `None` until the file has been prepared, and for a file without
+    /// cards.
+    pub fn module_shapes(&self, id: u64) -> Option<(Vec<CardShape>, &[Rect], egui::Vec2)> {
         let file = self.0.get(&id).filter(|_| self.has_blocks(id))?;
         let blocks = &file.blocks.0;
         // A card is one deeper than the nearest card it is inside.
         let mut inside: Vec<(usize, usize)> = Vec::new();
         let mut shapes = Vec::new();
-        for (index, (block, rect)) in blocks.iter().zip(&file.module.cards).enumerate() {
+        for (index, (block, rect)) in blocks.iter().zip(&file.layout.cards).enumerate() {
             inside.retain(|&(end, _)| block.start <= end);
             if block.kind == BlockKind::Statement || !rect.is_positive() {
                 continue;
@@ -803,30 +978,27 @@ impl SemanticCache {
             shapes.push(CardShape { rect: *rect, hue, depth });
             inside.push((block.end, depth));
         }
-        let wells = file.module.wells.last().map_or(&[][..], Vec::as_slice);
-        Some((shapes, wells, file.code.height.max(file.module.height)))
+        let wells = file.layout.wells.last().map_or(&[][..], Vec::as_slice);
+        Some((shapes, wells, egui::vec2(file.layout.width, file.layout.height)))
     }
 
-    /// Rows a prepared file is taller by at the semantic levels than its
-    /// source lines: what the titles and the padding of its cards and wells
-    /// add, less the blank lines that take no room. Never negative, and
-    /// nothing for a file without cards, which is drawn as its source.
-    pub fn extra_rows(&self, id: u64) -> f32 {
-        if !self.has_blocks(id) {
-            return 0.0;
-        }
-        self.0.get(&id).map_or(0.0, |file| (file.code.height - file.lines as f32).max(0.0))
+    /// The size of a prepared file's cards at Module and Code: world pixels
+    /// across and rows down. `None` for a file without cards, which is drawn
+    /// as its source at every level.
+    pub fn flow_size(&self, id: u64) -> Option<egui::Vec2> {
+        let file = self.0.get(&id).filter(|_| self.has_blocks(id))?;
+        Some(egui::vec2(file.layout.width, file.layout.height))
     }
 
     pub fn has_blocks(&self, id: u64) -> bool {
         self.0
             .get(&id)
-            .is_some_and(|file| file.code.cards.iter().any(|rect| rect.is_positive()))
+            .is_some_and(|file| file.layout.cards.iter().any(|rect| rect.is_positive()))
     }
 
     pub fn code_rows(&self, id: u64, mode: CanvasMode) -> Option<&[Rect]> {
         (mode == CanvasMode::Code && self.has_blocks(id))
-            .then(|| self.0.get(&id).map(|file| file.code.rows.as_slice()))
+            .then(|| self.0.get(&id).map(|file| file.layout.rows.as_slice()))
             .flatten()
     }
 
@@ -884,7 +1056,7 @@ impl SemanticCache {
         file.blocks
             .0
             .iter()
-            .zip(&file.module.cards)
+            .zip(&file.layout.cards)
             .rev()
             .filter(|(block, _)| (block.lead..=block.end).contains(&line))
             .find_map(|(_, tile)| area.project_card(*tile))
@@ -910,8 +1082,12 @@ impl SemanticCache {
                 block.kind != BlockKind::Statement && area.project_card(*tile).is_some_and(|rect| rect.contains(at))
             })
         });
-        // The lines of the file that are in no card: its own wells.
+        // The lines of the file that are in no card: its own wells. Under the
+        // cards, the frames of the groups of cards that use one another.
         let neutral = scope_palette(Hue::File);
+        for lane in &layout.lanes {
+            paint_lane(painter, area.code_rect(*lane), neutral);
+        }
         for well in layout.wells.last().into_iter().flatten() {
             paint_well(painter, area.code_rect(*well), neutral);
         }
@@ -1044,6 +1220,15 @@ impl CodeRows<'_> {
             }
         }
     }
+}
+
+/// A lane: the frame of a group of cards that use one another, on a ground
+/// a little darker than the file's.
+fn paint_lane(painter: &egui::Painter, rect: Rect, palette: ScopePalette) {
+    if !rect.is_positive() || !painter.clip_rect().intersects(rect) {
+        return;
+    }
+    painter.rect(rect, 3.0, palette.well.gamma_multiply(0.6), egui::Stroke::new(1.0_f32, palette.border), egui::StrokeKind::Inside);
 }
 
 /// A well: the darker ground a run of code lines is on, with a faint outline.
@@ -1191,12 +1376,18 @@ fn paint_card(
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockKind, CanvasMode, CardLayout, ConstructKind, FileBlocks, SemanticCache, TITLE_ROWS, WELL_PAD_ROWS, link_blocks};
+    use super::{Block, BlockKind, CanvasMode, CardLayout, ConstructKind, FileBlocks, SemanticCache, TITLE_ROWS, WELL_PAD_ROWS, link_blocks};
     use crate::ui::tokens::MIN_SCOPE_WIDTH;
     use std::path::Path;
 
     fn rust_node(source: &str) -> crate::nodes::file_node::FileNode {
         crate::nodes::file_node::FileNode::new(1, "lib.rs".into(), source.into(), egui::Pos2::ZERO)
+    }
+
+    /// The layout of `blocks` with no uses between them: every card in the
+    /// loose column.
+    fn code(blocks: &FileBlocks, node: &crate::nodes::file_node::FileNode) -> CardLayout {
+        CardLayout::flow(&blocks.0, &[], node, 7.0)
     }
 
     #[test]
@@ -1214,22 +1405,22 @@ mod tests {
             .collect();
         let (mut one_by_one, mut at_once) = (SemanticCache::default(), SemanticCache::default());
         for node in &nodes {
-            one_by_one.prepare(node, 400.0, 7.0);
+            one_by_one.prepare(node, 7.0);
         }
-        at_once.prepare_all(&nodes[..2], 400.0, 7.0);
-        at_once.prepare_all(&nodes, 400.0, 7.0);
+        at_once.prepare_all(&nodes[..2], 7.0);
+        at_once.prepare_all(&nodes, 7.0);
         for node in &nodes {
-            assert_eq!(at_once.extra_rows(node.id), one_by_one.extra_rows(node.id), "{}", node.path.display());
+            assert_eq!(at_once.flow_size(node.id), one_by_one.flow_size(node.id), "{}", node.path.display());
             assert_eq!(at_once.has_blocks(node.id), one_by_one.has_blocks(node.id));
         }
-        assert!(at_once.extra_rows(1) > 0.0, "the impl is a card with a title");
+        assert!(at_once.flow_size(1).is_some_and(|size| size.y > 5.0), "the impl is a card with a title");
     }
 
     #[test]
     fn a_card_has_a_title_above_its_first_line_and_holds_the_cards_inside_it() {
         let node = rust_node("impl Counter {\n    fn count(&self) -> usize {\n        let n = 1;\n        n\n    }\n}\n");
         let blocks = FileBlocks::parse(&node.path, &node.content);
-        let layout = CardLayout::code(&blocks.0, &node, 700.0, 7.0);
+        let layout = code(&blocks, &node);
         let (outer, inner) = (layout.cards[0], layout.cards[1]);
         // The title is the room between the top of a card and its first
         // well, and a row is a little inside its well.
@@ -1250,12 +1441,10 @@ mod tests {
         let node = rust_node("fn count() -> usize {\n    let n = 1;\n    if n > 0 {\n        return n;\n    }\n    0\n}\n");
         let blocks = FileBlocks::parse(&node.path, &node.content);
         assert!(blocks.0.iter().any(|block| block.kind == BlockKind::Statement));
-        let layout = CardLayout::code(&blocks.0, &node, 700.0, 7.0);
-        let module = CardLayout::module(&blocks.0, &node, 700.0, 7.0, layout.height);
+        let layout = code(&blocks, &node);
         for (index, block) in blocks.0.iter().enumerate() {
             let is_card = block.kind != BlockKind::Statement;
-            assert_eq!(layout.cards[index].is_positive(), is_card, "{} at Code", block.label);
-            assert_eq!(module.cards[index].is_positive(), is_card, "{} at Module", block.label);
+            assert_eq!(layout.cards[index].is_positive(), is_card, "{}", block.label);
         }
         // Its lines are as wide as the function's other rows.
         assert_eq!(layout.rows[1].left(), layout.rows[0].left());
@@ -1263,55 +1452,38 @@ mod tests {
     }
 
     #[test]
-    fn a_file_is_taller_by_what_its_cards_add_and_a_file_without_cards_is_not() {
+    fn a_file_is_as_large_as_its_cards_and_a_file_without_cards_has_no_size() {
         let mut cache = SemanticCache::default();
         let cards = rust_node("pub struct S {\n    n: u8,\n}\n");
-        cache.prepare(&cards, 700.0, 7.0);
-        assert!(cache.extra_rows(1) >= TITLE_ROWS * 2.0, "{}", cache.extra_rows(1));
-        let mut plain = crate::nodes::file_node::FileNode::new(2, "notes.txt".into(), "one\ntwo\n".into(), egui::Pos2::ZERO);
-        cache.prepare(&plain, 700.0, 7.0);
-        assert_eq!(cache.extra_rows(2), 0.0);
-        assert_eq!(cache.extra_rows(3), 0.0, "a file that was not read");
-        // The node is drawn taller only while a level is on; a layout keeps
-        // the same room for it either way.
-        plain.extra_rows = 4.0;
-        let classic = plain.size(700.0, 11.0);
-        assert_eq!(plain.slot_size(700.0, 11.0).y - classic.y, 4.0 * crate::nodes::file_node::line_height(11.0));
-        plain.titled = true;
-        assert_eq!(plain.size(700.0, 11.0), plain.slot_size(700.0, 11.0));
+        cache.prepare(&cards, 7.0);
+        let size = cache.flow_size(1).expect("a file with cards");
+        assert!(size.y >= 3.0 + TITLE_ROWS * 2.0, "{size:?}");
+        assert!(size.x >= MIN_SCOPE_WIDTH, "{size:?}");
+        let plain = crate::nodes::file_node::FileNode::new(2, "notes.txt".into(), "one\ntwo\n".into(), egui::Pos2::ZERO);
+        cache.prepare(&plain, 7.0);
+        assert_eq!(cache.flow_size(2), None);
+        assert_eq!(cache.flow_size(3), None, "a file that was not read");
     }
 
     #[test]
-    fn code_layout_keeps_source_rows_unique_and_stacks_when_narrow() {
+    fn methods_of_a_class_are_stacked_and_every_line_keeps_one_row() {
         let source = "class Example {\n  first() {\n    return 1;\n  }\n\n  second() {\n    return 2;\n  }\n}\n";
-        let node = crate::nodes::file_node::FileNode::new(
-            1,
-            "example.ts".into(),
-            source.into(),
-            egui::Pos2::ZERO,
-        );
+        let node = crate::nodes::file_node::FileNode::new(1, "example.ts".into(), source.into(), egui::Pos2::ZERO);
         let blocks = FileBlocks::parse(&node.path, &node.content);
-        let wide = CardLayout::code(&blocks.0, &node, 700.0, 7.0);
-        let narrow = CardLayout::code(&blocks.0, &node, 400.0, 7.0);
-        assert_eq!(wide.rows.len(), node.line_count);
+        let layout = code(&blocks, &node);
+        assert_eq!(layout.rows.len(), node.line_count);
         // Every line has a row; the blank line between the two methods has no height.
-        assert!(wide.rows.iter().enumerate().all(|(line, row)| row.is_positive() == (line != 4)), "{:?}", wide.rows);
-        assert!(wide.rows[2].right() < wide.rows[6].left());
-        assert_eq!(wide.rows[2].top(), wide.rows[6].top());
-        assert_eq!(narrow.rows[2].left(), narrow.rows[6].left());
-        assert!(narrow.rows[2].top() < narrow.rows[6].top());
+        assert!(layout.rows.iter().enumerate().all(|(line, row)| row.is_positive() == (line != 4)), "{:?}", layout.rows);
+        assert_eq!(layout.rows[2].left(), layout.rows[6].left());
+        assert!(layout.rows[2].bottom() <= layout.rows[6].top());
     }
 
     /// The Code layout of a Rust file as the cache builds it, with the
     /// blocks it is for.
     fn prepared(source: &str) -> (SemanticCache, crate::nodes::file_node::FileNode) {
-        prepared_at(source, 700.0)
-    }
-
-    fn prepared_at(source: &str, width: f32) -> (SemanticCache, crate::nodes::file_node::FileNode) {
         let node = rust_node(source);
         let mut cache = SemanticCache::default();
-        cache.prepare(&node, width, 7.0);
+        cache.prepare(&node, 7.0);
         (cache, node)
     }
 
@@ -1320,13 +1492,13 @@ mod tests {
         let source = "class Counter {\n  read() {}\n  reset() {}\n}\nfunction after() {}\n";
         let mut node = crate::nodes::file_node::FileNode::new(1, "example.ts".into(), source.into(), egui::Pos2::ZERO);
         let blocks = FileBlocks::parse(&node.path, &node.content);
-        let all = CardLayout::code(&blocks.0, &node, 700.0, 7.0);
+        let all = code(&blocks, &node);
         assert!(all.cards.iter().all(|card| card.is_positive()));
         (node.collapsed, node.shown_lines) = (true, 2);
-        for layout in [CardLayout::code(&blocks.0, &node, 700.0, 7.0), CardLayout::module(&blocks.0, &node, 700.0, 7.0, all.height)] {
-            assert!(layout.cards[1].is_positive(), "`read` is on a line that is shown");
-            assert!(!layout.cards[2].is_positive() && !layout.cards[3].is_positive());
-        }
+        let layout = code(&blocks, &node);
+        assert!(all.height > layout.height);
+        assert!(layout.cards[1].is_positive(), "`read` is on a line that is shown");
+        assert!(!layout.cards[2].is_positive() && !layout.cards[3].is_positive());
     }
 
     #[test]
@@ -1334,7 +1506,7 @@ mod tests {
         let source = "use std::fmt;\n\n/// A set.\n#[derive(Debug)]\npub struct Set {\n    n: u8,\n}\n";
         let (cache, _) = prepared(source);
         let file = &cache.0[&1];
-        let (blocks, layout) = (&file.blocks.0, &file.code);
+        let (blocks, layout) = (&file.blocks.0, &file.layout);
         assert_eq!((blocks[0].label, blocks[0].start, blocks[0].lead), ("struct", 4, 2), "the card is known by line 4 and begins at line 2");
         let card = layout.cards[0];
         // The doc comment and the attribute are rows inside the card, in its first well.
@@ -1356,7 +1528,7 @@ mod tests {
     fn a_container_has_a_header_well_and_a_footer_well_with_its_cards_between() {
         let source = "impl Set {\n    /// One.\n    fn one(&self) {}\n\n    fn two(&self) {}\n}\n";
         let (cache, _) = prepared(source);
-        let layout = &cache.0[&1].code;
+        let layout = &cache.0[&1].layout;
         let (outer, one, two) = (layout.cards[0], layout.cards[1], layout.cards[2]);
         let wells = &layout.wells[0];
         assert_eq!(wells.len(), 2, "the opening line and the closing brace: {wells:?}");
@@ -1376,9 +1548,9 @@ mod tests {
     #[test]
     fn blank_lines_between_cards_take_no_room_and_stay_inside_a_body() {
         let source = "fn one() {\n    let a = 1;\n\n    let b = 2;\n}\n\n\nfn two() {}\n\nuse std::fmt;\n";
-        // Narrow, so the two functions are one under the other.
-        let (cache, _) = prepared_at(source, 400.0);
-        let layout = &cache.0[&1].code;
+        // Neither uses the other: the two functions are one under the other.
+        let (cache, _) = prepared(source);
+        let layout = &cache.0[&1].layout;
         // Inside the function the blank line keeps its row.
         assert_eq!(layout.rows[2].height(), 1.0);
         // Between the cards, and between a card and a line of the file, it has none.
@@ -1396,7 +1568,7 @@ mod tests {
         let source = "use std::fmt;\nuse std::io;\n\nconst MAX: usize = 4;\n\nfn one() {}\n";
         let (cache, _) = prepared(source);
         let file = &cache.0[&1];
-        let (blocks, layout) = (&file.blocks.0, &file.code);
+        let (blocks, layout) = (&file.blocks.0, &file.layout);
         let constant = blocks.iter().position(|block| block.label == "value").expect("the const is a block");
         assert!(blocks[constant].anon);
         // Its card is its well: the row starts where the card does, with no title above.
@@ -1420,7 +1592,7 @@ mod tests {
             file: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 200.0)),
             first_line_y: 20.0,
             line_h: 16.0,
-            body_rows: node.line_count as f32 + cache.extra_rows(1),
+            body_rows: cache.flow_size(1).map_or(node.line_count as f32, |size| size.y),
             zoom: 1.0,
             mode: CanvasMode::Module,
         };
@@ -1492,77 +1664,104 @@ mod tests {
         );
     }
 
-    #[test]
-    fn cards_flow_in_rows_at_their_own_width_and_wrap() {
-        let source = "fn a() {}\n\nfn b() {}\n\nfn c() {}\n\nfn d() {}\n\nfn long() { let text = \"a line that is a good deal wider than the least width of a card\"; }\n";
-        let node = rust_node(source);
-        let blocks = FileBlocks::parse(&node.path, &node.content);
-        let layout = CardLayout::code(&blocks.0, &node, 800.0, 7.0);
-        let cards: Vec<_> = blocks.0.iter().zip(&layout.cards).filter(|(block, _)| block.label == "function").map(|(_, card)| *card).collect();
-        let [a, b, c, d, long] = cards[..] else { panic!("five functions: {cards:?}") };
-        // Three short functions fit side by side at the least width; the fourth wraps under the first.
-        let least = MIN_SCOPE_WIDTH / 800.0;
-        for card in [a, b, c, d] {
-            assert!((card.width() - least).abs() < 1e-4, "a short card is not stretched: {card:?}");
-        }
-        assert!(a.right() < b.left() && b.right() < c.left(), "{a:?} {b:?} {c:?}");
-        assert_eq!((a.top(), b.top()), (b.top(), c.top()), "a row is aligned at the top");
-        assert!(d.top() >= a.bottom() && d.left() == a.left(), "the fourth wraps: {d:?}");
-        // A card with a long line is as wide as its code, and goes on a row of its own.
-        assert!(long.width() > least * 2.0 && long.top() >= d.bottom(), "{long:?}");
-        assert!(long.right() <= 1.0);
+    /// The index of the block called `name` with the word `label`.
+    fn named(blocks: &[Block], label: &str, name: &str) -> usize {
+        blocks.iter().position(|block| block.label == label && block.name == name).unwrap_or_else(|| panic!("no {label} {name}"))
     }
 
     #[test]
-    fn a_card_is_never_wider_than_its_parent() {
+    fn cards_that_use_one_another_go_in_columns_and_the_others_in_the_loose_column() {
+        let source = "use std::fmt;\nmod messages;\n\nfn main() {\n    run();\n}\n\nfn run() {\n    types();\n    special();\n}\n\nfn types() {\n    print_stats();\n}\n\nfn special() {}\n\nfn print_stats() {}\n\nstruct Loose;\n\nfn other() {\n    helper();\n}\n\nfn helper() {}\n";
+        let (cache, _) = prepared(source);
+        let file = &cache.0[&1];
+        let (blocks, layout) = (&file.blocks.0, &file.layout);
+        let at = |label: &str, name: &str| layout.cards[named(blocks, label, name)];
+        let f = |name: &str| at("function", name);
+        let uses: Vec<(&str, &str)> = file.uses.iter().map(|&(from, to)| (blocks[from].name.as_str(), blocks[to].name.as_str())).collect();
+        for pair in [("main", "run"), ("run", "types"), ("run", "special"), ("types", "print_stats"), ("other", "helper")] {
+            assert!(uses.contains(&pair), "{pair:?} in {uses:?}");
+        }
+        // Two lanes, one under the other, under the loose column.
+        assert_eq!(layout.lanes.len(), 2, "{:?}", layout.lanes);
+        let (first, second) = (layout.lanes[0], layout.lanes[1]);
+        assert!(first.bottom() <= second.top());
+        let (module, loose) = (at("module", "messages"), at("struct", "Loose"));
+        let use_well = layout.wells.last().unwrap()[0];
+        assert!(use_well.contains_rect(layout.rows[0]));
+        for thing in [use_well, module, loose] {
+            assert!(thing.bottom() <= first.top(), "{thing:?} is above the lanes");
+            assert!((thing.left() - use_well.left()).abs() < 1e-6, "the loose column is one column");
+        }
+        assert!(use_well.bottom() <= module.top() && module.bottom() <= loose.top(), "in source order");
+        // main → run → {types, special} → print_stats, top aligned, in the first lane.
+        for card in ["main", "run", "types", "special", "print_stats"] {
+            assert!(first.contains_rect(f(card)), "{card} is in the first lane");
+        }
+        assert!(f("main").right() < f("run").left() && f("run").right() < f("types").left());
+        assert_eq!(f("types").left(), f("special").left(), "one column");
+        assert!(f("types").bottom() <= f("special").top(), "in source order inside the column");
+        assert!(f("types").right() < f("print_stats").left());
+        assert_eq!(f("main").top(), f("run").top(), "columns are aligned at the top");
+        assert!(second.contains_rect(f("other")) && second.contains_rect(f("helper")));
+        assert!(f("other").right() < f("helper").left());
+        // The file is as wide as its widest lane.
+        assert!(layout.width > MIN_SCOPE_WIDTH * 4.0, "{}", layout.width);
+        assert!(layout.cards.iter().filter(|card| card.is_positive()).all(|card| card.left() >= 0.0 && card.right() <= 1.0));
+    }
+
+    #[test]
+    fn uses_are_names_of_the_code_and_an_impl_uses_its_type() {
+        let source = "struct Set;\n\nimpl Set {\n    fn new() -> Self {\n        Set\n    }\n}\n\nfn build() -> Set {\n    // run()\n    let s = \"run\";\n    Set::new()\n}\n\nfn run() {}\n\nmod tests;\n\nfn t() {\n    tests::x();\n}\n";
+        let (cache, _) = prepared(source);
+        let file = &cache.0[&1];
+        let blocks = &file.blocks.0;
+        let (set, imp, build, run, t) =
+            (named(blocks, "struct", "Set"), named(blocks, "impl", "Set"), named(blocks, "function", "build"), named(blocks, "function", "run"), named(blocks, "function", "t"));
+        assert!(file.uses.contains(&(imp, set)), "an impl uses its type: {:?}", file.uses);
+        assert!(file.uses.contains(&(build, set)), "a name of a type is a use of the struct, not of its impl");
+        assert!(file.uses.contains(&(build, imp)), "a method only one impl has is a use of that impl");
+        assert!(!file.uses.iter().any(|&(from, to)| from == build && to == run), "a comment and a string are not uses");
+        assert!(!file.uses.iter().any(|&(from, _)| from == t), "a module is not used: it stays with the loose things");
+        assert!(file.uses.iter().all(|(from, to)| from != to));
+    }
+
+    #[test]
+    fn a_cycle_still_places_every_card_and_the_layout_is_the_same_every_time() {
+        let source = "fn a() {\n    b();\n}\n\nfn b() {\n    a();\n}\n";
+        let (cache, node) = prepared(source);
+        let file = &cache.0[&1];
+        let layout = &file.layout;
+        let (a, b) = (named(&file.blocks.0, "function", "a"), named(&file.blocks.0, "function", "b"));
+        assert!(layout.cards[a].is_positive() && layout.cards[b].is_positive());
+        assert!(layout.cards[a].right() < layout.cards[b].left(), "the first in source order is on the left");
+        let again = CardLayout::flow(&file.blocks.0, &file.uses, &node, 7.0);
+        assert_eq!((again.cards.clone(), again.rows.clone(), again.width, again.height), (layout.cards.clone(), layout.rows.clone(), layout.width, layout.height));
+    }
+
+    #[test]
+    fn the_cards_inside_a_container_are_stacked_inside_it() {
         let wide = "x".repeat(300);
         let source = format!("impl S {{\n    fn f(&self) {{\n        let a = \"{wide}\";\n    }}\n\n    fn g(&self) {{}}\n}}\n");
         let node = rust_node(&source);
         let blocks = FileBlocks::parse(&node.path, &node.content);
-        for width in [400.0, 700.0, 1200.0] {
-            let layout = CardLayout::code(&blocks.0, &node, width, 7.0);
-            let at = |name: &str| layout.cards[blocks.0.iter().position(|block| block.name == name).unwrap()];
-            let (outer, f, g) = (layout.cards[0], at("f"), at("g"));
-            assert!(outer.left() >= 0.0 && outer.right() <= 1.0, "{width}: the impl is inside the file");
-            for inner in [f, g] {
-                assert!(outer.contains_rect(inner), "{width}: {outer:?} holds {inner:?}");
-                assert!(inner.left() > outer.left() && inner.right() < outer.right(), "{width}: inset");
-            }
-            // `f` takes all the width its parent has; `g` goes under it at its own.
-            assert!(g.top() >= f.bottom() && g.width() < f.width());
+        let layout = code(&blocks, &node);
+        let at = |name: &str| layout.cards[blocks.0.iter().position(|block| block.name == name).unwrap()];
+        let (outer, f, g) = (layout.cards[0], at("f"), at("g"));
+        assert!(outer.left() >= 0.0 && outer.right() <= 1.0, "the impl is inside the file");
+        for inner in [f, g] {
+            assert!(outer.contains_rect(inner), "{outer:?} holds {inner:?}");
+            assert!(inner.left() > outer.left() && inner.right() < outer.right(), "inset");
         }
+        // `f` is as wide as its long line; `g` goes under it at its own width.
+        assert!(g.top() >= f.bottom() && g.width() < f.width() && g.left() == f.left());
+        assert!(layout.width * f.width() > 300.0 * 7.0, "a card is as wide as its code");
     }
 
     #[test]
-    fn module_cards_use_the_same_packing_without_code_widths() {
-        // Two methods too wide to share a row at Code.
-        let body = "let total = first_argument + second_argument + third_argument + fourth_argument;";
-        let source = format!("impl S {{\n    fn read(&self) {{\n        {body}\n        {body}\n    }}\n\n    fn reset(&self) {{\n        {body}\n    }}\n}}\n\nfn after() {{}}\n");
-        let node = rust_node(&source);
-        let blocks = FileBlocks::parse(&node.path, &node.content);
-        let code = CardLayout::code(&blocks.0, &node, 700.0, 7.0);
-        let module = CardLayout::module(&blocks.0, &node, 700.0, 7.0, code.height);
-        let cards = |layout: &CardLayout| {
-            let at = |name: &str| layout.cards[blocks.0.iter().position(|block| block.name == name).unwrap()];
-            (layout.cards[0], at("read"), at("reset"), at("after"))
-        };
-        let (_, read, reset, _) = cards(&code);
-        assert!(reset.top() >= read.bottom(), "at Code the two methods are one under the other");
-        let (outer, read, reset, after) = cards(&module);
-        // At Module a card is as wide as its title: the two share a row inside the impl.
-        assert!(outer.contains_rect(read) && outer.contains_rect(reset));
-        assert!(read.right() < reset.left() && read.top() == reset.top(), "{read:?} {reset:?}");
-        assert!((read.width() - MIN_SCOPE_WIDTH / 700.0).abs() < 1e-4);
-        assert!(!outer.intersects(after));
-        // The bar of a card says how long its code is: two lines against one.
-        let bar = |name: &str| module.wells[blocks.0.iter().position(|block| block.name == name).unwrap()][0].height();
-        assert!(bar("read") > bar("reset"), "{} {}", bar("read"), bar("reset"));
-        // The map is never taller than the Code layout, whose box it is drawn in.
-        assert!(module.height <= code.height, "{} {}", module.height, code.height);
-        // A header bar and a footer bar for the impl, with its cards between.
-        let wells = &module.wells[0];
-        assert_eq!(wells.len(), 2);
-        assert!(wells[0].bottom() <= read.top() && read.bottom() <= wells[1].top());
+    fn module_draws_the_code_layout() {
+        let (cache, _) = prepared("fn a() {\n    b();\n}\nfn b() {}\n");
+        let file = &cache.0[&1];
+        assert!(std::ptr::eq(file.layout(CanvasMode::Module), file.layout(CanvasMode::Code)));
     }
 
     /// Every tile the semantic canvas draws for a declaration has a construct

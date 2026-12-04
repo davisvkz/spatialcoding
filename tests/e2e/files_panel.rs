@@ -241,6 +241,8 @@ fn file_names_switch_hides_the_labels_above_nodes() {
         1,
         "label drawn by default"
     );
+    // The section holds only its switch: no Min Size slider.
+    assert!(app.query_by_label("Min Size").is_none());
     // "File Names" is both the section legend and its switch, as in v2.
     app.get_by_role_and_label(egui::accesskit::Role::CheckBox, "File Names")
         .click();

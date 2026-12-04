@@ -248,6 +248,20 @@ mod tests {
         assert!(load(&path).unwrap().app.folders.hide_folders);
     }
 
+    /// File Names and Folder Names lost their Min Size sliders: a file that
+    /// still stores them loads, and the rest of its choices are kept.
+    #[test]
+    fn a_file_with_the_removed_name_min_sizes_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let old = r#"{"version": 3, "app": {"files": {"show_names": false, "min_size_pct": 0.9},
+            "folders": {"show_folder_names": false, "min_size_pct": 0.1}}}"#;
+        std::fs::write(&path, old).unwrap();
+        let app = load(&path).expect("the old file loads").app;
+        assert!(!app.files.show_names);
+        assert!(!app.folders.show_folder_names);
+    }
+
     #[test]
     fn corrupt_files_fall_back_to_defaults() {
         let dir = tempfile::tempdir().unwrap();

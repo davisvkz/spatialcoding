@@ -6,13 +6,13 @@ dir=$(fixture nested)
 checklist "03 · Pastas no canvas" \
   "Com uma configuração nova (sem settings.json), observar o canvas ao abrir no Classic|cada pasta com arquivos abertos tem uma moldura cinza de 1 px, sem preenchimento e de cantos retos, igual em qualquer profundidade, com o nome acima em cinza discreto e fonte proporcional (como nas capturas do v2)" \
   "Painel Folders → ligar e desligar Hide Folders|ligado, somem as molduras e os nomes (cartões de pasta recolhida continuam); desligado, voltam. O mesmo botão vale para o Classic e para os níveis" \
-  "No Classic, afastar o zoom ao mínimo com Min Size em 0% e depois em 100%|o nome da pasta nunca some: fica com 10 px em 0% e 16 px em 100%" \
+  "No Classic, afastar o zoom ao mínimo|o nome da pasta nunca some: para de encolher em 13,6 px; Folder Names não tem slider Min Size" \
   "No Classic, recolher uma pasta (duplo clique na faixa do nome)|vira um cartão neutro quase preto, de borda cinza e cantos arredondados, com o nome claro e 'N files · collapsed' em cinza; nada em cáqui" \
   "Ligar Semantic blocks (Module ou Code) e olhar uma pasta|a pasta é uma caixa de fundo escuro com contorno cáqui; o título fica DENTRO do topo da caixa, numa faixa mais clara: ícone de pasta, 'nome/' em branco e a palavra 'directory'" \
   "Nos níveis, abrir um arquivo em a/b/c (pastas só com uma subpasta) com Merge Empty Folders|o título aparece uma vez como 'a/ › b/ › c/'" \
   "Em Architecture, abrir arquivos de tamanhos bem diferentes em subpastas de uma mesma pasta|a pasta de topo é uma caixa com 'nome/ directory N files' dentro; as subpastas aparecem dentro dela como caixas com título próprio; cada arquivo é um retângulo da mesma altura com o nome, no lugar onde o arquivo está" \
   "Abrir um arquivo em a/b/c (pastas só com uma subpasta)|com Merge Empty Folders o nome aparece uma vez como a/b/c; desligado, cada nível tem seu quadro" \
-  "Diminuir o zoom até os nomes se sobreporem; alternar Merge Overlapping Labels e Min Size|nomes sobrepostos viram 'pai / filho' (nos níveis, 'pai/ › filho/'); no Classic, Min Size alto só aumenta os nomes distantes, nunca os esconde" \
+  "Diminuir o zoom até os nomes se sobreporem; alternar Merge Overlapping Labels|nomes sobrepostos viram 'pai / filho' (nos níveis, 'pai/ › filho/'); no Classic os nomes distantes nunca somem" \
   "Comparar frontend/src e backend/src|são dois quadros distintos, cada um só com os arquivos da própria pasta" \
   "Selecionar um nó e arrastá-lo para longe|o quadro da pasta cresce para continuar envolvendo o nó" \
   "Clicar no nome, margem vazia ou cartão de uma pasta; Shift+clique; Esc|a pasta fica com contorno destacado; Shift alterna a seleção e Esc limpa" \

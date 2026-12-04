@@ -23,22 +23,23 @@ checklist "02 · Nós de arquivo e LOD" \
   "Clicar num nó|a borda fica azul-clara e com 2 px, ainda de cantos retos; Shift+clique adiciona/remove outros nós" \
   "Com um nó selecionado, arrastar com o botão esquerdo|o nó selecionado acompanha o mouse" \
   "Abrir um arquivo Rust/TypeScript e habilitar Semantic blocks; girar Ctrl+roda para afastar e aproximar|o nível NÃO muda com o zoom: o botão ativo da barra continua o mesmo e só o tamanho do desenho muda" \
-  "Clicar em Architecture, Package, Module e Code na barra|cada botão aplica o zoom do nível ao redor do centro (ou do símbolo selecionado, se visível); um bloco selecionado fica no mesmo lugar da tela" \
+  "Clicar em Architecture, Package, Module e Code na barra|cada botão aplica o zoom do nível ao redor do centro (ou do cartão selecionado, se visível); um bloco selecionado fica no mesmo lugar da tela, mesmo ao passar de Package para Module, quando os arquivos são rearranjados" \
   "Com Semantic blocks ligado, olhar as duas pontas da barra de níveis|à esquerda há uma tecla pequena '‹ Shift+G' e à direita 'G ›'; são as teclas que mudam o nível (F continua sendo o zoom de 60% no mouse)" \
   "Pressionar G e depois Shift+G (também na paleta: viewport:detailMore / detailLess)|G vai ao nível com mais detalhe e Shift+G ao com menos; em Classic, G só liga os níveis no nível do zoom atual" \
   "Em Architecture, olhar uma pasta|a pasta é um cartão com o nome no topo e, dentro, um retângulo por arquivo na posição dele, com o nome cortado em 10 caracteres + …" \
   "Em Package, olhar um arquivo Rust|o cartão do arquivo tem no topo o ícone de arquivo, o nome e a palavra 'file'; abaixo há um retângulo na cor do tipo para cada cartão que o Module mostra, no mesmo lugar e largura, com os métodos dentro do impl e os campos dentro da struct; nenhum retângulo tem texto" \
   "Em Package, olhar as linhas de import e as constantes do arquivo|são faixas cinza de 1 a 2 px de altura, mais estreitas que um cartão" \
-  "Alternar entre Package e Module no mesmo arquivo|cada retângulo do Package vira o cartão do Module que está no mesmo lugar" \
-  "Em Module, olhar uma struct com impl|cada cartão mostra ícone, nome, o tipo em maiúsculas pequenas (STRUCT, METHOD…) e PUBLIC ou CRATE PUBLIC quando houver; cada cartão tem a largura do seu título (240 px do desenho no mínimo) e os irmãos seguem em linhas que quebram, alinhados pelo topo" \
+  "Alternar entre Package e Module no mesmo arquivo|os retângulos do Package são o mapa do Module em miniatura, com as mesmas colunas e faixas, encaixado no cartão do arquivo" \
+  "Em Module, olhar uma struct com impl|cada cartão mostra ícone, nome, o tipo em maiúsculas pequenas (STRUCT, METHOD…) e PUBLIC ou CRATE PUBLIC quando houver; os cartões têm o mesmo tamanho e lugar do Code, com o corpo vazio" \
   "Em Module, comparar um método curto e um longo|sob o título há uma barra escura tão alta quanto o código do cartão; a struct, o impl e o trait têm uma barra de cabeçalho em cima e uma de rodapé embaixo, com os cartões no meio" \
   "Comparar o mesmo construto em Package, Module e Code|a cor do tipo é a mesma nos três; Code mostra as linhas originais do arquivo" \
   "Em Module ou Code, parar o mouse ~0,4 s sobre um método|aparece uma barra acima do cartão com Explore, Callers e Dependencies; ela some ao tirar o mouse e continua ao ir até ela" \
   "Na barra do método, clicar em Callers e depois em Dependencies|o método fica selecionado e a bandeja Trace abre embaixo do canvas lendo quem o usa e depois o que ele usa; Explore também abre a bandeja, sem mudar o zoom (veja 17-trace-tray.sh)" \
   "Em Module, seguir uma referência (clicar num link do painel LSP ou do Trace)|o canvas vai ao nível Code, com zoom 100%, e leva ao cartão certo" \
   "Em Code, abrir um arquivo com dois métodos curtos na mesma classe ou impl|os dois corpos aparecem dentro de cartões irmãos; não há números de linha nem linha em branco entre os cartões" \
-  "Em Code, olhar um impl com métodos curtos e um método de linhas longas|os curtos ficam lado a lado, cada um na largura do seu código (não esticados até a metade do impl); o longo ocupa uma linha só para ele e nunca passa da borda do impl" \
-  "Alternar entre Module e Code no mesmo arquivo|a caixa do arquivo não muda de lugar nem de tamanho; no Module o mapa pode terminar antes do fim da caixa" \
+  "Em Code, olhar um impl com métodos curtos e um método de linhas longas|os métodos ficam um embaixo do outro, cada um na largura do seu código; o impl tem a largura do mais largo" \
+  "Em Code ou Module, olhar um arquivo cujas funções se chamam (ex.: main → run → …)|as funções que se chamam ficam numa faixa com moldura, em colunas da esquerda (quem chama) para a direita (quem é chamado), alinhadas pelo topo, sem fios entre elas dentro do arquivo; os use, mod e tipos sem relação ficam empilhados no alto à esquerda" \
+  "Alternar entre Module e Code no mesmo arquivo|a caixa do arquivo não muda de lugar nem de tamanho; Package ↔ Module rearranja os arquivos (a caixa cresce até caber as colunas) sem sobrepor nenhum, e voltar ao Package os põe onde estavam" \
   "Em Code, afastar o zoom abaixo de 30%|cada linha vira barras coloridas dentro do seu cartão (não em cima dos títulos nem fora dos cartões)" \
   "Ligar e desligar Semantic blocks olhando o fundo e a borda dos arquivos|nos níveis o fundo é cinza-escuro e o arquivo é um cartão de cantos arredondados; ao desligar volta o visual do modo clássico, sem mexer na câmera; barra, trilhos e painéis não mudam" \
   "Painel File nodes → passar o mouse nos ícones de Actions sem seleção|ações que dependem de seleção ou de Git ficam cinza com tooltip explicando o motivo" \
@@ -46,6 +47,6 @@ checklist "02 · Nós de arquivo e LOD" \
   "Selecionar um arquivo e clicar Highlight top-level symbols|faixas amarelas marcam as declarações de topo; clicar de novo limpa; Skip imports tira os imports" \
   "Long Files: Max lines 20, abrir um arquivo maior pela árvore|abre mostrando as 20 primeiras linhas e uma linha 'Long file · N more lines · click to expand'; clicar nela expande só esse arquivo; Expand all 1 collapsed files expande todos" \
   "Com arquivos longos abertos, baixar Max lines ou ligar Collapse long files|os arquivos abertos maiores que Max lines encolhem na hora para as primeiras linhas e a linha 'Long file'; subir Max lines ou desligar a chave expande os que deixaram de exceder" \
-  "File Names desligado; depois Min Size 100% com zoom baixo|os nomes dos nós somem com File Names desligado; no Classic o Min Size não muda o nome (tamanho único de 12 px)" \
+  "File Names desligado e ligado, com zoom baixo|os nomes dos nós somem com File Names desligado e voltam ligado; a seção File Names não tem slider Min Size; no Classic o nome tem tamanho único de 12 px" \
   "Numa pasta com git: editar um arquivo e esperar ~10 s; Open all changed files / Close files without changes|abre os arquivos alterados; fecha os que não mudaram; Details mostra Changed (Git)"
 launch "$dir" --open-all --layout

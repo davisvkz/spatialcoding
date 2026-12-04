@@ -1,86 +1,193 @@
-//! The ribbon between the line of a call site and the card it reaches: a
-//! band that leaves the marked line, crosses the gutter and lands on the
-//! other card. The cards record where they are while they draw (the
+//! The ribbons between the line of a call site and the card it reaches: a
+//! band that leaves the line, crosses to the next column and lands on the
+//! card of what is used there, with marks that point the way of the call.
+//! The cards record where they and their lines are while they draw (the
 //! columns scroll on their own, so only the screen rects of this frame mean
-//! anything) and the band is painted once all of them have.
+//! anything) and the bands are painted once all of them have.
 
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
-use egui::{Color32, Id, Painter, Pos2, Rect, Shape, Stroke, Ui};
+use egui::{Color32, Id, Painter, Pos2, Rect, Shape, Stroke, Ui, Vec2};
 
-use crate::ui::tokens::{tokens, with_alpha};
+use crate::trace::CallSite;
+use crate::ui::tokens::{Callout, css_alpha, tokens};
 
-/// The line of the call site that is marked, in the card that has it.
-pub const MARKED_LINE: &str = "trace-ribbon-marked-line";
-/// The card the call site reaches when it is the traced construct's.
-pub const PRIMARY_CARD: &str = "trace-ribbon-primary-card";
-/// The card the call site reaches when it is the focused caller or dependency's.
-pub const FOCUSED_CARD: &str = "trace-ribbon-focused-card";
+/// How much a ribbon stands out, as the design names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Emphasis {
+    /// A call site that is not the one being read.
+    Receded,
+    /// A call site of a caller or dependency while no row is picked.
+    Connection,
+    /// The call site that leads from a step of the trail to the next.
+    Step,
+    /// The current call site of the picked row: the relative focus.
+    Selected,
+}
 
-/// The callout of the current call site: the box over the name.
-pub const CALLOUT: &str = "trace-ribbon-callout";
-/// The look that callout was drawn in.
-pub const CALLOUT_LOOK: &str = "trace-ribbon-callout-look";
+impl Emphasis {
+    /// The color of the ribbon, opaque.
+    pub fn color(self) -> Color32 {
+        let t = tokens();
+        match self {
+            Self::Receded => t.wire_dim,
+            Self::Connection => t.wire_start.lerp_to_gamma(t.wire_end, 0.5),
+            Self::Step => t.trace_gold,
+            Self::Selected => t.relative,
+        }
+    }
 
-/// The lines of the other call sites, by which place each is.
-const SITE_LINES: &str = "trace-ribbon-site-lines";
-/// The cards of the primary column, by the key of their construct.
-const CARDS: &str = "trace-ribbon-cards";
+    /// How opaque the band is, out of 255: .10, .30, .50 and .55.
+    pub fn alpha(self) -> u8 {
+        match self {
+            Self::Receded => 26,
+            Self::Connection => 77,
+            Self::Step => 128,
+            Self::Selected => 140,
+        }
+    }
 
-/// How strong the ribbon of the current call site is, and the others'.
-pub const CURRENT_ALPHA: u8 = 140;
-pub const OTHER_ALPHA: u8 = 26;
-const _: () = assert!(CURRENT_ALPHA > OTHER_ALPHA * 4, "the current ribbon stands out");
+    /// The fill of the band.
+    pub fn fill(self) -> Color32 {
+        css_alpha(self.color(), self.alpha())
+    }
+
+    /// The wash over the source row of the call site: 16% of the color.
+    pub fn wash(self) -> Color32 {
+        css_alpha(self.color(), 41)
+    }
+
+    /// The edge of that row: 72% of the color.
+    pub fn edge(self) -> Color32 {
+        css_alpha(self.color(), 184)
+    }
+
+    /// The marks that point the way of the call: .9 of the color, .3 when
+    /// the ribbon is receded.
+    fn cue(self) -> Color32 {
+        css_alpha(self.color(), if self == Self::Receded { 77 } else { 230 })
+    }
+}
+
+/// The column the traced construct and its members are in.
+pub const PRIMARY: u32 = u32::MAX;
+/// The column of the callers or dependencies.
+pub const CONNECTED: u32 = u32::MAX - 1;
+
+/// The call sites of the picked row.
+pub const RELATIVE: usize = 1 << 20;
+/// The call sites of row `index`, while no row is picked.
+pub fn row_group(index: usize) -> usize {
+    (1 << 21) + index
+}
+
+/// The call sites that make one link, and how their ribbons are drawn:
+/// the ones between two steps of the trail, or between the traced construct
+/// and a caller or dependency.
+#[derive(Debug, Clone)]
+pub struct Group<'a> {
+    pub id: usize,
+    pub sites: &'a [CallSite],
+    /// The place being read, when one is.
+    pub current: Option<usize>,
+    /// The column the lines of the call sites are in (the user's).
+    pub source: u32,
+    /// The column the ribbons land in (the used one's).
+    pub lands: u32,
+    /// The emphasis of the current place and of the others.
+    pub strong: Emphasis,
+    pub rest: Emphasis,
+    /// The look of the callout over the name at the current place.
+    pub callout: Callout,
+    /// Whether these are the places the gutter steps through: a click on
+    /// the callout of one reads it.
+    pub read: bool,
+}
+
+impl Group<'_> {
+    pub fn emphasis(&self, place: usize) -> Emphasis {
+        if self.current == Some(place) { self.strong } else { self.rest }
+    }
+}
+
+/// What the cards recorded this frame.
+#[derive(Debug, Clone, Default)]
+struct Marks {
+    /// The line of a call site: its group, which place it is, where it is.
+    lines: Vec<(usize, usize, Rect)>,
+    /// A card: its column, the key of its construct, where it is.
+    cards: Vec<(u32, String, Rect)>,
+    /// The card of a column a ribbon lands on when the used construct has
+    /// no card of its own there.
+    mains: Vec<(u32, Rect)>,
+    /// The callout of the current place of a group.
+    callouts: Vec<(usize, Rect, Callout)>,
+}
+
+const MARKS: &str = "trace-ribbon-marks";
 
 /// Segments of a ribbon; enough for the curve to look smooth.
 const STEPS: usize = 24;
+/// The marks along a ribbon: how long an arm is, how far it opens from the
+/// way of the ribbon and how far apart the marks are (the design's
+/// `--ep-flow-chevron-*`).
+const CHEVRON_ARM: f32 = 10.0;
+const CHEVRON_ANGLE_DEG: f32 = 40.0;
+const CHEVRON_SPACING: f32 = 30.0;
 
-fn key(name: &str) -> Id {
-    Id::new(name)
+fn marks_mut<R>(ui: &Ui, edit: impl FnOnce(&mut Marks) -> R) -> R {
+    ui.data_mut(|data| edit(data.get_temp_mut_or_default::<Marks>(Id::new(MARKS))))
+}
+
+fn marks(ui: &Ui) -> Marks {
+    ui.data(|data| data.get_temp::<Marks>(Id::new(MARKS))).unwrap_or_default()
 }
 
 /// Forgets what the previous frame recorded.
 pub fn clear(ui: &Ui) {
-    ui.data_mut(|data| {
-        for name in [MARKED_LINE, PRIMARY_CARD, FOCUSED_CARD, CALLOUT] {
-            data.remove::<Rect>(key(name));
-        }
-        data.remove::<crate::ui::tokens::Callout>(key(CALLOUT_LOOK));
-        data.remove::<Vec<(usize, Rect)>>(key(SITE_LINES));
-        data.remove::<Vec<(String, Rect)>>(key(CARDS));
-    });
+    ui.data_mut(|data| data.remove::<Marks>(Id::new(MARKS)));
 }
 
-/// Records the line of call site number `place` (0-based).
-pub fn remember_site(ui: &Ui, place: usize, rect: Rect) {
-    ui.data_mut(|data| data.get_temp_mut_or_default::<Vec<(usize, Rect)>>(key(SITE_LINES)).push((place, rect)));
+/// The part of `rect` that is in view in `ui`, when its middle is: a line or
+/// a card scrolled out of its column takes no ribbon.
+fn in_view(ui: &Ui, rect: Rect) -> Option<Rect> {
+    let clip = ui.clip_rect();
+    (rect.is_positive() && clip.contains(rect.center())).then(|| rect.intersect(clip))
 }
 
-/// Records where the card of the construct `card` is.
-pub fn remember_card(ui: &Ui, card: &str, rect: Rect) {
-    ui.data_mut(|data| data.get_temp_mut_or_default::<Vec<(String, Rect)>>(key(CARDS)).push((card.to_owned(), rect)));
+/// Records the line of call site number `place` (0-based) of `group`.
+pub fn remember_line(ui: &Ui, group: usize, place: usize, rect: Rect) {
+    if let Some(rect) = in_view(ui, rect) {
+        marks_mut(ui, |marks| marks.lines.push((group, place, rect)));
+    }
 }
 
-fn site_lines(ui: &Ui) -> Vec<(usize, Rect)> {
-    ui.data(|data| data.get_temp::<Vec<(usize, Rect)>>(key(SITE_LINES))).unwrap_or_default()
+/// Records where the card of the construct `key` is in `column`.
+pub fn remember_card(ui: &Ui, column: u32, key: &str, rect: Rect) {
+    let rect = rect.intersect(ui.clip_rect());
+    if rect.is_positive() {
+        marks_mut(ui, |marks| marks.cards.push((column, key.to_owned(), rect)));
+    }
 }
 
-fn card_rect(ui: &Ui, card: &str) -> Option<Rect> {
-    ui.data(|data| data.get_temp::<Vec<(String, Rect)>>(key(CARDS)))?.into_iter().find(|(name, _)| name == card).map(|(_, rect)| rect)
+/// Records the card of `column` its ribbons land on by default.
+pub fn remember_main(ui: &Ui, column: u32, rect: Rect) {
+    let rect = rect.intersect(ui.clip_rect());
+    if rect.is_positive() {
+        marks_mut(ui, |marks| marks.mains.push((column, rect)));
+    }
 }
 
-/// Records where something is on the screen this frame.
-pub fn remember(ui: &Ui, name: &str, rect: Rect) {
-    ui.data_mut(|data| data.insert_temp(key(name), rect));
+/// Records the callout box of the current place of `group`.
+pub fn remember_callout(ui: &Ui, group: usize, rect: Rect, look: Callout) {
+    if in_view(ui, rect).is_some() {
+        marks_mut(ui, |marks| marks.callouts.push((group, rect, look)));
+    }
 }
 
-pub fn recall(ui: &Ui, name: &str) -> Option<Rect> {
-    ui.data(|data| data.get_temp::<Rect>(key(name)))
-}
-
-/// The band from `from` (the marked line) to `to` (the card): it leaves the
-/// right edge of `from`, enters the left edge of `to` and eases between the
-/// two heights. When the card is to the left of the line the band goes the
-/// other way: out of the left edge of the line and into the right edge of the
+/// The band from `from` (the line) to `to` (the card): it leaves the right
+/// edge of `from`, enters the left edge of `to` and eases between the two
+/// heights. When the card is to the left of the line the band goes the other
+/// way: out of the left edge of the line and into the right edge of the
 /// card. `None` when the two overlap side by side.
 pub fn mesh(from: Rect, to: Rect, color: Color32) -> Option<(Mesh, [Vec<Pos2>; 2])> {
     if !from.is_positive() || !to.is_positive() {
@@ -115,6 +222,38 @@ pub fn mesh(from: Rect, to: Rect, color: Color32) -> Option<(Mesh, [Vec<Pos2>; 2
     Some((mesh, [top, bottom]))
 }
 
+/// The marks along the middle of a band whose edges are `top` and `bottom`:
+/// open chevrons that point from the line to the card, one every
+/// [`CHEVRON_SPACING`], none near the ends. Each is no taller than the band.
+pub fn chevrons(top: &[Pos2], bottom: &[Pos2]) -> Vec<[Pos2; 3]> {
+    let middle: Vec<Pos2> = top.iter().zip(bottom).map(|(a, b)| a.lerp(*b, 0.5)).collect();
+    let total: f32 = middle.windows(2).map(|pair| (pair[1] - pair[0]).length()).sum();
+    let half = top.first().zip(bottom.first()).map_or(0.0, |(a, b)| (b.y - a.y).abs() * 0.5);
+    let (sin, cos) = CHEVRON_ANGLE_DEG.to_radians().sin_cos();
+    let arm = CHEVRON_ARM.min(half / sin.max(1e-3));
+    let mut out = Vec::new();
+    let (mut travelled, mut next) = (0.0, CHEVRON_SPACING * 0.5);
+    for pair in middle.windows(2) {
+        let step = pair[1] - pair[0];
+        let length = step.length();
+        if length < 1e-3 {
+            continue;
+        }
+        while travelled + length >= next {
+            if total - next > CHEVRON_SPACING * 0.3 {
+                let along = step / length;
+                let across = Vec2::new(-along.y, along.x);
+                let at = pair[0] + along * (next - travelled);
+                let back = at - along * arm * cos;
+                out.push([back + across * arm * sin, at, back - across * arm * sin]);
+            }
+            next += CHEVRON_SPACING;
+        }
+        travelled += length;
+    }
+    out
+}
+
 /// The ends of the beam that joins the callout box to the edge of its line
 /// on the side the ribbon to `to` leaves. `None` when the box already
 /// touches that edge or the ribbon has no side to leave from.
@@ -130,38 +269,49 @@ pub fn beam(callout: Rect, line: Rect, to: Rect) -> Option<[Pos2; 2]> {
     ((edge - from).abs() > 1.0).then_some([Pos2::new(from, y), Pos2::new(edge, y)])
 }
 
-fn paint_band(painter: &Painter, from: Rect, to: Rect, alpha: u8) {
-    let color = tokens().relative;
-    let Some((mesh, [top, bottom])) = mesh(from, to, with_alpha(color, alpha)) else { return };
+fn paint_band(painter: &Painter, from: Rect, to: Rect, emphasis: Emphasis) {
+    let Some((mesh, [top, bottom])) = mesh(from, to, emphasis.fill()) else { return };
     painter.add(Shape::mesh(mesh));
-    let stroke = Stroke::new(1.0_f32, with_alpha(color, alpha.saturating_add(alpha / 2).max(60)));
-    painter.add(Shape::line(top, stroke));
-    painter.add(Shape::line(bottom, stroke));
+    let cue = Stroke::new(1.5_f32, emphasis.cue());
+    for mark in chevrons(&top, &bottom) {
+        painter.add(Shape::line(mark.to_vec(), cue));
+    }
 }
 
 /// Paints the ribbons of this frame, clipped to `clip` (the area the columns
-/// show in): one for each call site whose line is in view, faint, and the
-/// current one over them. `current` is the place of the current call site
-/// and `to_name` the card it reaches; `card_of` says which card another call
-/// site reaches, by the key of its construct, when that card is listed.
-pub fn paint(ui: &Ui, painter: &Painter, clip: Rect, to_name: &str, current: usize, card_of: &dyn Fn(usize) -> Option<String>) {
+/// show in): one for each call site whose line is in view, the quiet ones
+/// first and the one being read over them, to the card of what it uses when
+/// that card is in the column the group lands in, and to that column's own
+/// card otherwise. Then the beam from each current callout to its ribbon.
+pub fn paint(ui: &Ui, painter: &Painter, clip: Rect, groups: &[Group]) {
+    let marks = marks(ui);
     let painter = painter.with_clip_rect(clip);
-    let reached = recall(ui, to_name);
-    for (place, line) in site_lines(ui) {
-        if place == current {
-            continue;
-        }
-        let to = card_of(place).and_then(|card| card_rect(ui, &card)).or(reached);
-        if let Some(to) = to {
-            paint_band(&painter, line, to, OTHER_ALPHA);
+    let landing = |group: &Group, place: usize| {
+        let used = group.sites.get(place)?.to.as_str();
+        marks
+            .cards
+            .iter()
+            .find(|(column, key, _)| *column == group.lands && key == used)
+            .map(|(_, _, rect)| *rect)
+            .or_else(|| marks.mains.iter().find(|(column, _)| *column == group.lands).map(|(_, rect)| *rect))
+    };
+    let mut bands: Vec<(Emphasis, Rect, Rect)> = Vec::new();
+    for (id, place, line) in &marks.lines {
+        let Some(group) = groups.iter().find(|group| group.id == *id) else { continue };
+        if let Some(to) = landing(group, *place) {
+            bands.push((group.emphasis(*place), *line, to));
         }
     }
-    if let (Some(from), Some(to)) = (recall(ui, MARKED_LINE), reached) {
-        paint_band(&painter, from, to, CURRENT_ALPHA);
-        // The beam: from the name to the edge of the line the ribbon leaves.
-        let look = ui.data(|data| data.get_temp::<crate::ui::tokens::Callout>(key(CALLOUT_LOOK)));
-        if let (Some(callout), Some(look)) = (recall(ui, CALLOUT), look)
-            && let Some(ends) = beam(callout, from, to)
+    bands.sort_by_key(|(emphasis, _, _)| *emphasis);
+    for (emphasis, from, to) in bands {
+        paint_band(&painter, from, to, emphasis);
+    }
+    for (id, callout, look) in &marks.callouts {
+        let Some(group) = groups.iter().find(|group| group.id == *id) else { continue };
+        let Some(place) = group.current else { continue };
+        let line = marks.lines.iter().find(|(of, at, _)| of == id && *at == place).map(|(_, _, rect)| *rect);
+        if let (Some(line), Some(to)) = (line, landing(group, place))
+            && let Some(ends) = beam(*callout, line, to)
         {
             painter.line_segment(ends, Stroke::new(1.0_f32, look.colors().1));
         }
@@ -217,5 +367,27 @@ mod tests {
         let from = rect(0.0, 100.0, 200.0, 16.0);
         assert!(mesh(from, rect(150.0, 0.0, 100.0, 50.0), Color32::WHITE).is_none());
         assert!(mesh(from, Rect::NOTHING, Color32::WHITE).is_none());
+    }
+
+    #[test]
+    fn the_marks_of_a_ribbon_point_from_the_line_to_the_card() {
+        let from = rect(0.0, 100.0, 200.0, 16.0);
+        let right = mesh(from, rect(320.0, 100.0, 200.0, 120.0), Color32::WHITE).unwrap().1;
+        let marks = chevrons(&right[0], &right[1]);
+        assert_eq!(marks.len(), 4, "120 px of ribbon, a mark every 30");
+        assert!(marks.iter().all(|[arm, tip, other]| tip.x > arm.x && tip.x > other.x), "the tip leads to the right");
+        assert!(marks.iter().all(|[arm, _, other]| (arm.y - other.y).abs() <= 16.0 + 1e-3), "no taller than the band");
+        // A card on the left: the same marks the other way.
+        let left = mesh(rect(320.0, 100.0, 200.0, 16.0), rect(0.0, 100.0, 200.0, 120.0), Color32::WHITE).unwrap().1;
+        assert!(chevrons(&left[0], &left[1]).iter().all(|[arm, tip, _]| tip.x < arm.x));
+    }
+
+    #[test]
+    fn the_emphases_are_the_designs_and_the_current_one_stands_out() {
+        use Emphasis::*;
+        assert_eq!([Receded, Connection, Step, Selected].map(Emphasis::alpha), [26, 77, 128, 140]);
+        assert!(Receded < Connection && Connection < Step && Step < Selected, "the order they are painted in");
+        assert_eq!(Step.color(), tokens().trace_gold);
+        assert_eq!(Selected.color(), tokens().relative);
     }
 }

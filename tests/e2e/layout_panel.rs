@@ -388,7 +388,7 @@ fn the_same_files_opened_in_another_order_are_laid_out_the_same() {
 }
 
 #[test]
-fn panning_zooming_and_changing_level_never_move_a_node() {
+fn panning_zooming_and_changing_level_inside_a_shape_never_move_a_node() {
     use spatialcoding::canvas::semantic::CanvasMode;
 
     let (mut app, _fx, a, b) = two_files(None);
@@ -408,11 +408,28 @@ fn panning_zooming_and_changing_level_never_move_a_node() {
     drag(&mut app, spot, spot + Vec2::new(-90.0, 60.0));
     hold_key(&mut app, egui::Key::Space, false);
     assert_eq!(positions(&app), start, "the camera moved, the nodes did not");
-    // Every level, at every preset zoom, and back.
-    for level in [CanvasMode::Architecture, CanvasMode::Package, CanvasMode::Module, CanvasMode::Code, CanvasMode::Classic] {
+    // The levels that draw the files as their source keep them where they are.
+    for level in [CanvasMode::Architecture, CanvasMode::Package] {
         spatialcoding::workspace::set_detail_level(app.app_state_mut(), level, None);
         app.run();
         assert_eq!(positions(&app), start, "{level:?}");
     }
-    let _ = (a, b, Pos2::ZERO);
+    // Module and Code draw them as their cards: they are laid out at that
+    // size, the same at both, and never over one another.
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
+    app.run();
+    let cards = positions(&app);
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Code, None);
+    app.run();
+    assert_eq!(positions(&app), cards, "Module and Code share one layout");
+    {
+        let s = app.app_state();
+        let (ra, rb) = [a, b].map(|id| s.node_store.get_file(id).unwrap().world_rect(s.settings.node_width, s.settings.font_size)).into();
+        assert!(!ra.intersects(rb), "{ra:?} {rb:?}");
+    }
+    // Back to the source: every file is where it was.
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Classic, None);
+    app.run();
+    assert_eq!(positions(&app), start, "Classic");
+    let _ = Pos2::ZERO;
 }

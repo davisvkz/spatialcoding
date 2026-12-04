@@ -199,6 +199,17 @@ pub const COPY: &str = "\u{e09e}";
 pub const TRASH: &str = "\u{e18e}";
 pub const REFRESH: &str = "\u{e144}";
 pub const MAXIMIZE: &str = "\u{e112}";
+// The trace tray
+pub const MAXIMIZE_2: &str = "\u{e113}";
+pub const MINIMIZE: &str = "\u{e11b}";
+pub const MINUS: &str = "\u{e11c}";
+pub const UNDO: &str = "\u{e2a1}";
+pub const REDO: &str = "\u{e2a0}";
+pub const TELESCOPE: &str = "\u{e5c5}";
+pub const ARROW_UP: &str = "\u{e04a}";
+pub const ARROW_RIGHT: &str = "\u{e049}";
+pub const FILE_TEXT: &str = "\u{e0cc}";
+pub const CHEVRONS_UP_DOWN: &str = "\u{e211}";
 pub const FOLDER: &str = "\u{e0d7}";
 pub const FILE: &str = "\u{e0c0}";
 pub const TERMINAL: &str = "\u{e181}";

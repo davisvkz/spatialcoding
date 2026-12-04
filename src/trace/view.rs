@@ -9,7 +9,8 @@
 use std::sync::Arc;
 
 use super::actions::{self, CanvasTrace};
-use super::{CallSite, DirGroup, Direction, Frame, MemberView, Options, Scene, SceneFiles, connected, visible_members};
+use super::{CallSite, DirGroup, Direction, Fold, Frame, MemberView, Options, Scene, SceneFiles, call_sites, connected, visible_members};
+use crate::model::ConstructKey;
 use crate::state::AppState;
 
 /// The answers the tray and the canvas draw from.
@@ -20,9 +21,18 @@ pub struct Worked {
     pub callers: Vec<DirGroup>,
     pub dependencies: Vec<DirGroup>,
     pub members: MemberView,
+    /// The places that join each step of the trail to the next: `steps[i]`
+    /// is the link between step `i` and step `i + 1`.
+    pub steps: Vec<Vec<CallSite>>,
+    /// With no row picked and the connected cards open: the places of each
+    /// of the first rows, for the ribbons of their cards.
+    pub rows: Vec<(ConstructKey, Vec<CallSite>)>,
     /// What the canvas marks.
     pub canvas: CanvasTrace,
 }
+
+/// The most rows whose places are read for the ribbons of their open cards.
+pub const OPEN_ROWS: usize = 24;
 
 impl Worked {
     pub fn groups(&self, direction: Direction) -> &[DirGroup] {
@@ -96,8 +106,20 @@ fn work_out(state: &AppState, scene: &Scene) -> Option<Worked> {
         Direction::Callers => &callers,
         Direction::Dependencies => &dependencies,
     };
-    let canvas = actions::canvas_of(trace, scene, &sites, &super::rows(shown));
-    Some(Worked { sites, callers, dependencies, members, canvas })
+    let listed = super::rows(shown);
+    // A step is a caller or a dependency of the one before it.
+    let steps = frame
+        .trail
+        .windows(2)
+        .map(|pair| pair[1].via.map(|via| call_sites(scene, &pair[0].key, &pair[1].key, via)).unwrap_or_default())
+        .collect();
+    let rows = if frame.focus.is_none() && trace.options.connected == Fold::Open {
+        listed.iter().take(OPEN_ROWS).map(|key| (key.clone(), call_sites(scene, primary, key, frame.direction))).collect()
+    } else {
+        Vec::new()
+    };
+    let canvas = actions::canvas_of(trace, scene, &sites, &super::rows(&callers), &super::rows(&dependencies));
+    Some(Worked { sites, callers, dependencies, members, steps, rows, canvas })
 }
 
 /// Works the answers out again when what they were read of changed. Called
