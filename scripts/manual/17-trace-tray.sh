@@ -37,6 +37,6 @@ checklist "17 · Bandeja de trace" \
   "Selecionar outro arquivo no canvas com a bandeja aberta; passar o ponteiro sobre um fio apagado|a seleção não acende fios; só o fio sob o ponteiro acende enquanto o ponteiro está nele" \
   "Ir a Package e a Architecture com a bandeja aberta|os arquivos (ou pastas recolhidas) sem nada do trace ficam velados" \
   "Fechar a bandeja|fios, cartões e arquivos do canvas voltam ao normal no mesmo quadro" \
-  "Logo ao abrir a bandeja num projeto grande (Classic, ~250 arquivos)|há uma pausa de cerca de 0,3 s no primeiro quadro (leitura dos construtos); depois a bandeja não pesa no quadro" \
+  "Logo ao abrir a bandeja num projeto grande (Code, ~250 arquivos)|o primeiro quadro pode ler os construtos; depois a bandeja não pesa no quadro" \
   "Abrir a bandeja sobre um construto sem relação|diz 'No callers in the N open files' e só mostra 0 depois de os servidores responderem; enquanto esperam, 'Loading…' e '…'"
 launch "$dir" --open-all --layout

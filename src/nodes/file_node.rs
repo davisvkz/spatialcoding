@@ -53,8 +53,7 @@ pub struct FileNode {
 /// layouts, one for each.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shape {
-    /// `node_width` across and as tall as its lines: Classic, Architecture
-    /// and Package.
+    /// `node_width` across and as tall as its lines: Architecture and Package.
     #[default]
     Source,
     /// As large as its card layout: Module and Code.
@@ -97,7 +96,12 @@ impl FileNode {
     /// to the closest folder both share, plus the steps down to the other's
     /// (`edges::geometry::folder_distance` of the two paths).
     pub fn folders_apart(&self, other: &FileNode) -> usize {
-        let common = self.folders.iter().zip(other.folders.iter()).take_while(|(a, b)| a == b).count();
+        let common = self
+            .folders
+            .iter()
+            .zip(other.folders.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
         (self.folders.len() - common) + (other.folders.len() - common)
     }
 
@@ -109,7 +113,10 @@ impl FileNode {
             Some(cards) => (cards.x, cards.y + f32::from(u8::from(self.collapsed))),
             None => (node_width, self.visible_lines() as f32),
         };
-        egui::vec2(width, HEADER_HEIGHT + CODE_PADDING * 2.0 + rows * line_height(font_size))
+        egui::vec2(
+            width,
+            HEADER_HEIGHT + CODE_PADDING * 2.0 + rows * line_height(font_size),
+        )
     }
 
     /// The size of the node's cards when it is drawn as its cards.
@@ -125,7 +132,11 @@ impl FileNode {
     /// Source lines the node draws: every line, or the first
     /// [`Self::shown_lines`] while it is a collapsed long file.
     pub fn code_lines(&self) -> usize {
-        if self.collapsed { self.shown_lines.min(self.line_count) } else { self.line_count }
+        if self.collapsed {
+            self.shown_lines.min(self.line_count)
+        } else {
+            self.line_count
+        }
     }
 
     /// Rows the node draws: the code lines plus, for a long file, the
@@ -157,7 +168,11 @@ impl FileNode {
     pub fn line_anchor_y(&self, line: usize, font_size: f32) -> Option<f32> {
         self.anchor_row(line).map(|row| {
             // The marker row is the last of the node, below its cards.
-            let row = if self.marker_row() == Some(row) { self.marker_offset() } else { row as f32 };
+            let row = if self.marker_row() == Some(row) {
+                self.marker_offset()
+            } else {
+                row as f32
+            };
             self.position.y + HEADER_HEIGHT + CODE_PADDING + (row + 0.5) * line_height(font_size)
         })
     }
@@ -165,7 +180,8 @@ impl FileNode {
     /// Rows from the first code row to the "Long file" marker row, which is
     /// the last row of the node.
     pub fn marker_offset(&self) -> f32 {
-        self.cards().map_or(self.code_lines() as f32, |cards| cards.y)
+        self.cards()
+            .map_or(self.code_lines() as f32, |cards| cards.y)
     }
 
     pub fn file_name(&self) -> &str {
@@ -267,22 +283,41 @@ mod tests {
         let mut n = node("a.rs", &"x\n".repeat(50));
         n.collapsed = true;
         n.shown_lines = 10;
-        assert_eq!((n.code_lines(), n.visible_lines(), n.marker_row()), (10, 11, Some(10)));
+        assert_eq!(
+            (n.code_lines(), n.visible_lines(), n.marker_row()),
+            (10, 11, Some(10))
+        );
         assert_eq!(n.anchor_row(3), Some(3));
-        assert_eq!(n.anchor_row(30), Some(10), "a cut-off line attaches to the marker");
+        assert_eq!(
+            n.anchor_row(30),
+            Some(10),
+            "a cut-off line attaches to the marker"
+        );
         assert_eq!(n.anchor_row(50), None, "past the end of the file");
         assert_eq!(n.line_anchor_y(30, 10.0), n.line_anchor_y(10, 10.0));
-        assert_eq!(n.line_anchor_y(30, 10.0).unwrap(), 6.0 + HEADER_HEIGHT + CODE_PADDING + 10.5 * line_height(10.0));
+        assert_eq!(
+            n.line_anchor_y(30, 10.0).unwrap(),
+            6.0 + HEADER_HEIGHT + CODE_PADDING + 10.5 * line_height(10.0)
+        );
         // Drawn as its cards, the marker is the last row, under the cards.
         n.flow = Some(egui::vec2(900.0, 13.0));
         assert_eq!(n.marker_offset(), 10.0, "not drawn as cards");
         n.shape = Shape::Cards;
         assert_eq!(n.marker_offset(), 13.0);
-        assert_eq!(n.line_anchor_y(30, 10.0).unwrap(), 6.0 + HEADER_HEIGHT + CODE_PADDING + 13.5 * line_height(10.0));
-        assert_eq!(n.line_anchor_y(3, 10.0).unwrap(), 6.0 + HEADER_HEIGHT + CODE_PADDING + 3.5 * line_height(10.0));
+        assert_eq!(
+            n.line_anchor_y(30, 10.0).unwrap(),
+            6.0 + HEADER_HEIGHT + CODE_PADDING + 13.5 * line_height(10.0)
+        );
+        assert_eq!(
+            n.line_anchor_y(3, 10.0).unwrap(),
+            6.0 + HEADER_HEIGHT + CODE_PADDING + 3.5 * line_height(10.0)
+        );
         (n.flow, n.shape) = (None, Shape::Source);
         n.collapsed = false;
-        assert_eq!((n.code_lines(), n.visible_lines(), n.marker_row()), (50, 50, None));
+        assert_eq!(
+            (n.code_lines(), n.visible_lines(), n.marker_row()),
+            (50, 50, None)
+        );
         let mut short = node("b.rs", "a\nb");
         short.collapsed = true;
         short.shown_lines = 1000;
@@ -303,13 +338,23 @@ mod tests {
     fn a_file_drawn_as_its_cards_is_the_size_of_its_card_layout() {
         let mut n = node("a.rs", "1\n2\n3");
         n.flow = Some(egui::vec2(1234.0, 9.0));
-        assert_eq!(n.size(700.0, 10.0).x, 700.0, "a file is drawn as its source until it is drawn as its cards");
+        assert_eq!(
+            n.size(700.0, 10.0).x,
+            700.0,
+            "a file is drawn as its source until it is drawn as its cards"
+        );
         n.shape = Shape::Cards;
         let size = n.size(700.0, 10.0);
         assert_eq!(size.x, 1234.0);
-        assert!((size.y - (HEADER_HEIGHT + CODE_PADDING * 2.0 + 9.0 * line_height(10.0))).abs() < 1e-4);
+        assert!(
+            (size.y - (HEADER_HEIGHT + CODE_PADDING * 2.0 + 9.0 * line_height(10.0))).abs() < 1e-4
+        );
         n.flow = None;
-        assert_eq!(n.size(700.0, 10.0).x, 700.0, "a file without cards is drawn as its source");
+        assert_eq!(
+            n.size(700.0, 10.0).x,
+            700.0,
+            "a file without cards is drawn as its source"
+        );
     }
 
     #[test]

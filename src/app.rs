@@ -5,7 +5,7 @@ use crate::canvas::minimap::Minimap;
 use crate::cli::StartupOptions;
 use crate::canvas::renderer::CanvasRenderer;
 use crate::canvas::ghosts::{FILE_GHOST_HEIGHT, architecture_ghosts, package_ghosts};
-use crate::canvas::{card_style, classic};
+use crate::canvas::card_style;
 use crate::canvas::scope_palette::scope_palette;
 use crate::canvas::semantic::{CanvasMode, CardArea, CodeRows, MIN_LABEL_PX, SemanticCache};
 use crate::model::Hue;
@@ -92,7 +92,7 @@ impl SpatialCodingApp {
             repaint: cc.egui_ctx.clone(),
             pin_marks: Vec::new(),
             semantic_blocks: SemanticCache::default(),
-            layout_mode: CanvasMode::Classic,
+            layout_mode: CanvasMode::Code,
             hovered_wire: None,
             changed_cards: HashMap::new(),
             frames: crate::telemetry::FrameWatch::from_env(),
@@ -500,13 +500,11 @@ impl SpatialCodingApp {
             let keep_zoom = self.state.settings.lsp.keep_zoom;
             let smooth_transition = self.state.settings.lsp.smooth_transition;
             if !keep_zoom && (LodLevel::from_zoom(self.state.viewport.zoom) != LodLevel::L1
-                || !matches!(mode, CanvasMode::Classic | CanvasMode::Code)) {
+                || mode != CanvasMode::Code) {
                 self.state.viewport.zoom = 1.0;
                 self.state.viewport.target_zoom = 1.0;
                 // Following a reference is reading code: show the Code level.
-                if mode != CanvasMode::Classic {
-                    self.state.settings.canvas_mode = CanvasMode::Code;
-                }
+                self.state.settings.canvas_mode = CanvasMode::Code;
             }
             let world = self.project_focus(world);
             let vp = &mut self.state.viewport;
@@ -547,7 +545,7 @@ impl SpatialCodingApp {
             &self.state.viewport,
             canvas_rect,
             self.state.look(),
-            self.state.settings.show_grid || self.state.canvas_mode() != CanvasMode::Classic,
+            true,
         );
 
         drop(part);
@@ -615,11 +613,9 @@ impl SpatialCodingApp {
         let pills = self.state.viewport.zoom < crate::nodes::lod::THRESHOLDS[0];
         ui::pin_overlay::paint_connections(&painter, self.state.lsp.pins.pins(), &self.pin_marks, pills);
         self.draw_out_of_view_tags(ui, &painter, canvas_rect);
-        if self.state.canvas_mode() != CanvasMode::Classic {
-            // At the bottom left; above the trace tray when the tray reaches there.
-            let room = self.state.above_tray(canvas_rect, canvas_rect.left(), canvas_rect.left() + ui::legend::WIDTH);
-            ui::legend::draw(ui, room, &self.state.theme, &mut self.state.legend_open);
-        }
+        // At the bottom left; above the trace tray when the tray reaches there.
+        let room = self.state.above_tray(canvas_rect, canvas_rect.left(), canvas_rect.left() + ui::legend::WIDTH);
+        ui::legend::draw(ui, room, &self.state.theme, &mut self.state.legend_open);
 
         drop(part);
         let _part = crate::probe::scope("canvas: minimap and overlays");
@@ -766,7 +762,6 @@ impl SpatialCodingApp {
                         && parent.is_none_or(|p| root == Some(p.path.as_path()))
                 }).map(|f| f.id).collect()
             }
-            CanvasMode::Classic => crate::folder_actions::zoom_collapsed(state, state.viewport.zoom),
             _ => Default::default(),
         }
     }
@@ -1140,7 +1135,6 @@ impl SpatialCodingApp {
         let look = self.state.look();
         let mode = self.state.canvas_mode();
         // Names are painted after every frame, so a nested frame never covers one.
-        let mut labels: Vec<(egui::Rect, String, f32, egui::Color32)> = Vec::new();
         let mut titles: Vec<DirectoryTitle> = Vec::new();
         // The files under each folder drawn as a card, found once per frame
         // by walking up from each file, not by asking every file per card.
@@ -1218,11 +1212,7 @@ impl SpatialCodingApp {
             }
             let accent = changed.then_some(diff_color);
             let selected = self.state.selection.is_selected(id).then_some(look.selected_border);
-            if look.classic {
-                classic::folder_frame(painter, screen_rect, accent, selected, fog.max(0.35));
-            } else {
-                paint_directory_box(painter, screen_rect, zoom, accent, selected, fog.max(0.35));
-            }
+            paint_directory_box(painter, screen_rect, zoom, accent, selected, fog.max(0.35));
             if !settings.show_folder_names {
                 continue;
             }
@@ -1230,68 +1220,26 @@ impl SpatialCodingApp {
             let namespace = (settings.namespace_view != crate::namespaces::NamespaceView::Folders)
                 .then(|| crate::namespaces::folder_namespace(store, id))
                 .flatten();
-            if !look.classic {
-                // A level: the name is in a band inside the top of the box.
-                let Some(band) = card_style::directory_band(screen_rect, zoom) else { continue };
-                let Some(text) = crate::namespaces::folder_text(settings.namespace_view, &directory_path(&parts), namespace.as_deref()) else {
-                    continue;
-                };
-                // Merge Overlapping Labels: a title that would cover an
-                // earlier one joins it, as `crates/ › ignore/`.
-                let reach = egui::Rect::from_min_size(band.min, egui::vec2(band.width().min(text.chars().count() as f32 * band.height() * 0.5 + 90.0), band.height()));
-                if settings.merge_overlapping_labels
-                    && let Some(existing) = titles.iter_mut().find(|title| title.reach.intersects(reach))
-                {
-                    existing.text.push_str(card_style::DIRECTORY_JOIN);
-                    existing.text.push_str(&text);
-                    continue;
-                }
-                titles.push(DirectoryTitle { band, reach, text, fade: fog });
-                continue;
-            }
-            // Classic: the name is above the frame, in a size of the screen
-            // with a floor that keeps it readable (decision-91).
-            let label_px = classic::folder_label_px(zoom);
-            let Some(text) = crate::namespaces::folder_text(settings.namespace_view, &parts.join("/"), namespace.as_deref()) else {
+            let Some(band) = card_style::directory_band(screen_rect, zoom) else { continue };
+            let Some(text) = crate::namespaces::folder_text(settings.namespace_view, &directory_path(&parts), namespace.as_deref()) else {
                 continue;
             };
-            let color = accent.unwrap_or(classic::FOLDER_NAME).gamma_multiply(fog);
-            let galley_width = painter
-                .layout_no_wrap(text.clone(), egui::FontId::proportional(label_px), color)
-                .size()
-                .x;
-            let anchor = screen_rect.left_top() - egui::vec2(0.0, 3.0);
-            let rect = egui::Rect::from_min_size(
-                anchor - egui::vec2(0.0, label_px * 1.2),
-                egui::vec2(galley_width, label_px * 1.2),
-            );
-            // Merge Overlapping Labels: a label that would cover an earlier
-            // one joins it instead.
+            let reach = egui::Rect::from_min_size(band.min, egui::vec2(band.width().min(text.chars().count() as f32 * band.height() * 0.5 + 90.0), band.height()));
             if settings.merge_overlapping_labels
-                && let Some(existing) = labels.iter_mut().find(|l| l.0.intersects(rect))
+                && let Some(existing) = titles.iter_mut().find(|title| title.reach.intersects(reach))
             {
-                existing.1.push_str(" / ");
-                existing.1.push_str(&text);
+                existing.text.push_str(card_style::DIRECTORY_JOIN);
+                existing.text.push_str(&text);
                 continue;
             }
-            labels.push((rect, text, label_px, color));
-        }
-        for (rect, text, px, color) in labels {
-            painter.text(
-                rect.left_bottom(),
-                egui::Align2::LEFT_BOTTOM,
-                text,
-                egui::FontId::proportional(px),
-                color,
-            );
+            titles.push(DirectoryTitle { band, reach, text, fade: fog });
         }
         for title in titles {
             card_style::paint_directory_header(painter, title.band, zoom, &title.text, None, title.fade);
         }
     }
 
-    /// A collapsed folder. At Classic a neutral card with its name and file
-    /// count. At a level a directory box titled inside; at Architecture it
+    /// A collapsed folder is a directory box titled inside; at Architecture it
     /// also shows the directories inside it and a ghost for each file.
     #[allow(clippy::too_many_arguments)]
     fn draw_folder_card(
@@ -1313,10 +1261,6 @@ impl SpatialCodingApp {
         }
         let accent = changed.then_some(diff_color);
         let selected = self.state.selection.is_selected(folder.id).then_some(look.selected_border);
-        if look.classic {
-            classic::folder_card(painter, screen_rect, zoom, classic::FolderCard { name: &folder.label, files: files.len(), accent, selected, fade: fog });
-            return;
-        }
         paint_directory_box(painter, screen_rect, zoom, accent, selected, fog.max(0.5));
         let collapsed = self.state.node_store.layout_collapsed(folder.id);
         let count = if files.len() == 1 { "1 file".to_owned() } else { format!("{} files", files.len()) };
@@ -1447,17 +1391,12 @@ impl SpatialCodingApp {
     ) {
         profiling::function_scope!();
         let mut pin_marks: Vec<ui::pin_overlay::PinMark> = Vec::new();
-        // Classic file names and sticky pills, painted over the nodes.
-        let mut classic_names: Vec<(egui::Rect, String, f32)> = Vec::new();
-        let mut classic_pills: Vec<(f32, String, f32)> = Vec::new();
         // The files with a result of the open Search panel: filled at L5.
         let search_hits = if LodLevel::from_zoom(self.state.viewport.zoom).semantic_fill() {
             self.state.search_hit_files()
         } else {
             Default::default()
         };
-        // The tinted region under the pointer, zoomed out at Classic.
-        let mut classic_region: Option<(u64, crate::ui::cst_panel::TintItem, egui::Rect)> = None;
         let zoom = self.state.viewport.zoom;
         let lod = LodLevel::from_zoom(zoom);
         let theme = &self.state.theme;
@@ -1473,7 +1412,7 @@ impl SpatialCodingApp {
         // At the levels that draw no cards, a file with nothing of the trace
         // is veiled whole.
         let traced_files = on_canvas.as_ref().filter(|_| self.state.canvas_mode().is_overview()).map(|trace| trace.nodes());
-        let trace = on_canvas.filter(|_| matches!(self.state.canvas_mode(), CanvasMode::Code | CanvasMode::Module | CanvasMode::Classic));
+        let trace = on_canvas.filter(|_| matches!(self.state.canvas_mode(), CanvasMode::Code | CanvasMode::Module));
 
         let store = &self.state.node_store;
         let hidden_files = &store.view.hidden_files;
@@ -1485,7 +1424,7 @@ impl SpatialCodingApp {
             if !world_rect.intersects(visible_world) {
                 // Off screen: no painting, but its pinned tokens still anchor
                 // the edges that reach them from the visible ones.
-                if matches!(self.state.canvas_mode(), CanvasMode::Classic | CanvasMode::Code)
+                if self.state.canvas_mode() == CanvasMode::Code
                     && !self.state.lsp.pins.is_empty() && lod.draws_code() && !node.content.is_empty()
                 {
                     ui::pin_overlay::paint_node(
@@ -1519,13 +1458,7 @@ impl SpatialCodingApp {
                 }
                 continue;
             }
-            if look.classic {
-                // One size at every zoom, at the bottom of the top strip:
-                // inside the node zoomed in, so it is painted after the nodes.
-                if names.show_names && label_alpha > 0.0 {
-                    classic_names.push((screen_rect, node.file_name().to_owned(), label_alpha));
-                }
-            } else if !cards && names.show_names && label_alpha > 0.0 {
+            if !cards && names.show_names && label_alpha > 0.0 {
                 draw_fitted_label(
                     painter,
                     node.file_name(),
@@ -1549,20 +1482,16 @@ impl SpatialCodingApp {
             {
                 let x = clamp_or_mid(screen_rect.center().x, canvas_rect.left() + 60.0, canvas_rect.right() - 60.0);
                 let x = clamp_or_mid(x, screen_rect.left() + 30.0, screen_rect.right() - 30.0);
-                if look.classic {
-                    classic_pills.push((x, node.file_name().to_owned(), label_alpha));
-                } else {
-                    let galley = painter.layout_no_wrap(
-                        node.file_name().to_string(),
-                        egui::FontId::proportional(12.0),
-                        theme.text_primary.gamma_multiply(label_alpha),
-                    );
-                    let size = galley.size() + egui::vec2(16.0, 6.0);
-                    let pill = egui::Rect::from_center_size(egui::pos2(x, canvas_rect.top() + 6.0 + size.y * 0.5), size);
-                    painter.rect_filled(pill, size.y * 0.5, theme.control_bg.gamma_multiply(label_alpha));
-                    painter.rect_stroke(pill, size.y * 0.5, egui::Stroke::new(1.0_f32, theme.node_border), egui::StrokeKind::Inside);
-                    painter.galley(pill.min + egui::vec2(8.0, 3.0), galley, theme.text_primary);
-                }
+                let galley = painter.layout_no_wrap(
+                    node.file_name().to_string(),
+                    egui::FontId::proportional(12.0),
+                    theme.text_primary.gamma_multiply(label_alpha),
+                );
+                let size = galley.size() + egui::vec2(16.0, 6.0);
+                let pill = egui::Rect::from_center_size(egui::pos2(x, canvas_rect.top() + 6.0 + size.y * 0.5), size);
+                painter.rect_filled(pill, size.y * 0.5, theme.control_bg.gamma_multiply(label_alpha));
+                painter.rect_stroke(pill, size.y * 0.5, egui::Stroke::new(1.0_f32, theme.node_border), egui::StrokeKind::Inside);
+                painter.galley(pill.min + egui::vec2(8.0, 3.0), galley, theme.text_primary);
             }
 
             if !lod.draws_code() && !cards {
@@ -1599,10 +1528,7 @@ impl SpatialCodingApp {
                     let clip = painter.with_clip_rect(screen_rect.intersect(painter.clip_rect()));
                     let items = self.state.cst.tint_items(&self.state.node_store, node.id, &self.state.settings.cst);
                     let (line_h, char_w) = (line_height(font_size) * zoom, code_char_width(font_size * zoom));
-                    let pointer = self.state.hover_screen.filter(|_| look.classic);
-                    if let Some((index, rect)) = paint_cst_tint(&clip, items, &self.state.settings.cst, lod, origin, line_h, char_w, pointer) {
-                        classic_region = Some((node.id, items[index].clone(), rect.intersect(screen_rect)));
-                    }
+                    paint_cst_tint(&clip, items, &self.state.settings.cst, lod, origin, line_h, char_w, None);
                 }
                 continue;
             }
@@ -1682,10 +1608,7 @@ impl SpatialCodingApp {
             if !cards && self.state.settings.cst.show_canvas && lod.cst_base_alpha() > 0.0 {
                 let char_w = code_char_width(font_size * zoom);
                 let items = self.state.cst.tint_items(&self.state.node_store, node.id, &self.state.settings.cst);
-                let pointer = self.state.hover_screen.filter(|_| look.classic);
-                if let Some((index, rect)) = paint_cst_tint(&code_clip, items, &self.state.settings.cst, lod, code_origin, line_h, char_w, pointer) {
-                    classic_region = Some((node.id, items[index].clone(), rect.intersect(screen_rect)));
-                }
+                paint_cst_tint(&code_clip, items, &self.state.settings.cst, lod, code_origin, line_h, char_w, None);
             }
 
             // Under the code text: the statements joined by the edges of the
@@ -1841,29 +1764,14 @@ impl SpatialCodingApp {
                 );
             }
 
-            // The line under the pointer gets a band across its row. At
-            // Classic the band is blue and the word under the pointer is
-            // marked too, with Query On Hover on or off: nothing is asked of
-            // a language server for it.
+            // The line under the pointer gets a faint band across its row.
             if lod.render_mode() == RenderMode::Text
                 && let Some(pointer) = self.state.hover_screen
                 && screen_rect.contains(pointer)
                 && let Some(line) = rows.line_at(pointer)
                 && let Some(band) = rows.row(line)
             {
-                if look.classic {
-                    code_clip.rect_filled(band, 0.0, classic::hover_band());
-                    let left = rows.text_origin(band).x;
-                    if let Some(spans) = lines.get(line)
-                        && let Some(text) = node.content.lines().nth(line)
-                        && let Some((_, _, x0, x1)) = word_under(&code_clip, lod, spans, text, pointer.x - left, font_size * zoom, look)
-                    {
-                        let word = egui::Rect::from_min_max(egui::pos2(left + x0, band.top()), egui::pos2(left + x1, band.bottom()));
-                        code_clip.rect_filled(word, 2.0, classic::hover_token());
-                    }
-                } else {
-                    code_clip.rect_filled(band, 0.0, egui::Color32::from_white_alpha(10));
-                }
+                code_clip.rect_filled(band, 0.0, egui::Color32::from_white_alpha(10));
             }
 
             match lod.render_mode() {
@@ -1895,18 +1803,6 @@ impl SpatialCodingApp {
             if node.marker_row().is_some() {
                 paint_long_file_marker(&code_clip, node, screen_rect, code_origin.y + node.marker_offset() * line_h, line_h, font_size * zoom, theme);
             }
-        }
-        for (rect, name, alpha) in &classic_names {
-            classic::file_label(painter, *rect, zoom, name, *alpha);
-        }
-        for (x, name, alpha) in &classic_pills {
-            classic::sticky_pill(painter, *x, canvas_rect.top() + 6.0, name, *alpha);
-        }
-        if let Some((id, item, rect)) = classic_region
-            && let Some(node) = self.state.node_store.get_file(id)
-        {
-            let name = self.state.cst.region_name(node, &item);
-            classic::region_hover(painter, rect, name, canvas_rect);
         }
         self.pin_marks = pin_marks;
     }
@@ -1958,12 +1854,9 @@ impl SpatialCodingApp {
     }
 
     /// What the wires of a semantic level need of this frame: the nodes on the
-    /// screen they must not cross, and the edges on a cycle. `None` at Classic.
-    fn wire_context(&self) -> Option<edge_renderer::WireContext> {
+    /// screen they must not cross, and the edges on a cycle.
+    fn wire_context(&self) -> edge_renderer::WireContext {
         let mode = self.state.canvas_mode();
-        if mode == CanvasMode::Classic {
-            return None;
-        }
         let store = &self.state.node_store;
         let viewport = &self.state.viewport;
         let canvas = self.state.canvas_rect;
@@ -1992,7 +1885,7 @@ impl SpatialCodingApp {
             let focus = |mark: crate::trace::actions::CanvasMark| edge_renderer::WireFocus { node: mark.node, lines: mark.lines };
             pairs.into_iter().map(|(from, to)| (focus(from), focus(to))).collect::<Vec<_>>()
         };
-        Some(edge_renderer::WireContext {
+        edge_renderer::WireContext {
             obstacles,
             cycles: self.state.relations.cycle_edges().clone(),
             wire_count: self.state.edge_store.len(),
@@ -2001,7 +1894,7 @@ impl SpatialCodingApp {
             trace: ends(traced.as_ref().map(|trace| trace.trail.clone()).unwrap_or_default()),
             lit: ends(traced.as_ref().map(|trace| trace.lit()).unwrap_or_default()),
             tracing: traced.is_some(),
-        })
+        }
     }
 
     /// Where a construct is drawn: its card at Module and Code, else its file.
@@ -2352,8 +2245,7 @@ impl SpatialCodingApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         let part = crate::probe::scope("relations");
-        if (self.state.canvas_mode() != CanvasMode::Classic || self.state.trace.is_some())
-            && crate::workspace::refresh_relations_in_background(&mut self.state, Some(ctx.clone()))
+        if crate::workspace::refresh_relations_in_background(&mut self.state, Some(ctx.clone()))
         {
             // The worker wakes the UI when done; this keeps a test's `run()` stepping.
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
@@ -2948,41 +2840,6 @@ fn paint_cst_tint(
     hovered
 }
 
-/// The word of a line under `x` (from the start of the line's text): its
-/// bytes and where it is painted. A word is a run of letters, digits, `_`
-/// and `$`. The place is measured on the painted spans, not worked out from
-/// a column width, so it is the word the pointer is on at any zoom.
-fn word_under(
-    painter: &egui::Painter,
-    lod: LodLevel,
-    spans: &HighlightedLine,
-    text: &str,
-    x: f32,
-    font_px: f32,
-    look: &CanvasLook,
-) -> Option<(usize, usize, f32, f32)> {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let mut start = None;
-    for (at, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
-        match (start, is_word(c)) {
-            (None, true) => start = Some(at),
-            (Some(from), false) => {
-                start = None;
-                let Some((x0, x1)) = name_x_range(painter, lod, spans, from, at, font_px, look) else { continue };
-                // Words are in order: one that starts past `x` ends the search.
-                if x < x0 {
-                    return None;
-                }
-                if x < x1 {
-                    return Some((from, at, x0, x1));
-                }
-            }
-            _ => (),
-        }
-    }
-    None
-}
-
 /// Alpha of the minimap rectangles (`globalAlpha .4` in the reference).
 const MINIMAP_ALPHA: f32 = 0.4;
 /// L5 fill of a selected node (`#AED6FF`, the selected edge color).
@@ -3266,7 +3123,7 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             let painter = egui::Painter::new(ctx.clone(), egui::LayerId::background(), egui::Rect::EVERYTHING);
-            // The look of the levels: a bare context has no font of the Classic family.
+            // A bare context has no registered code font until installation.
             let look = CanvasLook::for_mode(CanvasMode::Code);
             let (x0, x1) = name_x_range(&painter, LodLevel::L1, &line, start, end, font_px, look).unwrap();
             let galley = painter.layout_no_wrap(text.trim_end().to_string(), code_font(look, font_px), egui::Color32::WHITE);

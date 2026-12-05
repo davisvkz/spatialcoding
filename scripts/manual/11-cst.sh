@@ -28,8 +28,8 @@ checklist "11 · Árvore sintática (CST)" \
   "Selecionar README.md ou settings.json|\"No syntax tree: <linguagem> is not supported.\"" \
   "Trocar para a aba Layout com o mouse em cima de uma linha|o destaque some do canvas" \
   "Dar zoom out para 0,2x e depois 0,06x|cada nó mostra retângulos tintados pelo papel (função azul, classe roxa, variável verde, import laranja, export lima); alpha 0,04 em 0,2x e 0,10 abaixo de 0,10x; if/else/switch não são tintados; cada região é uma declaração ou instrução inteira, sem retângulos de identificador ou literal empilhados; a tinta é fraca como na referência (um véu sobre o fundo), e regiões aninhadas escurecem ou clareiam um pouco mais" \
-  "No Classic em 0,06x, abrir a engrenagem do painel CST e desligar Semantic Nodes Only; depois ligar de novo|desligado, a tinta fica bem mais carregada (cada identificador, tipo e literal ganha o seu retângulo); ligado, voltam só as regiões de declaração" \
-  "No Classic, afastar o zoom abaixo de 0,01x (L5)|a tinta some: o nó é um bloco liso, preenchido só se estiver selecionado ou alterado" \
+  "Em Code em 0,06x, abrir a engrenagem do painel CST e desligar Semantic Nodes Only; depois ligar de novo|desligado, a tinta fica bem mais carregada; ligado, voltam só as regiões de declaração" \
+  "Afastar o zoom abaixo de 0,01x (L5)|a tinta some: o nó é um bloco liso, preenchido só se estiver selecionado ou alterado" \
   "Ligar e desligar o switch do cabeçalho (Toggle CST nodes) em zoom afastado|a tinta de todos os nós aparece e some"
 launch "$dir" --layout \
   --open rust/src/main.rs --open web/src/components/Button.tsx --open web/src/legacy.js \

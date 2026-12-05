@@ -113,7 +113,12 @@ fn rendered(size: Vec2) -> App {
         .with_step_dt(DEFAULT_STEP_DT)
         .wgpu()
         .build_eframe(|cc| SpatialCodingApp::new(cc));
-    harness.state_mut().state_mut().lsp.manager.set_launcher(fake_lsp::launcher());
+    harness
+        .state_mut()
+        .state_mut()
+        .lsp
+        .manager
+        .set_launcher(fake_lsp::launcher());
     harness.run();
     harness
 }
@@ -132,7 +137,10 @@ fn showing(shown: &str, open: &[&str], level: CanvasMode) -> App {
     app.state_mut().open_folder(root.clone());
     app.run();
     let ids: Vec<u64> = open.iter().map(|path| app.open(&root.join(path))).collect();
-    let id = ids[open.iter().position(|path| *path == shown).expect("the file shown is open")];
+    let id = ids[open
+        .iter()
+        .position(|path| *path == shown)
+        .expect("the file shown is open")];
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), level, None);
     app.run();
     app.show_at(app.node_position(id), Pos2::new(420.0, 160.0));
@@ -176,134 +184,14 @@ fn code_columns() {
     showing("src/main.rs", &["src/main.rs"], CanvasMode::Code).snapshot("etchpad_code_columns");
 }
 
-const STORE: &str = "\
-import { compose } from './compose';
-import { isPlainObject } from './utils/isPlainObject';
-
-export interface Store<S> {
-  getState(): S;
-  dispatch(action: Action): Action;
-}
-
-/**
- * Creates a store that holds the state tree.
- */
-export function createStore<S>(reducer: Reducer<S>, preloaded?: S): Store<S> {
-  let state = preloaded as S;
-  const listeners: Array<() => void> = [];
-
-  function getState(): S {
-    return state;
-  }
-
-  function dispatch(action: Action): Action {
-    if (!isPlainObject(action)) {
-      throw new Error('Actions must be plain objects.');
-    }
-    state = reducer(state, action);
-    listeners.forEach(listener => listener());
-    return action;
-  }
-
-  return { getState, dispatch };
-}
-
-export const enhance = compose(createStore);
-";
-
-const COMPOSE: &str = "\
-export function compose(...funcs: Function[]) {
-  if (funcs.length === 0) {
-    return <T>(arg: T) => arg;
-  }
-  return funcs.reduce((a, b) => (...args: any) => a(b(...args)));
-}
-";
-
-const PLAIN: &str = "\
-export function isPlainObject(obj: any): boolean {
-  if (typeof obj !== 'object' || obj === null) return false;
-  let proto = obj;
-  while (Object.getPrototypeOf(proto) !== null) {
-    proto = Object.getPrototypeOf(proto);
-  }
-  return Object.getPrototypeOf(obj) === proto;
-}
-";
-
-/// A TypeScript project with a nested folder, for the Classic pictures: the
-/// reference captures in `docs/codecanvas/img` are of such a project.
-fn classic_project() -> PathBuf {
-    let root = std::env::temp_dir().join("classic-snap");
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("src/utils")).unwrap();
-    std::fs::write(root.join("src/createStore.ts"), STORE).unwrap();
-    std::fs::write(root.join("src/compose.ts"), COMPOSE).unwrap();
-    std::fs::write(root.join("src/utils/isPlainObject.ts"), PLAIN).unwrap();
-    std::fs::canonicalize(root).unwrap()
-}
-
-/// The Classic project laid out, its store file near the top left at `zoom`.
-fn classic_at(zoom: f32) -> App {
-    let root = classic_project();
-    let mut app = rendered(Vec2::new(1400.0, 900.0));
-    app.state_mut().open_folder(root.clone());
-    app.run();
-    let id = app.open(&root.join("src/createStore.ts"));
-    app.open(&root.join("src/compose.ts"));
-    app.open(&root.join("src/utils/isPlainObject.ts"));
-    app.settle_edges();
-    spatialcoding::workspace::apply_layout_keeping_selection(app.app_state_mut());
-    app.run();
-    let viewport = &mut app.app_state_mut().viewport;
-    (viewport.zoom, viewport.target_zoom) = (zoom, zoom);
-    app.show_at(app.node_position(id), Pos2::new(440.0, 140.0));
-    app
-}
-
-/// Classic with the code readable, as `docs/codecanvas/img/19-zoom-0.6-text.png`.
-#[test]
-#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
-fn classic_text() {
-    classic_at(0.6).snapshot("classic_text");
-}
-
-/// Classic from far away, as `docs/codecanvas/img/12-zoom-0.13.png`.
-#[test]
-#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
-fn classic_overview() {
-    classic_at(0.13).snapshot("classic_overview");
-}
-
-/// Classic with the pointer on a word: the row's blue band and the word's
-/// rectangle, as `docs/codecanvas/img/21-lsp-hover.png`.
-#[test]
-#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
-fn classic_hover_token() {
-    let mut app = classic_at(1.0);
-    app.input_mut().events.push(egui::Event::PointerMoved(Pos2::new(640.0, 407.0)));
-    app.run();
-    app.snapshot("classic_hover_token");
-}
-
-/// Classic zoomed out with the pointer on a tinted region: its outline and
-/// name, as `docs/codecanvas/img/24-lsp-zoom-0.26-labels.png`.
-#[test]
-#[ignore = "renders with wgpu: needs a GPU or a software Vulkan driver"]
-fn classic_hover_region() {
-    let mut app = classic_at(0.26);
-    app.settle_syntax_trees();
-    app.input_mut().events.push(egui::Event::PointerMoved(Pos2::new(500.0, 250.0)));
-    app.run();
-    app.snapshot("classic_hover_region");
-}
-
 /// Where a card's title `name` is painted.
 fn title_at(app: &App, name: &str) -> Pos2 {
     frame_shapes(app)
         .iter()
         .find_map(|shape| match shape {
-            egui::Shape::Text(text) if text.galley.job.text == name => Some(text.pos + Vec2::new(4.0, 4.0)),
+            egui::Shape::Text(text) if text.galley.job.text == name => {
+                Some(text.pos + Vec2::new(4.0, 4.0))
+            }
             _ => None,
         })
         .unwrap_or_else(|| panic!("no card is titled {name}"))
@@ -327,7 +215,10 @@ fn selection() {
 fn wait_for(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !done(app) {
-        assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
         std::thread::sleep(std::time::Duration::from_millis(10));
         app.step();
     }
@@ -349,7 +240,9 @@ fn search_panel() {
     app.get_by_role(egui::accesskit::Role::TextInput).focus();
     app.run();
     type_text(&mut app, "GlobSet");
-    wait_for(&mut app, "search results", |a| a.query_all_by_label_contains("lib.rs:").next().is_some());
+    wait_for(&mut app, "search results", |a| {
+        a.query_all_by_label_contains("lib.rs:").next().is_some()
+    });
     app.snapshot("etchpad_search");
 }
 
@@ -411,14 +304,22 @@ fn trace_on_canvas() {
         let state = world.app.app_state_mut();
         state.left_panel = None;
         state.layout_dirty = false;
-        for (id, at) in [(world.boot, (0.0, 40.0)), (world.entry, (0.0, 300.0)), (world.run, (820.0, 0.0)), (world.parse, (1640.0, 0.0)), (world.types, (2460.0, 60.0))] {
+        for (id, at) in [
+            (world.boot, (0.0, 40.0)),
+            (world.entry, (0.0, 300.0)),
+            (world.run, (820.0, 0.0)),
+            (world.parse, (1640.0, 0.0)),
+            (world.types, (2460.0, 60.0)),
+        ] {
             state.node_store.get_file_mut(id).unwrap().position = Pos2::new(at.0, at.1);
         }
         state.settings.canvas_mode = CanvasMode::Module;
         state.viewport.zoom = 0.42;
         state.viewport.target_zoom = 0.42;
     }
-    world.app.show_at(Pos2::new(1500.0, 260.0), Pos2::new(700.0, 240.0));
+    world
+        .app
+        .show_at(Pos2::new(1500.0, 260.0), Pos2::new(700.0, 240.0));
     crate::trace_tray::explore(&mut world.app, "src/run.rs::run()", "dependencies");
     crate::trace_tray::press(&mut world.app, Key::J);
     world.app.snapshot("etchpad_trace_canvas");
@@ -433,20 +334,37 @@ fn git_project() -> Fixture {
         let out = Command::new("git")
             .arg("-C")
             .arg(&fx.root)
-            .args(["-c", "user.name=Etchpad", "-c", "user.email=etchpad@example.com"])
+            .args([
+                "-c",
+                "user.name=Etchpad",
+                "-c",
+                "user.email=etchpad@example.com",
+            ])
             .args(args)
             .env("GIT_AUTHOR_DATE", "2026-01-01T12:00:00Z")
             .env("GIT_COMMITTER_DATE", "2026-01-01T12:00:00Z")
             .output()
             .unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     };
     git(&["init", "-q", "-b", "trunk"]);
     git(&["add", "Cargo.toml", "README.md", "src", "web"]);
     git(&["commit", "-qm", "init"]);
-    std::fs::write(fx.path("src/main.rs"), "mod util;\n\nfn main() {\n    util::hello();\n    second();\n}\n").unwrap();
+    std::fs::write(
+        fx.path("src/main.rs"),
+        "mod util;\n\nfn main() {\n    util::hello();\n    second();\n}\n",
+    )
+    .unwrap();
     git(&["commit", "-qam", "edit main"]);
-    std::fs::write(fx.path("src/util.rs"), "pub fn hello() {}\npub fn extra() {}\n").unwrap();
+    std::fs::write(
+        fx.path("src/util.rs"),
+        "pub fn hello() {}\npub fn extra() {}\n",
+    )
+    .unwrap();
     git(&["commit", "-qam", "edit util"]);
     // An edit that is not committed, for the local changes.
     std::fs::write(fx.path("web/a.ts"), "export const a = 2;\n").unwrap();
@@ -464,9 +382,13 @@ fn changes_panel() {
     wait_for(&mut app, "git status", |a| a.app_state().changes.is_known());
     app.get_by_label("Changes").click();
     app.run();
-    wait_for(&mut app, "the changes", |a| a.query_by_label("web/a.ts").is_some());
+    wait_for(&mut app, "the changes", |a| {
+        a.query_by_label("web/a.ts").is_some()
+    });
     app.snapshot("etchpad_changes_local");
     app.get_by_label("Commits").click();
-    wait_for(&mut app, "the history", |a| a.query_by_label_contains("edit util").is_some());
+    wait_for(&mut app, "the history", |a| {
+        a.query_by_label_contains("edit util").is_some()
+    });
     app.snapshot("etchpad_changes_commits");
 }

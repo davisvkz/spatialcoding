@@ -33,9 +33,16 @@ fn palette_go_to_ui_opens_the_panel_without_running_the_command() {
     app.execute_palette_command(PaletteCommand::GoToUi("folder:collapseAll"));
     app.step(); // the pulse keeps repainting, so `run()` would never settle
     let s = app.app_state();
-    assert_eq!(s.right_panel, Some(RightPanel::Folders), "the Folders panel is shown");
+    assert_eq!(
+        s.right_panel,
+        Some(RightPanel::Folders),
+        "the Folders panel is shown"
+    );
     assert!(s.ui_highlight.is_some(), "and its control pulses");
-    assert!(s.node_store.folder_nodes.values().all(|f| !f.collapsed), "nothing was collapsed");
+    assert!(
+        s.node_store.folder_nodes.values().all(|f| !f.collapsed),
+        "nothing was collapsed"
+    );
 }
 
 #[test]
@@ -92,66 +99,14 @@ fn filled_in(app: &App, card: egui::Rect, fill: egui::Color32) -> Vec<egui::Rect
     frame_shapes(app)
         .into_iter()
         .filter_map(|shape| match shape {
-            egui::Shape::Rect(rect) if rect.fill == fill && card.expand(1.0).contains_rect(rect.rect) => Some(rect.rect),
+            egui::Shape::Rect(rect)
+                if rect.fill == fill && card.expand(1.0).contains_rect(rect.rect) =>
+            {
+                Some(rect.rect)
+            }
             _ => None,
         })
         .collect()
-}
-
-#[test]
-fn the_classic_minimap_keeps_the_aspect_ratio_is_centered_and_shows_folder_frames() {
-    use spatialcoding::canvas::minimap::MinimapStyle;
-
-    let fx = fixture();
-    let (app, ..) = minimap_app(&fx);
-    let style = MinimapStyle::classic();
-    let (card, map) = app.state().minimap_geometry().expect("a minimap");
-    assert_eq!(card.size(), Vec2::new(240.0, 160.0));
-
-    // Each file is a block of the same shape as its node: one scale for both axes.
-    let nodes = spatialcoding::input::frame_node_rects(app.app_state());
-    let blocks = filled_in(&app, card, style.node);
-    assert_eq!(blocks.len(), nodes.len(), "{blocks:?}");
-    for node in &nodes {
-        let drawn = map.rect_to_map(*node);
-        assert!(blocks.iter().any(|block| (block.min - drawn.min).length() < 0.01 && (block.max - drawn.max).length() < 0.01), "{drawn:?} in {blocks:?}");
-        assert!((drawn.width() / drawn.height() - node.width() / node.height()).abs() < 1e-3, "{node:?} drawn as {drawn:?}");
-    }
-    // The content is centered in the card and fits one of its two directions.
-    let content = map.rect_to_map(map.world);
-    let inner = card.shrink(style.inset);
-    assert!((content.center() - card.center()).length() < 0.01, "{content:?} in {card:?}");
-    assert!(inner.expand(0.01).contains_rect(content));
-    assert!((content.width() - inner.width()).abs() < 0.01 || (content.height() - inner.height()).abs() < 0.01);
-
-    // The folders are outlined, and each outline holds the blocks of its files.
-    let (_, stroke) = style.frame.unwrap();
-    let frames: Vec<egui::Rect> = frame_shapes(&app)
-        .into_iter()
-        .filter_map(|shape| match shape {
-            egui::Shape::Rect(rect) if rect.stroke == stroke && card.contains_rect(rect.rect) => Some(rect.rect),
-            _ => None,
-        })
-        .collect();
-    assert!(frames.len() >= 2, "src and web: {frames:?}");
-    assert!(blocks.iter().all(|block| frames.iter().any(|frame| frame.expand(0.5).contains_rect(*block))), "{blocks:?} in {frames:?}");
-}
-
-#[test]
-fn hiding_the_folders_hides_their_frames_on_the_minimap() {
-    use spatialcoding::canvas::minimap::MinimapStyle;
-
-    let fx = fixture();
-    let (mut app, ..) = minimap_app(&fx);
-    let (_, stroke) = MinimapStyle::classic().frame.unwrap();
-    let outlined = |app: &App| {
-        let (card, _) = app.state().minimap_geometry().unwrap();
-        frame_shapes(app).into_iter().filter(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.stroke == stroke && card.contains_rect(rect.rect))).count()
-    };
-    assert!(outlined(&app) >= 2);
-    app.app_state_mut().settings.folders.hide_folders = true;
-    app.run();
-    assert_eq!(outlined(&app), 0);
 }
 
 #[test]
@@ -160,16 +115,16 @@ fn a_click_on_the_minimap_goes_to_the_world_point_drawn_there() {
 
     let fx = fixture();
     let (mut app, _, web) = minimap_app(&fx);
-    // At Classic (one scale, centered) and at a level (stretched over the card).
-    for mode in [CanvasMode::Classic, CanvasMode::Module] {
-        if mode != CanvasMode::Classic {
-            spatialcoding::workspace::set_detail_level(app.app_state_mut(), mode, None);
-            app.settle_relations();
-            app.run();
-        }
+    for mode in [CanvasMode::Code, CanvasMode::Module] {
+        spatialcoding::workspace::set_detail_level(app.app_state_mut(), mode, None);
+        app.settle_relations();
+        app.run();
         let web_rect = {
             let s = app.app_state();
-            s.node_store.get_file(web).unwrap().world_rect(s.settings.node_width, s.settings.font_size)
+            s.node_store
+                .get_file(web)
+                .unwrap()
+                .world_rect(s.settings.node_width, s.settings.font_size)
         };
         let (card, map) = app.state().minimap_geometry().expect("a minimap");
         let spot = map.to_map(web_rect.center());
@@ -178,7 +133,11 @@ fn a_click_on_the_minimap_goes_to_the_world_point_drawn_there() {
         let canvas = app.app_state().canvas_rect;
         let center = app.app_state().viewport.visible_world_rect(canvas).center();
         let tolerance = 2.0 / app.app_state().viewport.zoom;
-        assert!((center - web_rect.center()).length() < tolerance, "{mode:?}: the view is at {center:?}, the file at {:?}", web_rect.center());
+        assert!(
+            (center - web_rect.center()).length() < tolerance,
+            "{mode:?}: the view is at {center:?}, the file at {:?}",
+            web_rect.center()
+        );
     }
 }
 
@@ -197,15 +156,14 @@ fn the_levels_minimap_is_stretched_over_its_card_without_folder_frames() {
     assert_eq!(card.size(), Vec2::new(200.0, 150.0));
     let content = map.rect_to_map(map.world);
     let inner = card.shrink(6.0);
-    assert!((content.min - inner.min).length() < 0.01 && (content.max - inner.max).length() < 0.01, "the world covers the card: {content:?}");
+    assert!(
+        (content.min - inner.min).length() < 0.01 && (content.max - inner.max).length() < 0.01,
+        "the world covers the card: {content:?}"
+    );
     let nodes = spatialcoding::input::frame_node_rects(app.app_state());
     let blocks = filled_in(&app, card, style.node);
     assert_eq!(blocks.len(), nodes.len(), "{blocks:?}");
-    let (_, stroke) = MinimapStyle::classic().frame.unwrap();
-    assert!(
-        !frame_shapes(&app).iter().any(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.stroke == stroke && card.contains_rect(rect.rect))),
-        "no folder frames at a level"
-    );
+    assert!(style.frame.is_none(), "no folder frames");
     // The card of the design tokens, with its border.
     assert!(frame_shapes(&app).iter().any(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.rect == card && rect.fill == style.card)));
     assert!(frame_shapes(&app).iter().any(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.rect == card && rect.stroke == style.card_stroke)));
@@ -232,7 +190,10 @@ fn the_welcome_screen_offers_recent_folders_and_the_docs_buttons() {
     let mut app = app();
     app.app_state_mut().settings.recent_folders = vec![fx.root.clone()];
     app.run();
-    assert!(app.query_all_by_label("Local Server").count() >= 2, "rail icon and card");
+    assert!(
+        app.query_all_by_label("Local Server").count() >= 2,
+        "rail icon and card"
+    );
     app.get_by_label("Repository");
     app.get_by_label(&fx.name); // the recent folder link
     app.get_by_label("Command Palette").click();
@@ -266,7 +227,10 @@ fn settings_groups_reset_and_the_controls_bar_hides_the_tools() {
     app.app_state_mut().settings.node_width = 1500.0;
     app.app_state_mut().settings.show_controls_bar = false;
     app.run();
-    assert!(app.query_by_label("Select tool").is_none(), "Controls Bar off hides the tools");
+    assert!(
+        app.query_by_label("Select tool").is_none(),
+        "Controls Bar off hides the tools"
+    );
 
     app.get_by_label("Reset all").click();
     app.run();
@@ -328,11 +292,20 @@ fn dropping_a_tree_row_on_the_canvas_opens_it() {
     let path = fx.path("src/util.rs");
     egui::DragAndDrop::set_payload(&app.ctx, TreeDrag(path.clone()));
     // Release over the canvas.
-    app.input_mut().events.push(egui::Event::PointerMoved(CANVAS_SPOT));
+    app.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(CANVAS_SPOT));
     app.step();
     click_at(&mut app, CANVAS_SPOT, Modifiers::NONE);
     app.run();
-    assert!(app.app_state().node_store.file_nodes.values().any(|n| n.path == path), "the dropped file is open");
+    assert!(
+        app.app_state()
+            .node_store
+            .file_nodes
+            .values()
+            .any(|n| n.path == path),
+        "the dropped file is open"
+    );
 }
 
 fn settle(app: &mut App) {
@@ -368,8 +341,18 @@ fn undo_and_redo_restore_files_and_positions_and_never_fire_while_typing() {
             break;
         }
     }
-    let paths: Vec<_> = app.app_state().node_store.file_nodes.values().map(|n| n.path.clone()).collect();
-    assert_eq!(paths, vec![fx.path("src/main.rs")], "undo closes the last opened file");
+    let paths: Vec<_> = app
+        .app_state()
+        .node_store
+        .file_nodes
+        .values()
+        .map(|n| n.path.clone())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![fx.path("src/main.rs")],
+        "undo closes the last opened file"
+    );
 
     for _ in 0..4 {
         app.press_key_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
@@ -378,16 +361,38 @@ fn undo_and_redo_restore_files_and_positions_and_never_fire_while_typing() {
             break;
         }
     }
-    assert_eq!(app.app_state().node_store.file_nodes.len(), 2, "redo opens it again");
+    assert_eq!(
+        app.app_state().node_store.file_nodes.len(),
+        2,
+        "redo opens it again"
+    );
 
     // Moving a node is one step too.
-    let moved = app.app_state().node_store.file_nodes.values().find(|n| n.path == fx.path("src/main.rs")).unwrap().id;
+    let moved = app
+        .app_state()
+        .node_store
+        .file_nodes
+        .values()
+        .find(|n| n.path == fx.path("src/main.rs"))
+        .unwrap()
+        .id;
     let before = app.node_position(moved);
-    app.app_state_mut().node_store.get_file_mut(moved).unwrap().position += egui::vec2(300.0, 200.0);
+    app.app_state_mut()
+        .node_store
+        .get_file_mut(moved)
+        .unwrap()
+        .position += egui::vec2(300.0, 200.0);
     settle(&mut app);
     app.press_key_modifiers(Modifiers::COMMAND, Key::Z);
     settle(&mut app);
-    let again = app.app_state().node_store.file_nodes.values().find(|n| n.path == fx.path("src/main.rs")).unwrap().id;
+    let again = app
+        .app_state()
+        .node_store
+        .file_nodes
+        .values()
+        .find(|n| n.path == fx.path("src/main.rs"))
+        .unwrap()
+        .id;
     assert_eq!(app.node_position(again), before, "undo puts the node back");
     let _ = (main, util);
 
@@ -412,9 +417,16 @@ fn go_to_ui_pulses_the_exact_control_when_it_is_drawn() {
     app.step();
     let s = app.app_state();
     assert_eq!(s.left_panel, Some(spatialcoding::state::LeftPanel::Changes));
-    let control = s.anchor_rects.get("changes:layout").copied().expect("the layout switch registered its rectangle");
+    let control = s
+        .anchor_rects
+        .get("changes:layout")
+        .copied()
+        .expect("the layout switch registered its rectangle");
     let panel = s.panel_rect_left.expect("the panel is open");
-    assert!(panel.contains_rect(control) && control.height() < panel.height() / 2.0, "a control, not the whole panel");
+    assert!(
+        panel.contains_rect(control) && control.height() < panel.height() / 2.0,
+        "a control, not the whole panel"
+    );
     assert_eq!(s.ui_highlight.map(|(id, _)| id), Some("changes:layout"));
 
     // Settings points at the rail's own Settings button.
@@ -434,22 +446,42 @@ fn the_minimap_corner_resizes_it() {
     app.app_state_mut().right_panel = None;
     app.run();
     let canvas = app.app_state().canvas_rect;
-    // The Classic card is 240x160 in the bottom-right corner; grab its top-left corner.
-    let corner = Pos2::new(canvas.max.x - 240.0 - 6.0 + 4.0, canvas.max.y - 160.0 - 6.0 + 4.0);
+    let corner = Pos2::new(
+        canvas.max.x - 200.0 - 6.0 + 4.0,
+        canvas.max.y - 150.0 - 6.0 + 4.0,
+    );
     let view = app.app_state().viewport.visible_world_rect(canvas).center();
     drag(&mut app, corner, corner - Vec2::new(60.0, 40.0));
-    assert_eq!(app.app_state().viewport.visible_world_rect(canvas).center(), view, "the drag resized, it did not pan");
+    assert_eq!(
+        app.app_state().viewport.visible_world_rect(canvas).center(),
+        view,
+        "the drag resized, it did not pan"
+    );
     // Dragging up and left grew it: the next corner is further out.
-    let bigger = Pos2::new(canvas.max.x - 300.0 - 6.0 + 4.0, canvas.max.y - 200.0 - 6.0 + 4.0);
+    let bigger = Pos2::new(
+        canvas.max.x - 260.0 - 6.0 + 4.0,
+        canvas.max.y - 190.0 - 6.0 + 4.0,
+    );
     drag(&mut app, bigger, bigger - Vec2::new(10.0, 10.0));
-    assert_eq!(app.app_state().viewport.visible_world_rect(canvas).center(), view, "the card is now 300x200 or more");
+    assert_eq!(
+        app.app_state().viewport.visible_world_rect(canvas).center(),
+        view,
+        "the card is now 300x200 or more"
+    );
     let (card, _) = app.state().minimap_geometry().expect("a minimap");
-    assert!(card.width() >= 300.0 && card.height() >= 200.0, "{card:?}");
+    assert!(card.width() >= 260.0 && card.height() >= 190.0, "{card:?}");
     // A size the user chose is kept when the mode changes.
-    spatialcoding::workspace::set_detail_level(app.app_state_mut(), spatialcoding::canvas::semantic::CanvasMode::Code, None);
+    spatialcoding::workspace::set_detail_level(
+        app.app_state_mut(),
+        spatialcoding::canvas::semantic::CanvasMode::Code,
+        None,
+    );
     app.settle_relations();
     app.run();
-    assert_eq!(app.state().minimap_geometry().expect("a minimap").0.size(), card.size());
+    assert_eq!(
+        app.state().minimap_geometry().expect("a minimap").0.size(),
+        card.size()
+    );
 }
 
 #[test]
@@ -459,7 +491,10 @@ fn the_feedback_dialog_builds_a_redacted_report() {
     app.get_by_label("Send feedback").click();
     app.run();
     app.get_by_label("What happened, or what would you like to see?");
-    assert!(app.get_by_label("Copy report").is_disabled(), "nothing to send yet");
+    assert!(
+        app.get_by_label("Copy report").is_disabled(),
+        "nothing to send yet"
+    );
 
     app.get_by_label("Include a diagnostic log").click();
     app.run();
@@ -469,7 +504,10 @@ fn the_feedback_dialog_builds_a_redacted_report() {
     let report = spatialcoding::ui::feedback::report(app.app_state(), &draft);
     let root = fx.root.display().to_string();
     assert!(report.contains("SpatialCoding "), "{report}");
-    assert!(!report.contains(&root), "the repository path is redacted: {report}");
+    assert!(
+        !report.contains(&root),
+        "the repository path is redacted: {report}"
+    );
     assert!(report.contains("<repo>"));
 
     app.get_by_label("Close").click();

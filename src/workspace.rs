@@ -406,7 +406,8 @@ pub fn restore_session(state: &mut AppState) -> usize {
     let Some(session) = state.pins.session().cloned() else { return 0 };
     let paths: Vec<PathBuf> = session.open.iter().filter_map(|relative| state.pins.absolute(relative)).collect();
     let opened = open_files(state, &paths).len();
-    if let Some(level) = crate::canvas::semantic::CanvasMode::from_name(&session.level) {
+    if let Some(level) = crate::canvas::semantic::CanvasMode::from_name(&session.level)
+        .or_else(|| session.level.eq_ignore_ascii_case("classic").then_some(CanvasMode::Code)) {
         state.settings.canvas_mode = level;
     }
     if session.zoom.is_finite() && session.zoom > 0.0 && session.offset.iter().all(|v| v.is_finite()) {
@@ -576,7 +577,7 @@ pub fn refresh_relations_in_background(state: &mut AppState, repaint: Option<egu
 /// Chooses the semantic detail level and shows it at the level's preset zoom.
 /// What the user is looking at stays where it is on screen: the point under
 /// `pointer` when given, else the selected symbol or file when it is in view,
-/// else the center of the canvas. `Classic` only turns the levels off.
+/// else the center of the canvas.
 ///
 /// The canvas does it next frame, where the cards are known: the selected
 /// card stays where it is rather than the middle of its file. A level that
@@ -586,9 +587,6 @@ pub fn refresh_relations_in_background(state: &mut AppState, repaint: Option<egu
 pub fn set_detail_level(state: &mut AppState, level: CanvasMode, pointer: Option<egui::Pos2>) {
     let from = state.settings.canvas_mode;
     state.settings.canvas_mode = level;
-    if from.shape() == level.shape() && level.preset_zoom().is_none() {
-        return;
-    }
     let rect = if state.canvas_rect.is_positive() {
         state.canvas_rect
     } else {
@@ -657,15 +655,9 @@ pub fn center_on_world_point(state: &mut AppState, world: egui::Pos2) {
     }
 }
 
-/// One level up or down from the current one. From `Classic` the levels are
-/// turned on at the level the zoom is at, so nothing jumps.
+/// One level up or down from the current one.
 pub fn step_detail_level(state: &mut AppState, more: bool) {
     let current = state.canvas_mode();
-    if current == CanvasMode::Classic {
-        let level = CanvasMode::for_zoom(state.viewport.zoom);
-        state.settings.canvas_mode = level;
-        return;
-    }
     let next = if more { current.more_detail() } else { current.less_detail() };
     if let Some(next) = next {
         set_detail_level(state, next, None);
@@ -974,6 +966,24 @@ fn apply_dependency_edges(state: &mut AppState) {
 mod tests {
     use super::*;
     use crate::nodes::file_node::{line_height, CODE_PADDING, HEADER_HEIGHT};
+
+    #[test]
+    fn a_saved_classic_session_restores_as_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = state_in(dir.path());
+        state.pins = crate::layout::pins::PinStore::for_root(dir.path(), None);
+        state.pins.set_session(Some(crate::layout::pins::Session {
+            open: Vec::new(),
+            offset: [12.0, 30.0],
+            zoom: 0.6,
+            level: "classic".into(),
+        }));
+        state.settings.canvas_mode = CanvasMode::Package;
+
+        assert_eq!(restore_session(&mut state), 0);
+        assert_eq!(state.canvas_mode(), CanvasMode::Code);
+        assert_eq!(state.viewport.zoom, 0.6);
+    }
 
     #[test]
     fn git_refresh_rejects_oversized_canvas_before_spawning_or_rebuilding() {

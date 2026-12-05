@@ -39,7 +39,7 @@ pub struct Session {
     /// The camera: its offset and its zoom.
     pub offset: [f32; 2],
     pub zoom: f32,
-    /// The detail level, by its name (`classic`, `module`, …).
+    /// The detail level by its name. Old sessions may contain `classic`.
     pub level: String,
 }
 

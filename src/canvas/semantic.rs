@@ -21,25 +21,20 @@ use crate::ui::tokens::{LevelGeometry, MIN_SCOPE_WIDTH};
 use crate::nodes::file_node::{FileNode, Shape};
 use crate::nodes::selection::SelectedSymbol;
 
-/// How the canvas presents the code. `Classic` is the plain canvas; the other
-/// four are the semantic detail levels. The level is chosen on its own (the
+/// How the canvas presents the code. The level is chosen on its own (the
 /// toolbar, `G` and `Shift+G`, the command) and does not follow the camera
 /// zoom: zooming changes how big things are, not what is drawn.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CanvasMode {
-    #[default]
-    Classic,
     Architecture,
     Package,
     Module,
+    #[default]
+    #[serde(alias = "Classic", alias = "classic")]
     Code,
 }
 
 impl CanvasMode {
-    const PACKAGE_MIN: f32 = 0.10;
-    const MODULE_MIN: f32 = 0.28;
-    const CODE_MIN: f32 = 0.75;
-
     pub const LEVELS: [(Self, &str); 4] = [
         (Self::Architecture, "Architecture"),
         (Self::Package, "Package"),
@@ -57,24 +52,9 @@ impl CanvasMode {
         if matches!(self, Self::Module | Self::Code) { Shape::Cards } else { Shape::Source }
     }
 
-    /// The level whose preset zoom is nearest to `zoom`: where to start when
-    /// the semantic levels are turned on, so nothing jumps. Never `Classic`.
-    pub fn for_zoom(zoom: f32) -> Self {
-        if zoom >= Self::CODE_MIN {
-            Self::Code
-        } else if zoom >= Self::MODULE_MIN {
-            Self::Module
-        } else if zoom >= Self::PACKAGE_MIN {
-            Self::Package
-        } else {
-            Self::Architecture
-        }
-    }
-
     /// The zoom a level is shown at when it is chosen.
     pub fn preset_zoom(self) -> Option<f32> {
         Some(match self {
-            Self::Classic => return None,
             Self::Architecture => 0.08,
             Self::Package => 0.20,
             Self::Module => 0.65,
@@ -82,7 +62,7 @@ impl CanvasMode {
         })
     }
 
-    /// The next level with more detail; `None` at `Code` and at `Classic`.
+    /// The next level with more detail; `None` at `Code`.
     pub fn more_detail(self) -> Option<Self> {
         match self {
             Self::Architecture => Some(Self::Package),
@@ -92,7 +72,7 @@ impl CanvasMode {
         }
     }
 
-    /// The next level with less detail; `None` at `Architecture` and at `Classic`.
+    /// The next level with less detail; `None` at `Architecture`.
     pub fn less_detail(self) -> Option<Self> {
         match self {
             Self::Package => Some(Self::Architecture),
@@ -105,7 +85,6 @@ impl CanvasMode {
     /// The name a command or a query uses for the level.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Classic => "classic",
             Self::Architecture => "architecture",
             Self::Package => "package",
             Self::Module => "module",
@@ -114,7 +93,7 @@ impl CanvasMode {
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Classic, Self::Architecture, Self::Package, Self::Module, Self::Code]
+        [Self::Architecture, Self::Package, Self::Module, Self::Code]
             .into_iter()
             .find(|level| level.name().eq_ignore_ascii_case(name))
     }
@@ -1601,21 +1580,10 @@ mod tests {
     }
 
     #[test]
-    fn levels_start_where_the_zoom_is_and_step_one_at_a_time() {
+    fn levels_step_one_at_a_time() {
         use CanvasMode::*;
-        for (zoom, level) in [
-            (0.099, Architecture),
-            (0.10, Package),
-            (0.279, Package),
-            (0.28, Module),
-            (0.749, Module),
-            (0.75, Code),
-            (1.0, Code),
-        ] {
-            assert_eq!(CanvasMode::for_zoom(zoom), level);
-        }
         for (level, _) in CanvasMode::LEVELS {
-            assert_eq!(CanvasMode::for_zoom(level.preset_zoom().unwrap()), level);
+            assert!(level.preset_zoom().is_some());
         }
         assert_eq!(Architecture.more_detail(), Some(Package));
         assert_eq!(Package.more_detail(), Some(Module));
@@ -1623,16 +1591,22 @@ mod tests {
         assert_eq!(Code.more_detail(), None);
         assert_eq!(Code.less_detail(), Some(Module));
         assert_eq!(Architecture.less_detail(), None);
-        assert_eq!((Classic.more_detail(), Classic.less_detail()), (None, None));
     }
 
     #[test]
     fn a_level_is_named_for_commands_and_queries() {
-        for level in [CanvasMode::Classic, CanvasMode::Architecture, CanvasMode::Package, CanvasMode::Module, CanvasMode::Code] {
+        for level in [CanvasMode::Architecture, CanvasMode::Package, CanvasMode::Module, CanvasMode::Code] {
             assert_eq!(CanvasMode::from_name(level.name()), Some(level));
         }
         assert_eq!(CanvasMode::from_name("MODULE"), Some(CanvasMode::Module));
+        assert_eq!(CanvasMode::from_name("classic"), None, "legacy sessions are migrated, but commands cannot select Classic");
         assert_eq!(CanvasMode::from_name("zoomed"), None);
+    }
+
+    #[test]
+    fn legacy_classic_settings_load_as_code() {
+        assert_eq!(serde_json::from_str::<CanvasMode>("\"Classic\"").unwrap(), CanvasMode::Code);
+        assert_eq!(serde_json::to_string(&CanvasMode::Code).unwrap(), "\"Code\"");
     }
 
     #[test]

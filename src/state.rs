@@ -41,7 +41,10 @@ pub enum RightPanel {
 }
 
 /// A file list and the index built from it (see `AppState::workspace_index_cache`).
-pub type IndexedFiles = (std::rc::Rc<Vec<PathBuf>>, std::sync::Arc<crate::analysis::dependencies::WorkspaceIndex>);
+pub type IndexedFiles = (
+    std::rc::Rc<Vec<PathBuf>>,
+    std::sync::Arc<crate::analysis::dependencies::WorkspaceIndex>,
+);
 
 /// The block the pointer rests on, with the card it is drawn in (screen).
 #[derive(Debug, Clone)]
@@ -513,7 +516,7 @@ impl Default for AppSettings {
 }
 
 impl AppState {
-    /// The semantic level the canvas is drawn at (`Classic`: none). It is a
+    /// The detail level the canvas is drawn at. It is a
     /// choice of its own: the zoom does not change it.
     pub fn canvas_mode(&self) -> crate::canvas::semantic::CanvasMode {
         self.settings.canvas_mode
@@ -524,12 +527,20 @@ impl AppState {
     /// when the tray reaches those columns. A maximized tray covers
     /// everything, so nothing is cut for it.
     pub fn above_tray(&self, canvas: egui::Rect, left: f32, right: f32) -> egui::Rect {
-        let Some(tray) = self.trace_rect else { return canvas };
-        let maximized = self.trace.as_ref().is_some_and(|trace| trace.tray == crate::trace::TrayMode::Maximized);
+        let Some(tray) = self.trace_rect else {
+            return canvas;
+        };
+        let maximized = self
+            .trace
+            .as_ref()
+            .is_some_and(|trace| trace.tray == crate::trace::TrayMode::Maximized);
         if maximized || tray.right() <= left || tray.left() >= right || tray.top() <= canvas.top() {
             return canvas;
         }
-        egui::Rect::from_min_max(canvas.min, egui::pos2(canvas.right(), canvas.bottom().min(tray.top())))
+        egui::Rect::from_min_max(
+            canvas.min,
+            egui::pos2(canvas.right(), canvas.bottom().min(tray.top())),
+        )
     }
 
     /// Whether `at` is under the floating trace tray: the canvas does not
@@ -544,7 +555,11 @@ impl AppState {
         if self.left_panel != Some(LeftPanel::Search) {
             return Default::default();
         }
-        self.search.content_hits().iter().map(|hit| hit.path.clone()).collect()
+        self.search
+            .content_hits()
+            .iter()
+            .map(|hit| hit.path.clone())
+            .collect()
     }
 
     /// What the canvas looks like in the current mode. The chrome reads

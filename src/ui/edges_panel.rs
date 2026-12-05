@@ -10,7 +10,7 @@ use crate::analysis::dependencies::indexer::ServerProgress;
 use crate::analysis::dependencies::local::{ImportIssueReason, ImportIssues};
 use crate::analysis::lsp::manager::ServerStatus;
 use crate::edges::edge_store::EdgeVisibility;
-use crate::edges::style::{EdgeStyle, GradientGapMode, OpacityMode, RelationshipType};
+use crate::edges::style::RelationshipType;
 use crate::state::AppState;
 use crate::ui::panel::{section, segmented, slider_row, switch, Section};
 
@@ -59,106 +59,9 @@ pub fn draw_edges_panel(ui: &mut egui::Ui, state: &mut AppState) {
         if !state.edge_style.show_all {
             visibility_filters(ui, state, comparison_ready);
         }
-        ui.separator();
-        switch(ui, &mut state.edge_style.highlight_reverse_layout, "Highlight Backwards Edges")
-            .on_hover_text(
-                "Draw in red the edges whose importer ends to the right of where the exported file starts.",
-            );
     });
 
     import_diagnostics(ui, state.deps.import_issues());
-
-    section(ui, "Style", |ui| {
-        let style = &mut state.edge_style;
-        ui.label("Style");
-        segmented(
-            ui,
-            &mut style.style,
-            &[
-                (EdgeStyle::Bezier, "Bezier"),
-                (EdgeStyle::Step, "Step"),
-                (EdgeStyle::Line, "Line"),
-                (EdgeStyle::Pcb, "PCB"),
-            ],
-        );
-        slider_row(
-            ui,
-            "Curvature",
-            &mut style.bezier_curvature,
-            0.0..=2.0,
-            |v| format!("{v:.2}"),
-        )
-        .on_hover_text("Bezier handle length as a multiple of the horizontal distance.");
-        slider_row(
-            ui,
-            "Lightness",
-            &mut style.base_lightness,
-            0.0..=200.0,
-            |v| format!("{v:.0}%"),
-        );
-        ui.label("Opacity");
-        segmented(
-            ui,
-            &mut style.opacity_mode,
-            &[(OpacityMode::Full, "Full"), (OpacityMode::Depth, "Depth")],
-        );
-        ui.add_space(4.0);
-        switch(ui, &mut style.show_connection_markers, "Connection Markers");
-        switch(ui, &mut style.show_arrow_heads, "Arrow Heads");
-        ui.add_enabled_ui(style.show_arrow_heads, |ui| {
-            ui.checkbox(&mut style.only_selected, "Only selected")
-                .on_hover_text("Arrow heads only on the edges of the selection");
-        });
-        switch(ui, &mut style.scale_arrow_heads, "Scale Arrow Heads")
-            .on_hover_text("Arrow heads shrink with the zoom, down to Min Size.");
-        ui.add_enabled_ui(style.scale_arrow_heads, |ui| {
-            slider_row(ui, "Min Size", &mut style.min_size_pct, 0.3..=1.0, percent);
-        });
-    });
-
-    // The legend's switch and the body need the style at once: switch a copy.
-    let mut use_gradient = state.edge_style.use_gradient;
-    let gradient_was_on = use_gradient;
-    Section::new("Gradient")
-        .switch("Edge gradient", &mut use_gradient)
-        .show(ui, |ui| {
-            let style = &mut state.edge_style;
-            ui.add_enabled_ui(gradient_was_on, |ui| {
-                ui.label("Gradient Gap");
-                segmented(
-                    ui,
-                    &mut style.gradient_gap_mode,
-                    &[
-                        (GradientGapMode::Percent, "%"),
-                        (GradientGapMode::Fixed, "Fixed"),
-                    ],
-                );
-                ui.add_enabled_ui(style.gradient_gap_mode == GradientGapMode::Percent, |ui| {
-                    slider_row(ui, "Gap %", &mut style.gradient_gap_pct, 0.0..=1.0, percent);
-                });
-                ui.add_enabled_ui(style.gradient_gap_mode == GradientGapMode::Fixed, |ui| {
-                    slider_row(
-                        ui,
-                        "Visible px",
-                        &mut style.gradient_fixed_visible_px,
-                        0.0..=5000.0,
-                        |v| format!("{v:.0}"),
-                    )
-                    .on_hover_text("World px that stay visible at each end of the edge.");
-                });
-                slider_row(
-                    ui,
-                    "Min Dist",
-                    &mut style.gradient_min_dist,
-                    0.0..=100_000.0,
-                    |v| format!("{v:.0}"),
-                )
-                .on_hover_text(
-                    "Edges shorter than this many world px draw solid, without the gap.",
-                );
-            });
-        });
-    state.edge_style.use_gradient = use_gradient;
 
     section(ui, "Diff", |ui| {
         let baseline_label = ui.label("Git baseline");
@@ -420,10 +323,6 @@ fn visibility_filters(ui: &mut egui::Ui, state: &mut AppState, comparison_ready:
     }
 }
 
-fn percent(v: f64) -> String {
-    format!("{:.0}%", v * 100.0)
-}
-
 /// "Show … edges" switch with a "Highlight" checkbox and its color on the
 /// right, as v2's Barrel and Re-export rows. The checkbox's accessible name
 /// says what it highlights.
@@ -495,9 +394,25 @@ mod tests {
     #[test]
     fn a_held_server_says_its_edges_come_when_it_is_done() {
         let name = ServerId::Rust.name();
-        let held = ServerProgress { held: true, ..progress(1, Some(ServerStatus::Indexing), None) };
-        assert_eq!(progress_line(&held), (format!("{name}: indexing\u{2026} 1/3 files \u{b7} edges when done"), false));
-        let failed = ServerProgress { held: true, ..progress(0, None, Some("not found")) };
-        assert_eq!(progress_line(&failed), (format!("{name}: not found"), true), "an error says only the error");
+        let held = ServerProgress {
+            held: true,
+            ..progress(1, Some(ServerStatus::Indexing), None)
+        };
+        assert_eq!(
+            progress_line(&held),
+            (
+                format!("{name}: indexing\u{2026} 1/3 files \u{b7} edges when done"),
+                false
+            )
+        );
+        let failed = ServerProgress {
+            held: true,
+            ..progress(0, None, Some("not found"))
+        };
+        assert_eq!(
+            progress_line(&failed),
+            (format!("{name}: not found"), true),
+            "an error says only the error"
+        );
     }
 }

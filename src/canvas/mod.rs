@@ -1,5 +1,4 @@
 pub mod card_style;
-pub mod classic;
 pub mod ghosts;
 pub mod look;
 pub mod minimap;

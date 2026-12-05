@@ -196,7 +196,10 @@ fn open_and_zoom_sweep_with_the_whole_repository() {
         let dir = state.loaded_dir.clone().unwrap();
         let start = Instant::now();
         let tree = spatialcoding::fs::loader::load_directory_filtered(
-            &dir, &dir, state.settings.show_dot_folders, &state.ignore_set(),
+            &dir,
+            &dir,
+            state.settings.show_dot_folders,
+            &state.ignore_set(),
         )
         .unwrap();
         println!("  load_directory_filtered:   {:.1} ms", ms(start));
@@ -214,7 +217,11 @@ fn open_and_zoom_sweep_with_the_whole_repository() {
         for path in &paths {
             let _ = spatialcoding::fs::loader::read_file_content(path);
         }
-        println!("  read {} files:           {:.1} ms", paths.len(), ms(start));
+        println!(
+            "  read {} files:           {:.1} ms",
+            paths.len(),
+            ms(start)
+        );
     }
     let start = Instant::now();
     let opened = spatialcoding::workspace::open_all_files(harness.app_state_mut()).len();
@@ -276,14 +283,25 @@ fn open_and_zoom_sweep_with_the_whole_repository() {
         harness.step();
         let took = frame.elapsed();
         if took > Duration::from_millis(30) {
-            println!("  slow frame {:.1} ms at zoom {zoom:.3}", took.as_secs_f64() * 1000.0);
+            println!(
+                "  slow frame {:.1} ms at zoom {zoom:.3}",
+                took.as_secs_f64() * 1000.0
+            );
         }
-        if zoom >= 0.3 { text.push(took) } else { bars.push(took) }
+        if zoom >= 0.3 {
+            text.push(took)
+        } else {
+            bars.push(took)
+        }
     }
     report_frames("zoom sweep, text (L1)", text);
     report_frames("zoom sweep, bars (L2)", bars);
     // The same levels with the zoom held still.
-    for (label, zoom) in [("still, text (zoom 0.6)", 0.6), ("still, text (zoom 0.35)", 0.35), ("still, bars (zoom 0.2)", 0.2)] {
+    for (label, zoom) in [
+        ("still, text (zoom 0.6)", 0.6),
+        ("still, text (zoom 0.35)", 0.35),
+        ("still, bars (zoom 0.2)", 0.2),
+    ] {
         set_zoom(&mut harness, zoom);
         harness.step();
         let samples = (0..60)
@@ -378,7 +396,8 @@ fn measure_indexing(real: bool) {
     // Every answer is applied as it comes: that is what is measured.
     harness.app_state_mut().settings.lsp.wait_for_indexing = false;
     // A semantic level, where the relations between constructs are kept up.
-    harness.app_state_mut().settings.canvas_mode = spatialcoding::canvas::semantic::CanvasMode::Module;
+    harness.app_state_mut().settings.canvas_mode =
+        spatialcoding::canvas::semantic::CanvasMode::Module;
     harness.state_mut().open_folder(root);
     harness.run();
     {
@@ -423,9 +442,22 @@ fn measure_indexing(real: bool) {
     spatialcoding::probe::enable(false);
     report_frames("indexing", frames);
     let ms = |time: Duration| time.as_secs_f64() * 1000.0;
-    for name in ["sync_card_rows", "relations", "reach", "trace view", "apply_dependency_edges", "deps: open files", "deps: links", "deps: edge store"] {
+    for name in [
+        "sync_card_rows",
+        "relations",
+        "reach",
+        "trace view",
+        "apply_dependency_edges",
+        "deps: open files",
+        "deps: links",
+        "deps: edge store",
+    ] {
         if let Some((_, total, runs, worst)) = parts.iter().find(|part| part.0 == name) {
-            println!("  {name:<16} total {:8.2} ms over {runs} frames, worst frame {:7.2} ms", ms(*total), ms(*worst));
+            println!(
+                "  {name:<16} total {:8.2} ms over {runs} frames, worst frame {:7.2} ms",
+                ms(*total),
+                ms(*worst)
+            );
         }
     }
     let state = harness.app_state();
@@ -506,7 +538,10 @@ fn semantic_levels_with_the_whole_repository() {
         let spot = crate::common::CANVAS_SPOT;
         state.viewport.zoom_to(0.6, spot);
         let zoom = state.viewport.zoom;
-        state.viewport.offset = egui::vec2(spot.x / zoom - middle.center().x, spot.y / zoom - middle.center().y);
+        state.viewport.offset = egui::vec2(
+            spot.x / zoom - middle.center().x,
+            spot.y / zoom - middle.center().y,
+        );
     }
     println!("{opened} files open");
     // The relations between constructs: reading every file's constructs and
@@ -528,19 +563,23 @@ fn semantic_levels_with_the_whole_repository() {
         );
     }
     for level in [
-        CanvasMode::Classic,
         CanvasMode::Architecture,
         CanvasMode::Package,
         CanvasMode::Module,
         CanvasMode::Code,
     ] {
-        spatialcoding::workspace::set_detail_level(harness.app_state_mut(), level, Some(crate::common::CANVAS_SPOT));
-        if level == CanvasMode::Classic {
-            harness.app_state_mut().viewport.zoom_to(0.3, crate::common::CANVAS_SPOT);
-        }
+        spatialcoding::workspace::set_detail_level(
+            harness.app_state_mut(),
+            level,
+            Some(crate::common::CANVAS_SPOT),
+        );
         let start = Instant::now();
         harness.step();
-        println!("{}: first frame {:.1} ms", level.name(), start.elapsed().as_secs_f64() * 1000.0);
+        println!(
+            "{}: first frame {:.1} ms",
+            level.name(),
+            start.elapsed().as_secs_f64() * 1000.0
+        );
         for _ in 0..5 {
             harness.step();
         }
@@ -564,11 +603,12 @@ fn semantic_levels_with_the_whole_repository() {
 #[test]
 #[ignore = "timing measurement; run with --release --ignored --nocapture"]
 fn trace_tray_with_the_whole_repository() {
-    use spatialcoding::trace::{Direction, actions};
+    use spatialcoding::trace::{actions, Direction};
 
     let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     let mut harness = app();
-    let no_server: Launcher = std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
+    let no_server: Launcher =
+        std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
     harness.app_state_mut().lsp.manager.set_launcher(no_server);
     harness.state_mut().open_folder(root.clone());
     harness.run();
@@ -584,7 +624,10 @@ fn trace_tray_with_the_whole_repository() {
         let spot = crate::common::CANVAS_SPOT;
         state.viewport.zoom_to(0.6, spot);
         let zoom = state.viewport.zoom;
-        state.viewport.offset = egui::vec2(spot.x / zoom - middle.center().x, spot.y / zoom - middle.center().y);
+        state.viewport.offset = egui::vec2(
+            spot.x / zoom - middle.center().x,
+            spot.y / zoom - middle.center().y,
+        );
     }
     println!("{opened} files open");
     // The relations are built once, as they are when any level is on.
@@ -606,15 +649,36 @@ fn trace_tray_with_the_whole_repository() {
     };
     frames(&mut harness, "no tray");
 
-    for (label, key) in [("a file", "src/app.rs"), ("a directory", "src/ui"), ("the whole project", ".")] {
+    for (label, key) in [
+        ("a file", "src/app.rs"),
+        ("a directory", "src/ui"),
+        ("the whole project", "."),
+    ] {
         let start = Instant::now();
-        actions::open(harness.app_state_mut(), spatialcoding::model::ConstructKey::new(key), Direction::Callers);
+        actions::open(
+            harness.app_state_mut(),
+            spatialcoding::model::ConstructKey::new(key),
+            Direction::Callers,
+        );
         harness.step();
-        println!("tray on {label} ({key}): first frame {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+        println!(
+            "tray on {label} ({key}): first frame {:.1} ms",
+            start.elapsed().as_secs_f64() * 1000.0
+        );
         frames(&mut harness, &format!("tray on {label}, callers"));
-        spatialcoding::commands::run(harness.app_state_mut(), "trace:dependencies", &serde_json::Value::Null).unwrap();
+        spatialcoding::commands::run(
+            harness.app_state_mut(),
+            "trace:dependencies",
+            &serde_json::Value::Null,
+        )
+        .unwrap();
         frames(&mut harness, &format!("tray on {label}, dependencies"));
-        spatialcoding::commands::run(harness.app_state_mut(), "trace:nextRow", &serde_json::Value::Null).unwrap();
+        spatialcoding::commands::run(
+            harness.app_state_mut(),
+            "trace:nextRow",
+            &serde_json::Value::Null,
+        )
+        .unwrap();
         frames(&mut harness, &format!("tray on {label}, a row picked"));
     }
 }
@@ -630,15 +694,19 @@ fn trace_tray_with_the_whole_repository() {
 #[test]
 #[ignore = "timing measurement; run with --release --ignored --nocapture"]
 fn trace_reach_with_one_file_open() {
-    use spatialcoding::trace::{Direction, actions};
+    use spatialcoding::trace::{actions, Direction};
 
     let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     let mut harness = app();
-    let no_server: Launcher = std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
+    let no_server: Launcher =
+        std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
     harness.app_state_mut().lsp.manager.set_launcher(no_server);
     harness.state_mut().open_folder(root.clone());
     harness.run();
-    let node = spatialcoding::workspace::open_file(harness.app_state_mut(), &root.join("src/trace/mod.rs"));
+    let node = spatialcoding::workspace::open_file(
+        harness.app_state_mut(),
+        &root.join("src/trace/mod.rs"),
+    );
     harness.step();
     harness.step();
     let frame = |harness: &mut crate::common::App, label: &str| {
@@ -654,13 +722,31 @@ fn trace_reach_with_one_file_open() {
             state.reach.reading().map_or(0, |reading| reading.relations.len()),
         );
     };
-    actions::open(harness.app_state_mut(), spatialcoding::model::ConstructKey::new("src/trace/mod.rs"), Direction::Callers);
+    actions::open(
+        harness.app_state_mut(),
+        spatialcoding::model::ConstructKey::new("src/trace/mod.rs"),
+        Direction::Callers,
+    );
     frame(&mut harness, "first reading");
     frame(&mut harness, "nothing changed");
-    let text = format!("{}\n// a key\n", harness.app_state().node_store.get_file(node).unwrap().content);
-    harness.app_state_mut().node_store.replace_content(node, text);
+    let text = format!(
+        "{}\n// a key\n",
+        harness
+            .app_state()
+            .node_store
+            .get_file(node)
+            .unwrap()
+            .content
+    );
+    harness
+        .app_state_mut()
+        .node_store
+        .replace_content(node, text);
     frame(&mut harness, "after a key in the open file");
-    let one = spatialcoding::fs::watcher::WatchBatch { modified: vec![root.join("src/app.rs")], ..Default::default() };
+    let one = spatialcoding::fs::watcher::WatchBatch {
+        modified: vec![root.join("src/app.rs")],
+        ..Default::default()
+    };
     harness.app_state_mut().reach.disk_changed_at(&one);
     frame(&mut harness, "after a change of one closed file on disk");
     harness.app_state_mut().reach.disk_changed();
@@ -684,7 +770,7 @@ fn trace_reach_with_one_file_open() {
 #[test]
 #[ignore = "timing measurement; run with --release --ignored --nocapture"]
 fn trace_tray_while_indexing_fake_lsp() {
-    use spatialcoding::trace::{Direction, actions};
+    use spatialcoding::trace::{actions, Direction};
 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -696,20 +782,35 @@ fn trace_tray_while_indexing_fake_lsp() {
     let start = Instant::now();
     // A quarter of the files open: the rest is what the tray reads.
     let paths: Vec<std::path::PathBuf> =
-        spatialcoding::workspace::folder_text_files(harness.app_state()).iter().step_by(4).cloned().collect();
+        spatialcoding::workspace::folder_text_files(harness.app_state())
+            .iter()
+            .step_by(4)
+            .cloned()
+            .collect();
     let opened = spatialcoding::workspace::open_files(harness.app_state_mut(), &paths).len();
-    actions::open(harness.app_state_mut(), spatialcoding::model::ConstructKey::new("src/group_0/file_1.rs"), Direction::Callers);
+    actions::open(
+        harness.app_state_mut(),
+        spatialcoding::model::ConstructKey::new("src/group_0/file_1.rs"),
+        Direction::Callers,
+    );
     let frame_interval = Duration::from_secs_f64(1.0 / 60.0);
     let mut frames = Vec::new();
     let mut settled = 0;
     while settled < 30 {
-        assert!(start.elapsed() < Duration::from_secs(90), "the tray did not settle");
+        assert!(
+            start.elapsed() < Duration::from_secs(90),
+            "the tray did not settle"
+        );
         let frame = Instant::now();
         harness.step();
         let elapsed = frame.elapsed();
         frames.push(elapsed);
         let state = harness.app_state();
-        settled = if state.deps.is_waiting() || actions::is_loading(state) { 0 } else { settled + 1 };
+        settled = if state.deps.is_waiting() || actions::is_loading(state) {
+            0
+        } else {
+            settled + 1
+        };
         std::thread::sleep(frame_interval.saturating_sub(elapsed));
     }
     let state = harness.app_state();
@@ -735,7 +836,8 @@ fn frame_parts_with_the_whole_repository() {
     const SAMPLES: u32 = 60;
     let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     let mut harness = app();
-    let no_server: Launcher = std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
+    let no_server: Launcher =
+        std::sync::Arc::new(|_, _| Err("perf test: no language server".into()));
     harness.app_state_mut().lsp.manager.set_launcher(no_server);
     harness.state_mut().open_folder(root);
     harness.run();
@@ -754,7 +856,11 @@ fn frame_parts_with_the_whole_repository() {
         state.edge_store.all_edges().count(),
         state.canvas_mode().name(),
     );
-    for (label, zoom) in [("overview (L5)", 0.005), ("bars (L3)", 0.06), ("text (L1)", 0.6)] {
+    for (label, zoom) in [
+        ("overview (L5)", 0.005),
+        ("bars (L3)", 0.06),
+        ("text (L1)", 0.6),
+    ] {
         {
             let vp = &mut harness.app_state_mut().viewport;
             vp.zoom = zoom;
@@ -776,7 +882,11 @@ fn frame_parts_with_the_whole_repository() {
         let parts = spatialcoding::probe::take();
         let per_frame = |time: Duration| time.as_secs_f64() * 1000.0 / f64::from(SAMPLES);
         // The parts of the canvas are inside "canvas".
-        let top: f64 = parts.iter().filter(|(name, _, _)| !name.starts_with("canvas: ")).map(|(_, time, _)| per_frame(*time)).sum();
+        let top: f64 = parts
+            .iter()
+            .filter(|(name, _, _)| !name.starts_with("canvas: "))
+            .map(|(_, time, _)| per_frame(*time))
+            .sum();
         println!("{label}: {whole:.2} ms a frame, {top:.2} in the parts below");
         for (name, time, _) in &parts {
             if per_frame(*time) >= 0.01 {
@@ -818,7 +928,10 @@ fn frame_parts_with_the_whole_repository() {
             })
             .collect();
         let _ = start;
-        println!("  without the edges: {count} shapes, tessellated in {:.2} ms (best of 5)", times.iter().copied().fold(f64::INFINITY, f64::min));
+        println!(
+            "  without the edges: {count} shapes, tessellated in {:.2} ms (best of 5)",
+            times.iter().copied().fold(f64::INFINITY, f64::min)
+        );
         harness.app_state_mut().edge_style.show_edges = true;
         harness.step();
     }
@@ -843,19 +956,26 @@ fn file_nodes_panel_with_a_selection() {
     harness.app_state_mut().lsp.manager.set_launcher(no_server);
     harness.state_mut().open_folder(root.clone());
     harness.run();
-    let mut sources: Vec<std::path::PathBuf> = spatialcoding::workspace::folder_text_files(harness.app_state())
-        .iter()
-        .filter(|p| p.starts_with(root.join("src")))
-        .cloned()
-        .collect();
+    let mut sources: Vec<std::path::PathBuf> =
+        spatialcoding::workspace::folder_text_files(harness.app_state())
+            .iter()
+            .filter(|p| p.starts_with(root.join("src")))
+            .cloned()
+            .collect();
     sources.sort();
     let ids = spatialcoding::workspace::open_files(harness.app_state_mut(), &sources);
-    let selected = ids[sources.iter().position(|p| p.ends_with("src/workspace.rs")).unwrap()];
+    let selected = ids[sources
+        .iter()
+        .position(|p| p.ends_with("src/workspace.rs"))
+        .unwrap()];
     harness.app_state_mut().left_panel = None;
     for _ in 0..40 {
         harness.step();
     }
-    println!("{} files open", harness.app_state().node_store.file_nodes.len());
+    println!(
+        "{} files open",
+        harness.app_state().node_store.file_nodes.len()
+    );
     let frames = |harness: &mut crate::common::App| {
         let start = Instant::now();
         for _ in 0..FRAMES {
@@ -864,29 +984,61 @@ fn file_nodes_panel_with_a_selection() {
         start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES)
     };
     harness.app_state_mut().selection.select(selected);
-    println!("{:>34}: {:7.2} ms/frame", "panel closed, one file selected", frames(&mut harness));
+    println!(
+        "{:>34}: {:7.2} ms/frame",
+        "panel closed, one file selected",
+        frames(&mut harness)
+    );
 
     harness.app_state_mut().right_panel = Some(RightPanel::FileNodes);
     let start = Instant::now();
     harness.step();
-    println!("{:>34}: {:7.2} ms", "first frame with the panel", start.elapsed().as_secs_f64() * 1000.0);
+    println!(
+        "{:>34}: {:7.2} ms",
+        "first frame with the panel",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
     // The folder's import links are worked out on a worker meanwhile.
     while spatialcoding::folder_imports::poll(harness.app_state()) {
         std::thread::sleep(Duration::from_millis(1));
     }
-    println!("{:>34}: {:7.2} ms", "folder imports on the worker", start.elapsed().as_secs_f64() * 1000.0);
-    println!("{:>34}: {:7.2} ms/frame", "panel open, one file selected", frames(&mut harness));
+    println!(
+        "{:>34}: {:7.2} ms",
+        "folder imports on the worker",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    println!(
+        "{:>34}: {:7.2} ms/frame",
+        "panel open, one file selected",
+        frames(&mut harness)
+    );
 
     // A Git refresh or a disk change reads the folder's file list again.
     harness.app_state_mut().folder_files_cache.replace(None);
-    println!("{:>34}: {:7.2} ms/frame", "file list read again", frames(&mut harness));
+    println!(
+        "{:>34}: {:7.2} ms/frame",
+        "file list read again",
+        frames(&mut harness)
+    );
 
     let all = harness.app_state().node_store.all_file_ids();
     harness.app_state_mut().selection.select_all(all);
     let start = Instant::now();
     harness.step();
-    println!("{:>34}: {:7.2} ms", "first frame, every file selected", start.elapsed().as_secs_f64() * 1000.0);
-    println!("{:>34}: {:7.2} ms/frame", "panel open, every file selected", frames(&mut harness));
+    println!(
+        "{:>34}: {:7.2} ms",
+        "first frame, every file selected",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    println!(
+        "{:>34}: {:7.2} ms/frame",
+        "panel open, every file selected",
+        frames(&mut harness)
+    );
     harness.app_state_mut().right_panel = None;
-    println!("{:>34}: {:7.2} ms/frame", "panel closed, every file selected", frames(&mut harness));
+    println!(
+        "{:>34}: {:7.2} ms/frame",
+        "panel closed, every file selected",
+        frames(&mut harness)
+    );
 }

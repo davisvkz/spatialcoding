@@ -1,9 +1,9 @@
 //! The legend of the semantic levels: what each kind of wire looks like and
 //! which color is which kind of construct. A small button at the bottom left
-//! of the canvas opens it; it is not shown at Classic, which has its own
+//! of the canvas opens it; it is shown at every detail level, with its own
 //! edge settings panel.
 
-use egui::{Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
+use egui::{vec2, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui};
 
 use crate::canvas::scope_palette::scope_palette;
 use crate::edges::wires::{self, WireColors};
@@ -69,15 +69,31 @@ pub fn draw(ui: &mut Ui, canvas: Rect, theme: &Theme, open: &mut bool) {
     if !canvas.contains_rect(rect) {
         return;
     }
-    ui.painter().rect(rect, 8.0, theme.panel_bg, Stroke::new(1.0_f32, theme.node_border), egui::StrokeKind::Inside);
-    let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(8.0, 4.0))).layout(egui::Layout::top_down(egui::Align::LEFT)));
+    ui.painter().rect(
+        rect,
+        8.0,
+        theme.panel_bg,
+        Stroke::new(1.0_f32, theme.node_border),
+        egui::StrokeKind::Inside,
+    );
+    let mut content = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(vec2(8.0, 4.0)))
+            .layout(egui::Layout::top_down(egui::Align::LEFT)),
+    );
     content.spacing_mut().item_spacing = vec2(6.0, 4.0);
     if *open {
         panel(&mut content, theme);
         content.add_space(2.0);
     }
     let text = if *open { "Hide legend" } else { "Legend" };
-    if content.add(egui::Button::new(RichText::new(text).size(10.5).color(theme.text_secondary)).frame(false)).clicked() {
+    if content
+        .add(
+            egui::Button::new(RichText::new(text).size(10.5).color(theme.text_secondary))
+                .frame(false),
+        )
+        .clicked()
+    {
         *open = !*open;
     }
 }
@@ -88,7 +104,11 @@ fn panel(ui: &mut Ui, theme: &Theme) {
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(SAMPLE_SIZE, Sense::hover());
             paint_sample(ui.painter(), rect, sample);
-            ui.label(RichText::new(sample.label()).size(10.5).color(theme.text_secondary));
+            ui.label(
+                RichText::new(sample.label())
+                    .size(10.5)
+                    .color(theme.text_secondary),
+            );
         });
     }
     ui.add_space(2.0);
@@ -98,7 +118,13 @@ fn panel(ui: &mut Ui, theme: &Theme) {
         for (hue, name) in HUES {
             let palette = scope_palette(hue);
             let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-            ui.painter().rect(rect, 2.0, palette.bg, Stroke::new(1.5_f32, palette.border), egui::StrokeKind::Inside);
+            ui.painter().rect(
+                rect,
+                2.0,
+                palette.bg,
+                Stroke::new(1.5_f32, palette.border),
+                egui::StrokeKind::Inside,
+            );
             ui.label(RichText::new(name).size(10.5).color(palette.text));
             ui.add_space(4.0);
         }
@@ -109,7 +135,9 @@ fn panel(ui: &mut Ui, theme: &Theme) {
 fn paint_sample(painter: &egui::Painter, rect: Rect, sample: Sample) {
     let colors = sample.colors();
     let (left, right) = (rect.left_center(), rect.right_center() - vec2(2.0, 0.0));
-    let line = |from: Pos2, to: Pos2, color: Color32| painter.line_segment([from, to], Stroke::new(2.0_f32, color));
+    let line = |from: Pos2, to: Pos2, color: Color32| {
+        painter.line_segment([from, to], Stroke::new(2.0_f32, color))
+    };
     let at = |t: f32| left + (right - left) * t;
     match sample {
         Sample::Bridge => {
@@ -131,7 +159,10 @@ fn paint_sample(painter: &egui::Painter, rect: Rect, sample: Sample) {
                 line(pair[0], pair[1], colors.at(index as f32 / 4.0));
             }
             if let Some(head) = wires::arrow_head(points[4], points[5], 0.8) {
-                painter.add(egui::Shape::line(head.to_vec(), Stroke::new(1.5_f32, colors.end)));
+                painter.add(egui::Shape::line(
+                    head.to_vec(),
+                    Stroke::new(1.5_f32, colors.end),
+                ));
             }
             return;
         }
@@ -144,7 +175,10 @@ fn paint_sample(painter: &egui::Painter, rect: Rect, sample: Sample) {
         }
     }
     if let Some(head) = wires::arrow_head(left, right, 0.8) {
-        painter.add(egui::Shape::line(head.to_vec(), Stroke::new(1.5_f32, colors.end)));
+        painter.add(egui::Shape::line(
+            head.to_vec(),
+            Stroke::new(1.5_f32, colors.end),
+        ));
     }
 }
 
@@ -161,12 +195,19 @@ mod tests {
         // A cycle, the traced path and a direct wire end in different colors.
         let ends = [Sample::Direct, Sample::Cycle, Sample::Trace].map(|sample| sample.colors().end);
         assert!(ends[0] != ends[1] && ends[1] != ends[2] && ends[0] != ends[2]);
-        assert_eq!(Sample::Bridge.colors(), Sample::Direct.colors(), "a bridge is a direct wire with its middle hidden");
+        assert_eq!(
+            Sample::Bridge.colors(),
+            Sample::Direct.colors(),
+            "a bridge is a direct wire with its middle hidden"
+        );
     }
 
     #[test]
     fn the_construct_colors_of_the_legend_are_all_different() {
-        let borders: std::collections::HashSet<_> = HUES.iter().map(|(hue, _)| scope_palette(*hue).border).collect();
+        let borders: std::collections::HashSet<_> = HUES
+            .iter()
+            .map(|(hue, _)| scope_palette(*hue).border)
+            .collect();
         assert_eq!(borders.len(), HUES.len());
     }
 }

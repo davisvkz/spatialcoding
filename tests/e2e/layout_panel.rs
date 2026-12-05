@@ -11,11 +11,17 @@ use crate::common::*;
 fn auto_layout_places_importers_left_of_their_dependencies() {
     let fx = fixture();
     let mut app = app_with(&fx);
-    assert!(app.app_state().layout_settings.auto_layout, "on by default, as in v2");
+    assert!(
+        app.app_state().layout_settings.auto_layout,
+        "on by default, as in v2"
+    );
     // Grid placement would put the second file to the right of the first.
     let util = app.open(&fx.path("src/util.rs"));
     let main = app.open(&fx.path("src/main.rs"));
-    assert!(!app.app_state().layout_dirty, "laid out once the edges settled");
+    assert!(
+        !app.app_state().layout_dirty,
+        "laid out once the edges settled"
+    );
     assert!(
         app.node_position(main).x < app.node_position(util).x,
         "main.rs uses util.rs, so it sits to its left"
@@ -61,7 +67,10 @@ fn auto_layout_keeps_the_selected_file_still_on_screen() {
 
     app.open(&fx.path("src/main.rs"));
 
-    let after = app.app_state().viewport.world_to_screen(app.node_center(util));
+    let after = app
+        .app_state()
+        .viewport
+        .world_to_screen(app.node_center(util));
     assert_close(after, before);
 }
 
@@ -95,9 +104,15 @@ fn advanced_settings_controls_edit_the_layout_settings_and_reset_config_restores
 
     let s = &app.app_state().layout_settings;
     let defaults = LayoutSettings::default();
-    assert_eq!((s.h_align, s.v_align, s.sort), (defaults.h_align, defaults.v_align, defaults.sort));
+    assert_eq!(
+        (s.h_align, s.v_align, s.sort),
+        (defaults.h_align, defaults.v_align, defaults.sort)
+    );
     assert_eq!(s.file_spacing, 500.0);
-    assert_eq!((s.folder_spacing, s.folder_padding, s.rank_breaking), (500.0, 80.0, 6));
+    assert_eq!(
+        (s.folder_spacing, s.folder_padding, s.rank_breaking),
+        (500.0, 80.0, 6)
+    );
     assert!(!s.auto_layout, "Reset Config keeps the Auto Layout toggle");
 }
 
@@ -113,7 +128,10 @@ fn layout_panel_app(fx: &Fixture) -> App {
 fn the_barycenter_switch_is_off_by_default_and_reset_config_turns_it_off() {
     let fx = fixture();
     let mut app = layout_panel_app(&fx);
-    assert!(!app.app_state().layout_settings.barycenter, "off by default");
+    assert!(
+        !app.app_state().layout_settings.barycenter,
+        "off by default"
+    );
 
     app.get_by_label("Barycenter").click();
     app.run();
@@ -133,7 +151,10 @@ fn apply_layout_uses_the_canvas_node_size_and_keeps_the_selected_file_still() {
     let util = app.open(&fx.path("src/util.rs"));
     let main = app.open(&fx.path("src/main.rs"));
     app.app_state_mut().selection.select(util);
-    let before = app.app_state().viewport.world_to_screen(app.node_center(util));
+    let before = app
+        .app_state()
+        .viewport
+        .world_to_screen(app.node_center(util));
 
     app.get_by_label("Apply Layout").click();
     app.run();
@@ -157,7 +178,8 @@ fn two_files(persist: Option<&std::path::Path>) -> (App, Fixture, u64, u64) {
     let fx = fixture();
     let mut app = app();
     if let Some(settings) = persist {
-        app.state_mut().enable_settings_persistence(settings.to_owned());
+        app.state_mut()
+            .enable_settings_persistence(settings.to_owned());
     }
     app.state_mut().open_folder(fx.root.clone());
     app.run();
@@ -174,7 +196,10 @@ fn two_files(persist: Option<&std::path::Path>) -> (App, Fixture, u64, u64) {
 }
 
 fn drag_node(app: &mut App, id: u64, by: Vec2) {
-    let from = app.app_state().viewport.world_to_screen(app.node_center(id));
+    let from = app
+        .app_state()
+        .viewport
+        .world_to_screen(app.node_center(id));
     click_at(app, from, Modifiers::NONE);
     drag(app, from, from + by);
 }
@@ -192,7 +217,11 @@ fn a_dragged_file_keeps_its_place_when_other_files_open_and_a_reset_gives_it_bac
     app.open(&fx.path("web/a.ts"));
     app.settle_edges();
     app.run();
-    assert_eq!(app.node_position(a), dropped, "the layout puts a pinned file back");
+    assert_eq!(
+        app.node_position(a),
+        dropped,
+        "the layout puts a pinned file back"
+    );
 
     // The command forgets the position and lays out again.
     let command = spatialcoding::commands::find("layout:resetPositions").unwrap();
@@ -221,8 +250,16 @@ fn one_file_can_be_unpinned_without_forgetting_the_others() {
     assert_eq!(app.app_state().pins.len(), 1, "the other pin is kept");
     assert!(!app.app_state().node_store.get_file(a).unwrap().pinned);
     assert!(app.app_state().node_store.get_file(b).unwrap().pinned);
-    assert_eq!(app.node_position(b), b_dropped, "the file still pinned stays where it was dropped");
-    assert_ne!(app.node_position(a), a_laid_out + Vec2::new(240.0, 180.0), "the unpinned one is laid out again");
+    assert_eq!(
+        app.node_position(b),
+        b_dropped,
+        "the file still pinned stays where it was dropped"
+    );
+    assert_ne!(
+        app.node_position(a),
+        a_laid_out + Vec2::new(240.0, 180.0),
+        "the unpinned one is laid out again"
+    );
     let _ = b_laid_out;
 
     // Nothing selected that is pinned: nothing happens.
@@ -248,30 +285,47 @@ fn the_open_files_the_camera_and_the_level_come_back_with_the_project() {
     for _ in 0..8 {
         first.step();
     }
-    let file = spatialcoding::layout::pins::PinStore::file_for(&dir.path().join("layouts"), &fx.root);
+    let file =
+        spatialcoding::layout::pins::PinStore::file_for(&dir.path().join("layouts"), &fx.root);
     let written = std::fs::read_to_string(&file).expect("the session is written");
-    assert!(written.contains("\"src/main.rs\"") && written.contains("\"module\""), "{written}");
+    assert!(
+        written.contains("\"src/main.rs\"") && written.contains("\"module\""),
+        "{written}"
+    );
     drop(first);
 
     // The project again: the two files are open, the camera and level are back.
     let open_of = |app: &App| -> Vec<String> {
-        let mut names: Vec<String> = app.app_state().node_store.file_nodes.values().map(|n| n.file_name().to_owned()).collect();
+        let mut names: Vec<String> = app
+            .app_state()
+            .node_store
+            .file_nodes
+            .values()
+            .map(|n| n.file_name().to_owned())
+            .collect();
         names.sort();
         names
     };
     let mut second = app();
-    second.state_mut().enable_settings_persistence(settings.clone());
+    second
+        .state_mut()
+        .enable_settings_persistence(settings.clone());
     second.state_mut().open_folder(fx.root.clone());
     second.settle_edges();
     assert_eq!(open_of(&second), ["main.rs", "util.rs"]);
     let state = second.app_state();
     assert_eq!(state.canvas_mode(), CanvasMode::Module);
-    assert_eq!((state.viewport.zoom, state.viewport.offset), (0.65, Vec2::new(123.0, -45.0)));
+    assert_eq!(
+        (state.viewport.zoom, state.viewport.offset),
+        (0.65, Vec2::new(123.0, -45.0))
+    );
     drop(second);
 
     // With Restore Session off the project opens empty and the session is kept.
     let mut third = app();
-    third.state_mut().enable_settings_persistence(settings.clone());
+    third
+        .state_mut()
+        .enable_settings_persistence(settings.clone());
     third.app_state_mut().settings.restore_session = false;
     third.state_mut().open_folder(fx.root.clone());
     third.run();
@@ -279,7 +333,12 @@ fn the_open_files_the_camera_and_the_level_come_back_with_the_project() {
     for _ in 0..8 {
         third.step();
     }
-    assert!(std::fs::read_to_string(&file).unwrap().contains("\"src/main.rs\""), "not overwritten while the setting is off");
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("\"src/main.rs\""),
+        "not overwritten while the setting is off"
+    );
 
     // Another project has no session of this one.
     let other = fixture();
@@ -297,17 +356,24 @@ fn pinned_positions_come_back_when_the_app_is_opened_again() {
     let (mut first, fx, a, b) = two_files(Some(&settings));
     drag_node(&mut first, a, Vec2::new(200.0, -60.0));
     let (a_at, b_at) = (first.node_position(a), first.node_position(b));
-    assert_eq!(first.app_state().pins.len(), 1, "only the dragged file is pinned");
+    assert_eq!(
+        first.app_state().pins.len(),
+        1,
+        "only the dragged file is pinned"
+    );
     // The pins are written about once a second.
     for _ in 0..8 {
         first.step();
     }
-    let file = spatialcoding::layout::pins::PinStore::file_for(&dir.path().join("layouts"), &fx.root);
+    let file =
+        spatialcoding::layout::pins::PinStore::file_for(&dir.path().join("layouts"), &fx.root);
     assert!(file.exists(), "{} written", file.display());
     drop(first);
 
     let mut second = app();
-    second.state_mut().enable_settings_persistence(settings.clone());
+    second
+        .state_mut()
+        .enable_settings_persistence(settings.clone());
     second.state_mut().open_folder(fx.root.clone());
     // The session brings the two files back: wait for their edges.
     second.settle_edges();
@@ -315,9 +381,17 @@ fn pinned_positions_come_back_when_the_app_is_opened_again() {
     let b2 = second.open(&fx.path("src/util.rs"));
     second.settle_edges();
     second.run();
-    assert_eq!(second.node_position(a2), a_at, "main.rs is where it was left");
+    assert_eq!(
+        second.node_position(a2),
+        a_at,
+        "main.rs is where it was left"
+    );
     assert_ne!(second.node_position(b2), a_at);
-    assert_eq!(second.node_position(b2), b_at, "util.rs is laid out around it the same way");
+    assert_eq!(
+        second.node_position(b2),
+        b_at,
+        "util.rs is laid out around it the same way"
+    );
 
     // Another project does not see them.
     let other = fixture();
@@ -329,11 +403,18 @@ fn pinned_positions_come_back_when_the_app_is_opened_again() {
 
     // Resetting writes the empty set down.
     let command = spatialcoding::commands::find("layout:resetPositions").unwrap();
-    assert_eq!((command.run)(second.app_state_mut(), &serde_json::json!({})).unwrap()["forgotten"], 1);
+    assert_eq!(
+        (command.run)(second.app_state_mut(), &serde_json::json!({})).unwrap()["forgotten"],
+        1
+    );
     for _ in 0..8 {
         second.step();
     }
-    assert!(spatialcoding::layout::pins::PinStore::for_root(&fx.root, Some(dir.path().join("layouts"))).is_empty());
+    assert!(spatialcoding::layout::pins::PinStore::for_root(
+        &fx.root,
+        Some(dir.path().join("layouts"))
+    )
+    .is_empty());
 }
 
 #[test]
@@ -345,16 +426,27 @@ fn dragging_a_folder_pins_every_file_in_it_and_undo_lets_go() {
     let folder = app.app_state().node_store.file_folder(a).unwrap();
     {
         let state = app.app_state_mut();
-        state.node_store.translate_node(folder, Vec2::new(40.0, 40.0));
+        state
+            .node_store
+            .translate_node(folder, Vec2::new(40.0, 40.0));
         spatialcoding::workspace::pin_moved(state, folder);
     }
-    assert!(app.app_state().node_store.get_file(a).unwrap().pinned && app.app_state().node_store.get_file(b).unwrap().pinned);
+    assert!(
+        app.app_state().node_store.get_file(a).unwrap().pinned
+            && app.app_state().node_store.get_file(b).unwrap().pinned
+    );
     let pinned = Snapshot::capture(app.app_state());
     assert_ne!(before, pinned, "a pin is a change the history sees");
     before.apply(app.app_state_mut());
-    assert!(!app.app_state().node_store.get_file(a).unwrap().pinned, "undo takes the pin away");
+    assert!(
+        !app.app_state().node_store.get_file(a).unwrap().pinned,
+        "undo takes the pin away"
+    );
     pinned.apply(app.app_state_mut());
-    assert!(app.app_state().node_store.get_file(a).unwrap().pinned, "redo puts it back");
+    assert!(
+        app.app_state().node_store.get_file(a).unwrap().pinned,
+        "redo puts it back"
+    );
     let _ = fx;
 }
 
@@ -373,13 +465,22 @@ fn the_same_files_opened_in_another_order_are_laid_out_the_same() {
             .node_store
             .file_nodes
             .values()
-            .map(|n| (n.path.strip_prefix(&fx.root).unwrap().display().to_string(), (n.position.x, n.position.y)))
+            .map(|n| {
+                (
+                    n.path.strip_prefix(&fx.root).unwrap().display().to_string(),
+                    (n.position.x, n.position.y),
+                )
+            })
             .collect();
         by_path.sort_by(|x, y| x.0.cmp(&y.0));
         by_path
     };
     let forward = positions(["src/main.rs", "src/util.rs", "web/app.ts", "web/a.ts"]);
-    assert_eq!(forward, positions(["src/main.rs", "src/util.rs", "web/app.ts", "web/a.ts"]), "the same order twice");
+    assert_eq!(
+        forward,
+        positions(["src/main.rs", "src/util.rs", "web/app.ts", "web/a.ts"]),
+        "the same order twice"
+    );
     let backward = positions(["web/a.ts", "web/app.ts", "src/util.rs", "src/main.rs"]);
     let mixed = positions(["web/app.ts", "src/main.rs", "web/a.ts", "src/util.rs"]);
     assert_eq!(forward.len(), 4);
@@ -394,7 +495,12 @@ fn panning_zooming_and_changing_level_inside_a_shape_never_move_a_node() {
     let (mut app, _fx, a, b) = two_files(None);
     let positions = |app: &App| {
         let s = app.app_state();
-        let mut all: Vec<_> = s.node_store.file_nodes.values().map(|n| (n.id, n.position)).collect();
+        let mut all: Vec<_> = s
+            .node_store
+            .file_nodes
+            .values()
+            .map(|n| (n.id, n.position))
+            .collect();
         all.sort_by_key(|p| p.0);
         all
     };
@@ -403,11 +509,20 @@ fn panning_zooming_and_changing_level_inside_a_shape_never_move_a_node() {
     // The wheel pans, Ctrl+wheel zooms, right-drag and Space+drag pan.
     wheel(&mut app, spot, Vec2::new(40.0, 25.0), Modifiers::NONE);
     wheel(&mut app, spot, Vec2::new(0.0, 120.0), Modifiers::CTRL);
-    drag_with(&mut app, PointerButton::Secondary, spot, spot + Vec2::new(150.0, -80.0));
+    drag_with(
+        &mut app,
+        PointerButton::Secondary,
+        spot,
+        spot + Vec2::new(150.0, -80.0),
+    );
     hold_key(&mut app, egui::Key::Space, true);
     drag(&mut app, spot, spot + Vec2::new(-90.0, 60.0));
     hold_key(&mut app, egui::Key::Space, false);
-    assert_eq!(positions(&app), start, "the camera moved, the nodes did not");
+    assert_eq!(
+        positions(&app),
+        start,
+        "the camera moved, the nodes did not"
+    );
     // The levels that draw the files as their source keep them where they are.
     for level in [CanvasMode::Architecture, CanvasMode::Package] {
         spatialcoding::workspace::set_detail_level(app.app_state_mut(), level, None);
@@ -424,12 +539,19 @@ fn panning_zooming_and_changing_level_inside_a_shape_never_move_a_node() {
     assert_eq!(positions(&app), cards, "Module and Code share one layout");
     {
         let s = app.app_state();
-        let (ra, rb) = [a, b].map(|id| s.node_store.get_file(id).unwrap().world_rect(s.settings.node_width, s.settings.font_size)).into();
+        let (ra, rb) = [a, b]
+            .map(|id| {
+                s.node_store
+                    .get_file(id)
+                    .unwrap()
+                    .world_rect(s.settings.node_width, s.settings.font_size)
+            })
+            .into();
         assert!(!ra.intersects(rb), "{ra:?} {rb:?}");
     }
-    // Back to the source: every file is where it was.
-    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Classic, None);
+    // Back to a source-shaped level: every file is where it was.
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Package, None);
     app.run();
-    assert_eq!(positions(&app), start, "Classic");
+    assert_eq!(positions(&app), start, "Package");
     let _ = Pos2::ZERO;
 }

@@ -13,8 +13,7 @@ pub struct Minimap {
 /// How the minimap of a canvas mode is drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MinimapStyle {
-    /// One scale for both axes with the content centered (Classic), where
-    /// the levels stretch the content over the whole card.
+    /// One scale for both axes with the content centered.
     pub uniform: bool,
     /// The card until the user resizes it.
     pub size: Vec2,
@@ -47,25 +46,6 @@ impl MinimapStyle {
             view_stroke: Stroke::new(1.5_f32, Color32::from_white_alpha(190)),
         }
     }
-
-    /// Classic, measured on the reference: a 240x160 card without a border,
-    /// grey blocks for files and thin outlines for folders. The whites are
-    /// white at an opacity as the reference's page composites it.
-    pub fn classic() -> Self {
-        let white = |alpha: u8| super::look::css_rgba(255, 255, 255, alpha);
-        Self {
-            uniform: true,
-            size: Vec2::new(240.0, 160.0),
-            inset: 12.0,
-            rounding: 8.0,
-            card: super::look::css_rgba(0x13, 0x13, 0x14, 245),
-            card_stroke: Stroke::NONE,
-            node: Color32::from_rgb(0x93, 0x93, 0x9B),
-            frame: Some((white(18), Stroke::new(1.0_f32, white(64)))),
-            view_fill: white(18),
-            view_stroke: Stroke::new(1.5_f32, white(230)),
-        }
-    }
 }
 
 /// Where the world is on the minimap. The drawing and the click read the
@@ -83,17 +63,29 @@ pub struct MapTransform {
 impl MapTransform {
     /// `world` stretched over `inner`: each axis has its own scale.
     pub fn stretched(inner: Rect, world: Rect) -> Self {
-        Self { world, origin: inner.min, scale: inner.size() / world.size() }
+        Self {
+            world,
+            origin: inner.min,
+            scale: inner.size() / world.size(),
+        }
     }
 
     /// `world` at one scale, as large as fits in `inner`, centered in it.
     pub fn uniform(inner: Rect, world: Rect) -> Self {
         let scale = (inner.width() / world.width()).min(inner.height() / world.height());
-        Self { world, origin: inner.center() - world.size() * scale * 0.5, scale: Vec2::splat(scale) }
+        Self {
+            world,
+            origin: inner.center() - world.size() * scale * 0.5,
+            scale: Vec2::splat(scale),
+        }
     }
 
     pub fn for_style(style: &MinimapStyle, inner: Rect, world: Rect) -> Self {
-        if style.uniform { Self::uniform(inner, world) } else { Self::stretched(inner, world) }
+        if style.uniform {
+            Self::uniform(inner, world)
+        } else {
+            Self::stretched(inner, world)
+        }
     }
 
     pub fn to_map(&self, world: Pos2) -> Pos2 {
@@ -107,7 +99,8 @@ impl MapTransform {
     /// The world point drawn at `pos`; a point outside the map is the
     /// nearest point of the world's extent.
     pub fn to_world(&self, pos: Pos2) -> Pos2 {
-        self.world.clamp(self.world.min + (pos - self.origin) / self.scale)
+        self.world
+            .clamp(self.world.min + (pos - self.origin) / self.scale)
     }
 }
 
@@ -125,7 +118,10 @@ pub fn resized(size: Vec2, delta: Vec2) -> Vec2 {
 
 impl Default for Minimap {
     fn default() -> Self {
-        Self { enabled: true, size: None }
+        Self {
+            enabled: true,
+            size: None,
+        }
     }
 }
 
@@ -138,7 +134,13 @@ impl Minimap {
 
     /// Where the world is drawn on the card, or `None` with nothing to draw.
     /// The extent is that of the nodes and folder frames, with a margin.
-    pub fn transform(&self, style: &MinimapStyle, node_rects: &[Rect], frames: &[Rect], canvas_rect: Rect) -> Option<MapTransform> {
+    pub fn transform(
+        &self,
+        style: &MinimapStyle,
+        node_rects: &[Rect],
+        frames: &[Rect],
+        canvas_rect: Rect,
+    ) -> Option<MapTransform> {
         if !self.enabled || node_rects.is_empty() {
             return None;
         }
@@ -170,7 +172,12 @@ impl Minimap {
         // rounded outline for the viewport.
         painter.rect_filled(minimap_rect, style.rounding, style.card);
         if style.card_stroke != Stroke::NONE {
-            painter.rect_stroke(minimap_rect, style.rounding, style.card_stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                minimap_rect,
+                style.rounding,
+                style.card_stroke,
+                egui::StrokeKind::Inside,
+            );
         }
 
         // Folder frames under the files: outer ones first, as on the canvas.
@@ -195,7 +202,11 @@ impl Minimap {
         }
 
         // Click or drag to move the view: the pointer is the new center.
-        let response = ui.interact(minimap_rect, egui::Id::new("minimap"), egui::Sense::click_and_drag());
+        let response = ui.interact(
+            minimap_rect,
+            egui::Id::new("minimap"),
+            egui::Sense::click_and_drag(),
+        );
         // The top-left corner resizes the card (it is anchored bottom-right).
         // Registered after the card, so it wins the pointer there.
         let handle = ui.interact(
@@ -209,9 +220,9 @@ impl Minimap {
         if handle.hovered() || handle.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
         }
-        let target = response
-            .interact_pointer_pos()
-            .filter(|_| !handle.dragged() && !handle.hovered() && (response.clicked() || response.dragged()));
+        let target = response.interact_pointer_pos().filter(|_| {
+            !handle.dragged() && !handle.hovered() && (response.clicked() || response.dragged())
+        });
         // The grip of the resize corner.
         let grip = minimap_rect.left_top() + egui::vec2(6.0, 6.0);
         painter.line_segment(
@@ -243,7 +254,11 @@ mod tests {
     #[test]
     fn dragging_the_top_left_corner_resizes_within_limits() {
         let size = Vec2::new(200.0, 150.0);
-        assert_eq!(resized(size, Vec2::new(-50.0, -30.0)), Vec2::new(250.0, 180.0), "up and left grow it");
+        assert_eq!(
+            resized(size, Vec2::new(-50.0, -30.0)),
+            Vec2::new(250.0, 180.0),
+            "up and left grow it"
+        );
         assert_eq!(resized(size, Vec2::new(500.0, 500.0)), MIN_SIZE);
         assert_eq!(resized(size, Vec2::new(-900.0, -900.0)), MAX_SIZE);
     }
@@ -253,10 +268,17 @@ mod tests {
         let inner = Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(100.0, 50.0));
         let world = Rect::from_min_size(Pos2::new(-100.0, 0.0), Vec2::new(1000.0, 1000.0));
         let map = MapTransform::stretched(inner, world);
-        assert_eq!(map.rect_to_map(world), inner, "the world covers the area, whatever its shape");
+        assert_eq!(
+            map.rect_to_map(world),
+            inner,
+            "the world covers the area, whatever its shape"
+        );
         assert_eq!(map.to_world(inner.center()), world.center());
         assert_eq!(map.to_world(inner.min), world.min);
-        assert_eq!(map.to_world(Pos2::new(9999.0, -50.0)), Pos2::new(world.max.x, world.min.y));
+        assert_eq!(
+            map.to_world(Pos2::new(9999.0, -50.0)),
+            Pos2::new(world.max.x, world.min.y)
+        );
     }
 
     #[test]
@@ -266,15 +288,30 @@ mod tests {
         let tall = Rect::from_min_size(Pos2::new(-500.0, 300.0), Vec2::new(1000.0, 4000.0));
         let map = MapTransform::uniform(inner, tall);
         let drawn = map.rect_to_map(tall);
-        assert!((drawn.height() - 100.0).abs() < 1e-3 && (drawn.width() - 25.0).abs() < 1e-3, "{drawn:?}");
-        assert!((drawn.center() - inner.center()).length() < 1e-3, "centered: {drawn:?}");
+        assert!(
+            (drawn.height() - 100.0).abs() < 1e-3 && (drawn.width() - 25.0).abs() < 1e-3,
+            "{drawn:?}"
+        );
+        assert!(
+            (drawn.center() - inner.center()).length() < 1e-3,
+            "centered: {drawn:?}"
+        );
         // A square of the world is a square of the map.
-        let square = map.rect_to_map(Rect::from_min_size(Pos2::new(0.0, 1000.0), Vec2::splat(400.0)));
-        assert!((square.width() - square.height()).abs() < 1e-3, "{square:?}");
+        let square = map.rect_to_map(Rect::from_min_size(
+            Pos2::new(0.0, 1000.0),
+            Vec2::splat(400.0),
+        ));
+        assert!(
+            (square.width() - square.height()).abs() < 1e-3,
+            "{square:?}"
+        );
         // A wide world in the same area: the width decides.
         let wide = Rect::from_min_size(Pos2::ZERO, Vec2::new(8000.0, 1000.0));
         let drawn = MapTransform::uniform(inner, wide).rect_to_map(wide);
-        assert!((drawn.width() - 200.0).abs() < 1e-3 && (drawn.height() - 25.0).abs() < 1e-3, "{drawn:?}");
+        assert!(
+            (drawn.width() - 200.0).abs() < 1e-3 && (drawn.height() - 25.0).abs() < 1e-3,
+            "{drawn:?}"
+        );
         assert!((drawn.center() - inner.center()).length() < 1e-3);
     }
 
@@ -282,32 +319,44 @@ mod tests {
     fn a_click_maps_back_through_the_same_transform() {
         let inner = Rect::from_min_size(Pos2::new(20.0, 40.0), Vec2::new(200.0, 100.0));
         let world = Rect::from_min_size(Pos2::new(-500.0, 300.0), Vec2::new(1000.0, 4000.0));
-        for map in [MapTransform::uniform(inner, world), MapTransform::stretched(inner, world)] {
-            for point in [world.center(), world.min, world.max, Pos2::new(-120.0, 2750.0)] {
+        for map in [
+            MapTransform::uniform(inner, world),
+            MapTransform::stretched(inner, world),
+        ] {
+            for point in [
+                world.center(),
+                world.min,
+                world.max,
+                Pos2::new(-120.0, 2750.0),
+            ] {
                 let back = map.to_world(map.to_map(point));
-                assert!((back - point).length() < 0.01, "{point:?} came back as {back:?}");
+                assert!(
+                    (back - point).length() < 0.01,
+                    "{point:?} came back as {back:?}"
+                );
             }
         }
         // Beside the centered content of a uniform map, a click is the nearest edge of the world.
         let map = MapTransform::uniform(inner, world);
         let left = map.to_world(Pos2::new(inner.left(), inner.center().y));
-        assert!((left.x - world.left()).abs() < 1e-3 && (left.y - world.center().y).abs() < 0.01, "{left:?}");
+        assert!(
+            (left.x - world.left()).abs() < 1e-3 && (left.y - world.center().y).abs() < 0.01,
+            "{left:?}"
+        );
     }
 
     #[test]
-    fn the_classic_minimap_is_the_measured_card_and_the_levels_one_is_as_it_was() {
-        let classic = MinimapStyle::classic();
-        assert!(classic.uniform && classic.frame.is_some());
-        assert_eq!(classic.size, Vec2::new(240.0, 160.0));
-        assert_eq!(classic.node, Color32::from_rgb(0x93, 0x93, 0x9B));
-        // A faint white, not the near-additive one of `from_white_alpha`.
-        let (fill, stroke) = classic.frame.unwrap();
-        assert_eq!(fill.to_array(), [18; 4]);
-        assert_eq!(stroke.color.to_array(), [64; 4]);
+    fn the_levels_minimap_uses_the_token_card() {
         let levels = MinimapStyle::levels();
         assert!(!levels.uniform && levels.frame.is_none());
-        assert_eq!((levels.size, levels.inset, levels.rounding), (Vec2::new(200.0, 150.0), 6.0, 10.0));
-        assert_eq!(levels.view_stroke, Stroke::new(1.5_f32, Color32::from_white_alpha(190)));
+        assert_eq!(
+            (levels.size, levels.inset, levels.rounding),
+            (Vec2::new(200.0, 150.0), 6.0, 10.0)
+        );
+        assert_eq!(
+            levels.view_stroke,
+            Stroke::new(1.5_f32, Color32::from_white_alpha(190))
+        );
         assert_eq!(levels.view_fill, Color32::TRANSPARENT);
     }
 }

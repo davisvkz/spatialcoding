@@ -111,12 +111,17 @@ fn settings_button_opens_the_settings_dialog() {
 fn the_detail_bar_shows_the_keys_that_step_the_level() {
     use spatialcoding::canvas::semantic::CanvasMode;
     let mut app = app();
-    assert!(app.query_by_label("Shift+G").is_none(), "Classic has no detail bar");
+    assert!(
+        app.query_by_label("Shift+G").is_some(),
+        "the detail bar is visible by default"
+    );
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
     app.run();
     assert!(app.query_by_label("Shift+G").is_some(), "less detail");
     assert!(app.query_by_label("G").is_some(), "more detail");
-    assert!(app.query_by_label("\u{2039} f").is_none() && app.query_by_label("g \u{203a}").is_none());
+    assert!(
+        app.query_by_label("\u{2039} f").is_none() && app.query_by_label("g \u{203a}").is_none()
+    );
 
     // The keys shown do what the hint says.
     app.press_key_modifiers(egui::Modifiers::SHIFT, egui::Key::G);

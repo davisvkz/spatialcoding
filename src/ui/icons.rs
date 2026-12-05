@@ -26,15 +26,18 @@ pub const ICON_FAMILY: &str = "lucide";
 /// Register the Lucide icon font with egui.
 pub fn install(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    fonts
-        .font_data
-        .insert("lucide".to_owned(), FontData::from_static(LUCIDE_TTF).into());
-    fonts
-        .font_data
-        .insert("inter".to_owned(), FontData::from_static(INTER_REGULAR).into());
-    fonts
-        .font_data
-        .insert("inter-medium".to_owned(), FontData::from_static(INTER_MEDIUM).into());
+    fonts.font_data.insert(
+        "lucide".to_owned(),
+        FontData::from_static(LUCIDE_TTF).into(),
+    );
+    fonts.font_data.insert(
+        "inter".to_owned(),
+        FontData::from_static(INTER_REGULAR).into(),
+    );
+    fonts.font_data.insert(
+        "inter-medium".to_owned(),
+        FontData::from_static(INTER_MEDIUM).into(),
+    );
     fonts.font_data.insert(
         "jetbrains-mono".to_owned(),
         FontData::from_static(JETBRAINS_MONO).into(),
@@ -42,13 +45,6 @@ pub fn install(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Name(ICON_FAMILY.into()), vec!["lucide".into()]);
-    // The Classic canvas keeps egui's own monospace for its code, as the
-    // reference's `monospace` does: the list as egui ships it, under a name.
-    let builtin_mono = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
-    fonts.families.insert(
-        FontFamily::Name(crate::canvas::look::CLASSIC_CODE_FAMILY.into()),
-        builtin_mono,
-    );
     // JetBrains Mono (OFL) is the code face of the design; egui's built-in
     // monospace stays behind it for glyphs it lacks.
     fonts
@@ -80,7 +76,12 @@ pub fn icon(ch: &str, size: f32) -> egui::RichText {
 /// `get_by_label(label)` still works in e2e tests) while visually showing only
 /// the icon glyph: a muted glyph that lights up on hover, with a subtle fill
 /// when `selected`, as v2's rails.
-pub fn rail_icon_button(ui: &mut egui::Ui, ch: &str, label: &str, selected: bool) -> egui::Response {
+pub fn rail_icon_button(
+    ui: &mut egui::Ui,
+    ch: &str,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
     let theme = Theme::dark();
     let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
@@ -94,7 +95,11 @@ pub fn rail_icon_button(ui: &mut egui::Ui, ch: &str, label: &str, selected: bool
         if let Some(fill) = fill {
             ui.painter().rect_filled(rect.shrink(1.0), 8.0, fill);
         }
-        let color = if selected || response.hovered() { theme.text_primary } else { theme.rail_icon };
+        let color = if selected || response.hovered() {
+            theme.text_primary
+        } else {
+            theme.rail_icon
+        };
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
@@ -105,14 +110,24 @@ pub fn rail_icon_button(ui: &mut egui::Ui, ch: &str, label: &str, selected: bool
     }
     let ak_label = label.to_owned();
     response.widget_info(move || {
-        WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, ak_label.clone())
+        WidgetInfo::selected(
+            WidgetType::SelectableLabel,
+            true,
+            selected,
+            ak_label.clone(),
+        )
     });
     response.on_hover_text(label.to_owned())
 }
 
 /// A 24x24 pill button of the top bar (tools, clear). `active` fills it with
 /// the tool color; use `add_enabled_ui` to disable it. Accessible name `label`.
-pub fn toolbar_icon_button(ui: &mut egui::Ui, ch: &str, label: &str, active: bool) -> egui::Response {
+pub fn toolbar_icon_button(
+    ui: &mut egui::Ui,
+    ch: &str,
+    label: &str,
+    active: bool,
+) -> egui::Response {
     let theme = Theme::dark();
     let enabled = ui.is_enabled();
     let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
@@ -120,10 +135,23 @@ pub fn toolbar_icon_button(ui: &mut egui::Ui, ch: &str, label: &str, active: boo
         let (fill, stroke) = if active {
             (theme.control_active, theme.control_border)
         } else {
-            (theme.control_bg.gamma_multiply(0.8), theme.control_border.gamma_multiply(0.7))
+            (
+                theme.control_bg.gamma_multiply(0.8),
+                theme.control_border.gamma_multiply(0.7),
+            )
         };
-        let fill = if response.hovered() && enabled && !active { fill.lerp_to_gamma(Color32::WHITE, 0.06) } else { fill };
-        ui.painter().rect(rect, 8.0, fill, egui::Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
+        let fill = if response.hovered() && enabled && !active {
+            fill.lerp_to_gamma(Color32::WHITE, 0.06)
+        } else {
+            fill
+        };
+        ui.painter().rect(
+            rect,
+            8.0,
+            fill,
+            egui::Stroke::new(1.0_f32, stroke),
+            egui::StrokeKind::Inside,
+        );
         let color = match (enabled, active) {
             (false, _) => theme.text_muted.gamma_multiply(0.6),
             (true, true) => Color32::from_rgb(0xf4, 0xf4, 0xf5),
@@ -138,7 +166,8 @@ pub fn toolbar_icon_button(ui: &mut egui::Ui, ch: &str, label: &str, active: boo
         );
     }
     let ak_label = label.to_owned();
-    response.widget_info(move || WidgetInfo::labeled(WidgetType::Button, enabled, ak_label.clone()));
+    response
+        .widget_info(move || WidgetInfo::labeled(WidgetType::Button, enabled, ak_label.clone()));
     response.on_hover_text(label.to_owned())
 }
 

@@ -17,7 +17,7 @@ checklist "18 · Cartões e fios dos níveis semânticos" \
   "Olhar o cartão de um struct que tem impl no mesmo arquivo|depois do tipo aparece '+ N impls'; um item sob #[cfg(...)] mostra a condição em amarelo" \
   "Abrir um arquivo TypeScript, Python ou Go em Module|os cartões dizem PUBLIC conforme a regra da linguagem (export, sem sublinhado inicial, inicial maiúscula)" \
   "Olhar o corpo de uma função|as linhas (let, if, return) não têm caixa própria" \
-  "Passar por Classic, Architecture, Package, Module e Code|nenhum arquivo muda de lugar; no Classic o arquivo tem a altura do fonte e sobra espaço vazio abaixo dele" \
+  "Passar por Architecture, Package, Module e Code|os cartões e as relações seguem o nível escolhido" \
   "Nos níveis Module, Package e Architecture, afastar o zoom|todo rótulo ou tem tamanho de leitura ou some; nada fica com letra de 5 px; em Module o nome de um cartão tem 9 px até o zoom 100% e só cresce acima disso" \
   "No nível Package|nenhum fantasma tem nome; só o cabeçalho do arquivo é escrito (ícone, nome e 'file')" \
   "No nível Architecture|o nome da pasta e 'N files · collapsed' ficam numa faixa dentro do topo da caixa, sem cobrir os fantasmas dos arquivos" \
@@ -28,5 +28,5 @@ checklist "18 · Cartões e fios dos níveis semânticos" \
   "Afastar dois arquivos ligados até o fio virar bridge (só as duas pontas) e aproximar o mouse do trecho escondido|o miolo aparece tracejado e bem fraco, mais visível quanto mais perto o mouse (some a 60 px); com o mouse numa das pontas o miolo fica no máximo, ainda fraco" \
   "Selecionar um cartão (Module ou Code)|os cartões sem relação com ele ficam apagados e os fios fora da seleção ficam cinza; um fio para fora da tela ganha uma etiqueta com o nome na borda do canvas" \
   "Achar um fio que volta (ciclo)|ele faz um laço e termina em vermelho" \
-  "Clicar em Legend no canto inferior esquerdo do canvas|abre a legenda dos fios (Direct, Bridge, Cycle, Traced path) e das cores por tipo; Hide legend fecha; no Classic o botão não existe"
+  "Clicar em Legend no canto inferior esquerdo do canvas|abre a legenda dos fios (Direct, Bridge, Cycle, Traced path) e das cores por tipo; Hide legend fecha"
 launch "$dir" --open-all --layout

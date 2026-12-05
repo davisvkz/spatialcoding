@@ -1,12 +1,12 @@
-use egui::{Color32, Pos2, Rect, Stroke, Vec2};
+use egui::{Color32, Pos2, Rect, Stroke};
 use std::collections::{HashMap, HashSet};
 
 use crate::analysis::dependencies::LineSpan;
 use crate::canvas::viewport::Viewport;
 use crate::edges::edge_store::{EdgeChange, EdgeKind, EdgeStore, EdgeVisibility, NameSpan};
-use crate::edges::geometry::{self, bezier_points, cubic};
+use crate::edges::geometry::{self, cubic};
 use crate::edges::ports::{PortSide, SOURCE_SIDE, TARGET_SIDE};
-use crate::edges::style::{self, EdgeStyle, EdgeStyleConfig, OpacityMode};
+use crate::edges::style::{self, EdgeStyleConfig, OpacityMode};
 use crate::edges::wires::{self, WireColors, WireKind};
 use crate::nodes::file_node::{FileNode, HEADER_HEIGHT};
 use crate::nodes::lod::LodLevel;
@@ -22,9 +22,8 @@ pub struct CollapseRouting {
     /// LSP "Dim Dependency Edges": while a symbol is active, edges not
     /// linked to it keep only `1 - dim` of their opacity.
     pub symbol_dim: Option<f32>,
-    /// The wires of the semantic levels (see [`wires`]); `None` draws the
-    /// classic edges.
-    pub wires: Option<WireContext>,
+    /// The wires of the four levels (see [`wires`]).
+    pub wires: WireContext,
 }
 
 /// What the wires of a semantic level need to know about the frame.
@@ -106,7 +105,11 @@ pub fn wire_tone(marks: WireMarks, tracing: bool) -> (WireTone, u8) {
         return (WireTone::Trace, 255);
     }
     if tracing {
-        return if marks.lit || marks.pointed { (own(marks), 255) } else { (WireTone::Lowlight, LOWLIGHT_STRENGTH) };
+        return if marks.lit || marks.pointed {
+            (own(marks), 255)
+        } else {
+            (WireTone::Lowlight, LOWLIGHT_STRENGTH)
+        };
     }
     let lit = marks.connected || marks.focused || marks.pointed;
     match (lit, marks.lowlight) {
@@ -196,7 +199,7 @@ const MIN_VISIBLE_LEN_PX: f32 = 40.0;
 /// depth opacity (the reference fades the rest of the web).
 const UNCONNECTED_RATIO: f32 = 0.57;
 
-/// Sampling of a curve into pieces: stroke pieces of a gradient edge.
+/// Sampling of a curve when revealing a bridge.
 const CURVE_SAMPLES: usize = 64;
 
 /// Which side of the file nodes an edge is drawn on: the web below them,
@@ -251,7 +254,10 @@ pub fn candidates(
         if !edge.is_visible(config) || visibility.shares_proxy(edge.source_node, edge.target_node) {
             continue;
         }
-        let (Some(src), Some(tgt)) = (nodes.get_file(edge.source_node), nodes.get_file(edge.target_node)) else {
+        let (Some(src), Some(tgt)) = (
+            nodes.get_file(edge.source_node),
+            nodes.get_file(edge.target_node),
+        ) else {
             continue;
         };
         // An isolation hides files where they are: their edges go with them.
@@ -262,7 +268,13 @@ pub fn candidates(
         let src_rect = visibility.endpoint_rect(src, node_width, font_size);
         let tgt_rect = visibility.endpoint_rect(tgt, node_width, font_size);
         let world_backwards = geometry::is_backwards(src_rect, tgt_rect);
-        if !visibility.includes(edge, config, is_connected, world_backwards, (&src.path, &tgt.path)) {
+        if !visibility.includes(
+            edge,
+            config,
+            is_connected,
+            world_backwards,
+            (&src.path, &tgt.path),
+        ) {
             continue;
         }
         out.push(Candidate {
@@ -295,13 +307,7 @@ pub fn draw_edges(
     layer: EdgeLayer,
 ) -> Option<WireHover> {
     let clip = painter.clip_rect();
-    let zoom = viewport.zoom;
-    let mut arrows: Vec<ArrowJob> = Vec::new();
     let mut jobs: Vec<WireJob> = Vec::new();
-    // What the edges are made of, handed to the painter in one go: each
-    // shape handed over alone takes the context's lock.
-    let mut shapes: Vec<egui::Shape> = Vec::with_capacity(candidates.len());
-    let lod = LodLevel::from_zoom(zoom);
     let min_len_px = config.hide_short_pct * MIN_VISIBLE_LEN_PX;
     let nothing_selected = selection.count() == 0 && selection.symbols().is_empty();
     let emphasize_selection = config.emphasizes_selection();
@@ -315,7 +321,16 @@ pub fn draw_edges(
     // Two passes, as v2: the dim web first, then the selection's edges on top.
     for connected_pass in [false, true] {
         for candidate in candidates {
-            let Candidate { is_connected, changes_highlight, world_backwards, src_proxy, tgt_proxy, src_rect, tgt_rect, .. } = *candidate;
+            let Candidate {
+                is_connected,
+                changes_highlight,
+                world_backwards,
+                src_proxy,
+                tgt_proxy,
+                src_rect,
+                tgt_rect,
+                ..
+            } = *candidate;
             if (is_connected || changes_highlight) != connected_pass {
                 continue;
             }
@@ -328,12 +343,19 @@ pub fn draw_edges(
             // view, or too close for it to be as long as the shortest edge
             // drawn, is dropped here, before its ends are worked out. Zoomed
             // out that is most of them.
-            let reach = viewport.world_to_screen_rect(candidate.reach).expand(END_SLACK_PX);
+            let reach = viewport
+                .world_to_screen_rect(candidate.reach)
+                .expand(END_SLACK_PX);
             if !clip.intersects(reach) || reach.size().length() < min_len_px {
                 continue;
             }
-            let Some(edge) = edges.get(candidate.edge) else { continue };
-            let (Some(src), Some(tgt)) = (nodes.get_file(edge.source_node), nodes.get_file(edge.target_node)) else {
+            let Some(edge) = edges.get(candidate.edge) else {
+                continue;
+            };
+            let (Some(src), Some(tgt)) = (
+                nodes.get_file(edge.source_node),
+                nodes.get_file(edge.target_node),
+            ) else {
                 continue;
             };
 
@@ -404,7 +426,11 @@ pub fn draw_edges(
                 continue;
             }
 
-            let mut factor = if selected_edge { 1.0 } else { geometry::depth_opacity(config.opacity_mode, src.folders_apart(tgt)) };
+            let mut factor = if selected_edge {
+                1.0
+            } else {
+                geometry::depth_opacity(config.opacity_mode, src.folders_apart(tgt))
+            };
             if selected_edge {
                 factor = 1.0;
             } else if !nothing_selected
@@ -445,12 +471,6 @@ pub fn draw_edges(
             };
             let override_color = if diff_color.is_some() {
                 diff_color
-            } else if backwards && collapse.wires.is_none() {
-                Some(rgb(if selected_edge {
-                    style::SELECTED_BACKWARDS_COLOR
-                } else {
-                    style::BACKWARDS_COLOR
-                }))
             } else if config.highlight_barrel && edge.kind == EdgeKind::Barrel {
                 Some(rgb(config.barrel_color))
             } else if config.highlight_reexport && edge.kind == EdgeKind::ReExport {
@@ -458,28 +478,20 @@ pub fn draw_edges(
             } else {
                 None
             };
-            let base_color = override_color.unwrap_or_else(|| {
-                if selected_edge {
-                    rgb(config.selected_color)
-                } else if lod >= LodLevel::L4 {
-                    // Far out, thin edges turn into a quiet semantic tone.
-                    rgb(style::SEMANTIC_FADE_COLOR)
-                } else {
-                    lightness(
-                        rgb(config.relationships[edge.relationship.index()].color),
-                        config.base_lightness,
-                    )
-                }
-            });
-            if let Some(context) = &collapse.wires {
-                // The semantic levels: the edge joins the wire between its two
-                // points, painted after the loop (see `paint_wires`).
+            {
+                let context = &collapse.wires;
+                // The edge joins the wire between its two points, painted
+                // after the loop (see `paint_wires`).
                 let ends = |focus: &WireFocus| {
-                    focus.holds(edge.source_node, edge.source_span) || focus.holds(edge.target_node, edge.target_span)
+                    focus.holds(edge.source_node, edge.source_span)
+                        || focus.holds(edge.target_node, edge.target_span)
                 };
                 // The edge runs from the user to the used, as the pairs do.
                 let joins = |pairs: &[(WireFocus, WireFocus)]| {
-                    pairs.iter().any(|(from, to)| from.holds(edge.source_node, edge.source_span) && to.holds(edge.target_node, edge.target_span))
+                    pairs.iter().any(|(from, to)| {
+                        from.holds(edge.source_node, edge.source_span)
+                            && to.holds(edge.target_node, edge.target_span)
+                    })
                 };
                 jobs.push(WireJob {
                     src: src_screen,
@@ -502,92 +514,9 @@ pub fn draw_edges(
                 });
                 continue;
             }
-            let color = base_color.gamma_multiply(alpha as f32 / 255.0);
-            let width = geometry::edge_width_px(selected_edge, backwards, zoom);
-            let stroke = Stroke::new(width, color);
-
-            // The path of the edge on screen.
-            let k = config.bezier_curvature;
-            // Gradient gap: only plain edges at least Min Dist long (world px).
-            let wants_gap = config.use_gradient && override_color.is_none() && !selected_edge;
-            let curve = (config.style == EdgeStyle::Bezier).then(|| bezier_points(src_screen, src_dir, tgt_screen, tgt_dir, k, zoom));
-            // A curve with no gradient is one shape that egui flattens: its
-            // points are only worked out here when the gradient cuts it.
-            let path: Vec<Pos2> = match (config.style, curve) {
-                (EdgeStyle::Bezier, Some(ctrl)) if wants_gap => (0..=CURVE_SAMPLES).map(|i| cubic(ctrl, i as f32 / CURVE_SAMPLES as f32)).collect(),
-                (EdgeStyle::Bezier, _) => Vec::new(),
-                (EdgeStyle::Step, _) => geometry::step_points(src_screen, tgt_screen),
-                (EdgeStyle::Line, _) => vec![src_screen, tgt_screen],
-                (EdgeStyle::Pcb, _) => geometry::pcb_points(src_screen, tgt_screen),
-            };
-            // The point the arrow head points from: the last but one of the
-            // path's points.
-            let before_tip = match curve {
-                Some(ctrl) => cubic(ctrl, (CURVE_SAMPLES - 1) as f32 / CURVE_SAMPLES as f32),
-                None => path[path.len().saturating_sub(2)],
-            };
-            let gap_visible = wants_gap
-                .then(|| {
-                    geometry::gradient_visible_fraction(
-                        config.gradient_gap_mode,
-                        config.gradient_gap_pct,
-                        config.gradient_fixed_visible_px,
-                        config.gradient_min_dist,
-                        geometry::polyline_length(&path) / zoom,
-                    )
-                })
-                .flatten();
-            let arrow_len =
-                geometry::arrow_length(zoom, config.min_size_pct, config.scale_arrow_heads);
-
-            {
-                match gap_visible {
-                    Some(visible) => {
-                        gap_gradient(&mut shapes, &path, width, base_color, alpha, visible)
-                    }
-                    None if let Some(ctrl) = curve => {
-                        // The solid curve is one bezier shape, flattened by egui.
-                        shapes.push(egui::epaint::CubicBezierShape::from_points_stroke(ctrl, false, Color32::TRANSPARENT, stroke).into());
-                    }
-                    None => shapes.push(egui::Shape::line(path.clone(), stroke)),
-                }
-
-                if config.show_connection_markers {
-                    // `#9ABAF2` at alpha .5, a line tall.
-                    let marker = style::MARKER_COLOR.gamma_multiply(0.5);
-                    let line_h = crate::nodes::file_node::line_height(font_size);
-                    let radius = |proxy: bool| geometry::marker_radius(line_h, proxy, zoom);
-                    shapes.push(egui::Shape::circle_filled(src_screen, radius(src_proxy.is_some()), marker));
-                    shapes.push(egui::Shape::circle_filled(tgt_screen, radius(tgt_proxy.is_some()), marker));
-                }
-
-                // No arrow on backwards edges, nor when the gap leaves no
-                // stroke at the tips. Arrows share a 16 px grid: the highest
-                // priority wins a cell (decided after the loop).
-                let hidden = world_backwards || gap_visible.is_some_and(|v| v <= 0.0);
-                if arrow_head_visible(config, is_connected, nothing_selected) && !hidden {
-                    arrows.push(ArrowJob {
-                        from: before_tip,
-                        tip: tgt_screen,
-                        color,
-                        length: arrow_len,
-                        priority: geometry::arrow_priority(
-                            selected_edge,
-                            backwards,
-                            selected_edge && !selection.symbols().is_empty(),
-                        ),
-                    });
-                }
-            }
         }
     }
-    painter.extend(shapes);
-    let tips: Vec<(Pos2, u8)> = arrows.iter().map(|a| (a.tip, a.priority)).collect();
-    for index in geometry::arrows_to_draw(&tips) {
-        let a = &arrows[index];
-        draw_arrow_head(painter, a.from, a.tip, a.color, a.length);
-    }
-    collapse.wires.as_ref().and_then(|context| paint_wires(painter, jobs, context, nodes, collapse.symbol_dim))
+    paint_wires(painter, jobs, &collapse.wires, nodes, collapse.symbol_dim)
 }
 
 /// The edges that join the same two points become one wire with a count.
@@ -624,14 +553,21 @@ fn fan_out(wires: &mut [WireJob]) {
     for at_source in [true, false] {
         let mut groups: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
         for (index, wire) in wires.iter().enumerate() {
-            groups.entry(key(if at_source { wire.src } else { wire.tgt })).or_default().push(index);
+            groups
+                .entry(key(if at_source { wire.src } else { wire.tgt }))
+                .or_default()
+                .push(index);
         }
         for group in groups.values().filter(|group| group.len() > 1) {
             let ends: Vec<(Pos2, f32)> = group
                 .iter()
                 .map(|&index| {
                     let wire = &wires[index];
-                    if at_source { (wire.tgt, wire.src_room) } else { (wire.src, wire.tgt_room) }
+                    if at_source {
+                        (wire.tgt, wire.src_room)
+                    } else {
+                        (wire.src, wire.tgt_room)
+                    }
                 })
                 .collect();
             for (&index, offset) in group.iter().zip(wires::fan_offsets(&ends)) {
@@ -648,8 +584,15 @@ fn fan_out(wires: &mut [WireJob]) {
 /// The name a wire's end is called by in a label: the word of the definition
 /// when the edge names one, with its file.
 fn end_name(nodes: &NodeStore, node: u64, name: Option<NameSpan>) -> String {
-    let Some(file) = nodes.get_file(node) else { return String::new() };
-    let word = name.and_then(|span| file.content.lines().nth(span.line)?.get(span.start_byte..span.end_byte));
+    let Some(file) = nodes.get_file(node) else {
+        return String::new();
+    };
+    let word = name.and_then(|span| {
+        file.content
+            .lines()
+            .nth(span.line)?
+            .get(span.start_byte..span.end_byte)
+    });
     match word {
         Some(word) => format!("{}  ·  {word}", file.file_name()),
         None => file.file_name().to_owned(),
@@ -660,7 +603,11 @@ fn end_name(nodes: &NodeStore, node: u64, name: Option<NameSpan>) -> String {
 /// leaves the view for, what the wire under the pointer joins.
 fn paint_pill(painter: &egui::Painter, at: Pos2, align: egui::Align2, text: &str) {
     let tokens = crate::ui::tokens::tokens();
-    let galley = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(10.5), tokens.fg2);
+    let galley = painter.layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::proportional(10.5),
+        tokens.fg2,
+    );
     let size = galley.size() + egui::vec2(12.0, 6.0);
     let mut rect = align.anchor_size(at, size);
     // Kept inside the canvas.
@@ -671,7 +618,13 @@ fn paint_pill(painter: &egui::Painter, at: Pos2, align: egui::Align2, text: &str
             (clip.top() - rect.top()).max(0.0) - (rect.bottom() - clip.bottom()).max(0.0),
         ));
     }
-    painter.rect(rect, 6.0, tokens.bg3, Stroke::new(1.0_f32, tokens.border1), egui::StrokeKind::Inside);
+    painter.rect(
+        rect,
+        6.0,
+        tokens.bg3,
+        Stroke::new(1.0_f32, tokens.border1),
+        egui::StrokeKind::Inside,
+    );
     painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, tokens.fg2);
 }
 
@@ -690,7 +643,10 @@ fn paint_wires(
     fan_out(&mut wires);
     let shape = |wire: &WireJob| {
         let curve = wires::direct_curve(wire.src, wire.src_dir, wire.tgt, wire.tgt_dir);
-        (curve, wires::classify(wire.cycle, curve, clip.width(), &context.obstacles))
+        (
+            curve,
+            wires::classify(wire.cycle, curve, clip.width(), &context.obstacles),
+        )
     };
     // The loops that leave the same end run side by side.
     let mut lanes: HashMap<(i32, i32), usize> = HashMap::new();
@@ -700,33 +656,44 @@ fn paint_wires(
             if shape(wire).1 != WireKind::Cycle {
                 return 0;
             }
-            let lane = lanes.entry((wire.src.x.round() as i32, (wire.src.y / 24.0).round() as i32)).or_default();
+            let lane = lanes
+                .entry((
+                    wire.src.x.round() as i32,
+                    (wire.src.y / 24.0).round() as i32,
+                ))
+                .or_default();
             *lane += 1;
             *lane - 1
         })
         .collect();
     // The wire under the pointer: the nearest within reach. A bridge is
     // only where it is drawn, at its two ends.
-    let hovered = context.pointer.filter(|at| clip.contains(*at)).and_then(|at| {
-        wires
-            .iter()
-            .enumerate()
-            .map(|(index, wire)| {
-                let (curve, kind) = shape(wire);
-                let distance = match kind {
-                    WireKind::Direct => wires::distance_to_curve(curve, at),
-                    WireKind::Bridge => wires::bridge_stubs(curve)
-                        .iter()
-                        .map(|stub| wires::distance_to_curve(*stub, at))
-                        .fold(f32::INFINITY, f32::min),
-                    WireKind::Cycle => wires::distance_to_path(&wires::cycle_path(wire.src, wire.tgt, lane_of[index]), at),
-                };
-                (index, distance)
-            })
-            .filter(|(_, distance)| *distance <= wires::HIT_PX)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(index, _)| index)
-    });
+    let hovered = context
+        .pointer
+        .filter(|at| clip.contains(*at))
+        .and_then(|at| {
+            wires
+                .iter()
+                .enumerate()
+                .map(|(index, wire)| {
+                    let (curve, kind) = shape(wire);
+                    let distance = match kind {
+                        WireKind::Direct => wires::distance_to_curve(curve, at),
+                        WireKind::Bridge => wires::bridge_stubs(curve)
+                            .iter()
+                            .map(|stub| wires::distance_to_curve(*stub, at))
+                            .fold(f32::INFINITY, f32::min),
+                        WireKind::Cycle => wires::distance_to_path(
+                            &wires::cycle_path(wire.src, wire.tgt, lane_of[index]),
+                            at,
+                        ),
+                    };
+                    (index, distance)
+                })
+                .filter(|(_, distance)| *distance <= wires::HIT_PX)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(index, _)| index)
+        });
     // The quiet web first, then what is being read, then the traced path.
     let marks_of = |index: usize| {
         let wire = &wires[index];
@@ -743,7 +710,11 @@ fn paint_wires(
     };
     let rank = |index: usize| {
         let marks = marks_of(index);
-        let read = if context.tracing { marks.lit } else { marks.connected || marks.focused };
+        let read = if context.tracing {
+            marks.lit
+        } else {
+            marks.connected || marks.focused
+        };
         (marks.traced, marks.pointed, read)
     };
     let mut order: Vec<usize> = (0..wires.len()).collect();
@@ -753,45 +724,80 @@ fn paint_wires(
         let wire = &wires[index];
         let pointed = hovered == Some(index);
         let (curve, kind) = shape(wire);
-        let (tone, strength) = wire_tone(WireMarks { cycle: kind == WireKind::Cycle, ..marks_of(index) }, context.tracing);
+        let (tone, strength) = wire_tone(
+            WireMarks {
+                cycle: kind == WireKind::Cycle,
+                ..marks_of(index)
+            },
+            context.tracing,
+        );
         // A wire that is read whole has the marks of its way.
         let lit = strength == 255;
         let colors = match (tone, wire.override_color) {
             (WireTone::Trace, _) => WireColors::trace(),
-            (WireTone::Own, Some(color)) => WireColors { start: color, end: color },
+            (WireTone::Own, Some(color)) => WireColors {
+                start: color,
+                end: color,
+            },
             (WireTone::Lowlight, _) => WireColors::lowlight(),
             (WireTone::Cycle, _) => WireColors::cycle(),
             (WireTone::Normal | WireTone::Own, _) => WireColors::normal(),
         };
         // What the trace reads stays whole when a symbol dims the rest.
-        let kept = wire.traced || if context.tracing { wire.lit } else { wire.connected };
+        let kept = wire.traced
+            || if context.tracing {
+                wire.lit
+            } else {
+                wire.connected
+            };
         let strength = symbol_dimmed(strength, kept, symbol_dim);
         if strength < 2 {
             continue;
         }
         let fade = strength as f32 / 255.0;
         let width = wires::weight_px(base, wire.count) + if pointed { 1.0 } else { 0.0 };
-        let arrow_from = paint_wire(painter, kind, curve, wire.src, wire.tgt, colors, strength, width, lane_of[index]);
+        let arrow_from = paint_wire(
+            painter,
+            kind,
+            curve,
+            wire.src,
+            wire.tgt,
+            colors,
+            strength,
+            width,
+            lane_of[index],
+        );
         // Every wire ends in an open arrow head.
         let head_color = colors.end.gamma_multiply(fade);
-        if let Some(head) = wires::arrow_head(arrow_from, wire.tgt, (width / wires::STROKE_PX).max(1.0)) {
-            painter.add(egui::Shape::line(head.to_vec(), Stroke::new(width.min(3.0), head_color)));
+        if let Some(head) =
+            wires::arrow_head(arrow_from, wire.tgt, (width / wires::STROKE_PX).max(1.0))
+        {
+            painter.add(egui::Shape::line(
+                head.to_vec(),
+                Stroke::new(width.min(3.0), head_color),
+            ));
         }
         // The hidden middle of a bridge shows, dashed, as the pointer nears
         // it, and whole while the pointer is on one of its ends.
         if kind == WireKind::Bridge {
-            let middle = wires::split_cubic(curve, wires::STUB_FRACTION, 1.0 - wires::STUB_FRACTION);
+            let middle =
+                wires::split_cubic(curve, wires::STUB_FRACTION, 1.0 - wires::STUB_FRACTION);
             let alpha = if pointed {
                 wires::BRIDGE_MIDDLE_ALPHA
             } else {
                 context
                     .pointer
                     .filter(|at| clip.contains(*at))
-                    .map_or(0.0, |at| wires::bridge_middle_alpha(wires::distance_to_curve(middle, at)))
+                    .map_or(0.0, |at| {
+                        wires::bridge_middle_alpha(wires::distance_to_curve(middle, at))
+                    })
             };
             if alpha > 0.01 {
-                let points: Vec<Pos2> = (0..=CURVE_SAMPLES).map(|i| cubic(middle, i as f32 / CURVE_SAMPLES as f32)).collect();
-                let stroke = Stroke::new(wires::DENSE_STROKE_PX, colors.at(0.5).gamma_multiply(alpha));
+                let points: Vec<Pos2> = (0..=CURVE_SAMPLES)
+                    .map(|i| cubic(middle, i as f32 / CURVE_SAMPLES as f32))
+                    .collect();
+                let stroke =
+                    Stroke::new(wires::DENSE_STROKE_PX, colors.at(0.5).gamma_multiply(alpha));
                 painter.extend(egui::Shape::dashed_line(&points, stroke, 6.0, 5.0));
             }
         }
@@ -802,19 +808,34 @@ fn paint_wires(
             WireKind::Direct => {
                 // Marks along the wire show which way it goes.
                 for (at, way) in wires::flow_marks(curve) {
-                    let Some(mark) = wires::flow_chevron(at, way) else { continue };
+                    let Some(mark) = wires::flow_chevron(at, way) else {
+                        continue;
+                    };
                     let t = ((at.x - wire.src.x) / (wire.tgt.x - wire.src.x).abs().max(1.0)).abs();
-                    painter.add(egui::Shape::line(mark.to_vec(), Stroke::new(wires::DENSE_STROKE_PX, colors.at(t).gamma_multiply(0.9))));
+                    painter.add(egui::Shape::line(
+                        mark.to_vec(),
+                        Stroke::new(wires::DENSE_STROKE_PX, colors.at(t).gamma_multiply(0.9)),
+                    ));
                 }
             }
             WireKind::Bridge => {
                 // Where each end goes, since the wire does not show it.
                 let [first, last] = wires::bridge_stubs(curve);
                 if clip.contains(first[3]) {
-                    paint_pill(painter, first[3] + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, &format!("→ {}", end_name(nodes, wire.target_node, wire.name)));
+                    paint_pill(
+                        painter,
+                        first[3] + egui::vec2(6.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        &format!("→ {}", end_name(nodes, wire.target_node, wire.name)),
+                    );
                 }
                 if clip.contains(last[0]) && !clip.contains(first[3]) {
-                    paint_pill(painter, last[0] - egui::vec2(6.0, 0.0), egui::Align2::RIGHT_CENTER, &format!("{} →", end_name(nodes, wire.source_node, None)));
+                    paint_pill(
+                        painter,
+                        last[0] - egui::vec2(6.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                        &format!("{} →", end_name(nodes, wire.source_node, None)),
+                    );
                 }
             }
             WireKind::Cycle => {}
@@ -822,23 +843,46 @@ fn paint_wires(
         // An end out of view is named at the border the wire leaves by.
         if kind != WireKind::Bridge {
             if let Some(at) = wires::exit_point(wire.src, wire.tgt, clip) {
-                paint_pill(painter, at, egui::Align2::CENTER_CENTER, &format!("→ {}", end_name(nodes, wire.target_node, wire.name)));
+                paint_pill(
+                    painter,
+                    at,
+                    egui::Align2::CENTER_CENTER,
+                    &format!("→ {}", end_name(nodes, wire.target_node, wire.name)),
+                );
             } else if let Some(at) = wires::exit_point(wire.tgt, wire.src, clip) {
-                paint_pill(painter, at, egui::Align2::CENTER_CENTER, &format!("{} →", end_name(nodes, wire.source_node, None)));
+                paint_pill(
+                    painter,
+                    at,
+                    egui::Align2::CENTER_CENTER,
+                    &format!("{} →", end_name(nodes, wire.source_node, None)),
+                );
             }
         }
     }
     let wire = &wires[hovered?];
     if let Some(at) = context.pointer {
-        let uses = if wire.count == 1 { "1 use".to_owned() } else { format!("{} uses", wire.count) };
+        let uses = if wire.count == 1 {
+            "1 use".to_owned()
+        } else {
+            format!("{} uses", wire.count)
+        };
         let text = format!(
             "{}  →  {}  ·  {uses}",
             end_name(nodes, wire.source_node, None),
             end_name(nodes, wire.target_node, wire.name)
         );
-        paint_pill(painter, at + egui::vec2(12.0, -14.0), egui::Align2::LEFT_BOTTOM, &text);
+        paint_pill(
+            painter,
+            at + egui::vec2(12.0, -14.0),
+            egui::Align2::LEFT_BOTTOM,
+            &text,
+        );
     }
-    Some(WireHover { source_node: wire.source_node, target_node: wire.target_node, count: wire.count })
+    Some(WireHover {
+        source_node: wire.source_node,
+        target_node: wire.target_node,
+        count: wire.count,
+    })
 }
 
 /// Paints one wire of a semantic level and returns the point the arrow head
@@ -866,20 +910,37 @@ fn paint_wire(
             PathStroke::new(width, colors.start.gamma_multiply(fade))
         } else {
             PathStroke::new_uv(width, move |rect: Rect, at: Pos2| {
-                colors.at((at.x - rect.left()) / rect.width().max(1.0)).gamma_multiply(fade)
+                colors
+                    .at((at.x - rect.left()) / rect.width().max(1.0))
+                    .gamma_multiply(fade)
             })
         }
     };
     match kind {
         WireKind::Direct => {
-            painter.add(CubicBezierShape::from_points_stroke(curve, false, Color32::TRANSPARENT, stroke(colors)));
+            painter.add(CubicBezierShape::from_points_stroke(
+                curve,
+                false,
+                Color32::TRANSPARENT,
+                stroke(colors),
+            ));
             cubic(curve, 0.97)
         }
         WireKind::Bridge => {
             let [first, last] = wires::bridge_stubs(curve);
             let solid = |color: Color32| PathStroke::new(width, color.gamma_multiply(fade));
-            painter.add(CubicBezierShape::from_points_stroke(first, false, Color32::TRANSPARENT, solid(colors.start)));
-            painter.add(CubicBezierShape::from_points_stroke(last, false, Color32::TRANSPARENT, solid(colors.end)));
+            painter.add(CubicBezierShape::from_points_stroke(
+                first,
+                false,
+                Color32::TRANSPARENT,
+                solid(colors.start),
+            ));
+            painter.add(CubicBezierShape::from_points_stroke(
+                last,
+                false,
+                Color32::TRANSPARENT,
+                solid(colors.end),
+            ));
             cubic(last, 0.9)
         }
         WireKind::Cycle => {
@@ -889,15 +950,6 @@ fn paint_wire(
             from
         }
     }
-}
-
-/// An arrow head waiting for the collision pass.
-struct ArrowJob {
-    from: Pos2,
-    tip: Pos2,
-    color: Color32,
-    length: f32,
-    priority: u8,
 }
 
 /// Touch the side of the actual name facing the other endpoint, not the file
@@ -948,16 +1000,6 @@ fn box_anchor(rect: Rect, side: PortSide) -> (Pos2, f32) {
     }
 }
 
-/// Arrow heads follow v2's "Arrow Heads › Only selected": with `only_selected`
-/// on they mark only the edges of the current selection.
-fn arrow_head_visible(
-    config: &EdgeStyleConfig,
-    is_connected: bool,
-    nothing_selected: bool,
-) -> bool {
-    config.show_arrow_heads && (!config.only_selected || (is_connected && !nothing_selected))
-}
-
 fn rgb(c: [f32; 3]) -> Color32 {
     Color32::from_rgb(
         (c[0] * 255.0) as u8,
@@ -966,88 +1008,145 @@ fn rgb(c: [f32; 3]) -> Color32 {
     )
 }
 
-/// Channels of `color` scaled by `percent` (100 keeps it).
-fn lightness(color: Color32, percent: f32) -> Color32 {
-    let f = (percent / 100.0).clamp(0.0, 2.0);
-    let c = |v: u8| ((v as f32 * f).round()).clamp(0.0, 255.0) as u8;
-    Color32::from_rgb(c(color.r()), c(color.g()), c(color.b()))
-}
-
-/// Gradient gap: the stroke is full at both tips and fades to nothing toward
-/// the middle, leaving the `visible` share of each end drawn (see
-/// [`geometry::gradient_alpha`]).
-fn gap_gradient(
-    shapes: &mut Vec<egui::Shape>,
-    path: &[Pos2],
-    width: f32,
-    base: Color32,
-    alpha: u8,
-    visible: f32,
-) {
-    for (a, b, t) in geometry::polyline_pieces_where(path, CURVE_SAMPLES, |t| geometry::gradient_alpha(t, visible) > 0.0) {
-        let f = geometry::gradient_alpha(t, visible);
-        let c = Color32::from_rgba_unmultiplied(
-            base.r(),
-            base.g(),
-            base.b(),
-            (alpha as f32 * f).round() as u8,
-        );
-        shapes.push(egui::Shape::line_segment([a, b], Stroke::new(width, c)));
-    }
-}
-
-fn draw_arrow_head(painter: &egui::Painter, from: Pos2, to: Pos2, color: Color32, arrow_size: f32) {
-    let dir = Vec2::new(to.x - from.x, to.y - from.y);
-    let len = dir.length();
-    if len < 1.0 {
-        return;
-    }
-    let dir = dir / len;
-    let perp = Vec2::new(-dir.y, dir.x);
-
-    let tip = to;
-    let half = geometry::arrow_half_width(arrow_size);
-    let left = tip - dir * arrow_size + perp * half;
-    let right = tip - dir * arrow_size - perp * half;
-
-    painter.add(egui::Shape::convex_polygon(
-        vec![tip, left, right],
-        color,
-        Stroke::NONE,
-    ));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn with_the_trace_open_one_rule_says_which_wires_are_lit() {
-        let marks = |traced, lit, pointed| WireMarks { traced, lit, pointed, ..WireMarks::default() };
-        assert_eq!(wire_tone(marks(true, false, false), true), (WireTone::Trace, 255), "the trail is gold");
-        assert_eq!(wire_tone(marks(true, true, false), true), (WireTone::Trace, 255), "and gold comes before lit");
-        assert_eq!(wire_tone(marks(false, true, false), true), (WireTone::Normal, 255), "what the trace meets keeps the wires' colors");
-        assert_eq!(wire_tone(marks(false, false, true), true), (WireTone::Normal, 255), "the wire under the pointer is still read");
+        let marks = |traced, lit, pointed| WireMarks {
+            traced,
+            lit,
+            pointed,
+            ..WireMarks::default()
+        };
+        assert_eq!(
+            wire_tone(marks(true, false, false), true),
+            (WireTone::Trace, 255),
+            "the trail is gold"
+        );
+        assert_eq!(
+            wire_tone(marks(true, true, false), true),
+            (WireTone::Trace, 255),
+            "and gold comes before lit"
+        );
+        assert_eq!(
+            wire_tone(marks(false, true, false), true),
+            (WireTone::Normal, 255),
+            "what the trace meets keeps the wires' colors"
+        );
+        assert_eq!(
+            wire_tone(marks(false, false, true), true),
+            (WireTone::Normal, 255),
+            "the wire under the pointer is still read"
+        );
         // Everything else is quiet, whatever is selected, hovered or colored.
         for bits in 0..16 {
-            let other = WireMarks { connected: bits & 1 != 0, focused: bits & 2 != 0, lowlight: bits & 4 != 0, own_color: bits & 8 != 0, ..WireMarks::default() };
-            assert_eq!(wire_tone(other, true), (WireTone::Lowlight, LOWLIGHT_STRENGTH), "{other:?}");
+            let other = WireMarks {
+                connected: bits & 1 != 0,
+                focused: bits & 2 != 0,
+                lowlight: bits & 4 != 0,
+                own_color: bits & 8 != 0,
+                ..WireMarks::default()
+            };
+            assert_eq!(
+                wire_tone(other, true),
+                (WireTone::Lowlight, LOWLIGHT_STRENGTH),
+                "{other:?}"
+            );
         }
-        assert_eq!(wire_tone(WireMarks { lit: true, cycle: true, ..WireMarks::default() }, true), (WireTone::Cycle, 255));
-        assert_eq!(wire_tone(WireMarks { lit: true, own_color: true, ..WireMarks::default() }, true), (WireTone::Own, 255));
+        assert_eq!(
+            wire_tone(
+                WireMarks {
+                    lit: true,
+                    cycle: true,
+                    ..WireMarks::default()
+                },
+                true
+            ),
+            (WireTone::Cycle, 255)
+        );
+        assert_eq!(
+            wire_tone(
+                WireMarks {
+                    lit: true,
+                    own_color: true,
+                    ..WireMarks::default()
+                },
+                true
+            ),
+            (WireTone::Own, 255)
+        );
     }
 
     #[test]
     fn with_the_trace_closed_the_selection_and_the_pointer_light_the_wires() {
         let idle = WireMarks::default();
         assert_eq!(wire_tone(idle, false), (WireTone::Normal, IDLE_STRENGTH));
-        assert_eq!(wire_tone(WireMarks { connected: true, ..idle }, false), (WireTone::Normal, 255));
-        assert_eq!(wire_tone(WireMarks { focused: true, lowlight: true, ..idle }, false), (WireTone::Normal, 255));
-        assert_eq!(wire_tone(WireMarks { lowlight: true, ..idle }, false), (WireTone::Lowlight, LOWLIGHT_STRENGTH));
-        assert_eq!(wire_tone(WireMarks { lowlight: true, own_color: true, ..idle }, false), (WireTone::Own, LOWLIGHT_STRENGTH));
-        assert_eq!(wire_tone(WireMarks { cycle: true, ..idle }, false), (WireTone::Cycle, IDLE_STRENGTH));
+        assert_eq!(
+            wire_tone(
+                WireMarks {
+                    connected: true,
+                    ..idle
+                },
+                false
+            ),
+            (WireTone::Normal, 255)
+        );
+        assert_eq!(
+            wire_tone(
+                WireMarks {
+                    focused: true,
+                    lowlight: true,
+                    ..idle
+                },
+                false
+            ),
+            (WireTone::Normal, 255)
+        );
+        assert_eq!(
+            wire_tone(
+                WireMarks {
+                    lowlight: true,
+                    ..idle
+                },
+                false
+            ),
+            (WireTone::Lowlight, LOWLIGHT_STRENGTH)
+        );
+        assert_eq!(
+            wire_tone(
+                WireMarks {
+                    lowlight: true,
+                    own_color: true,
+                    ..idle
+                },
+                false
+            ),
+            (WireTone::Own, LOWLIGHT_STRENGTH)
+        );
+        assert_eq!(
+            wire_tone(
+                WireMarks {
+                    cycle: true,
+                    ..idle
+                },
+                false
+            ),
+            (WireTone::Cycle, IDLE_STRENGTH)
+        );
         // Lit by a trace means nothing once the tray is closed.
-        assert_eq!(wire_tone(WireMarks { lit: true, lowlight: true, ..idle }, false), (WireTone::Lowlight, LOWLIGHT_STRENGTH));
+        assert_eq!(
+            wire_tone(
+                WireMarks {
+                    lit: true,
+                    lowlight: true,
+                    ..idle
+                },
+                false
+            ),
+            (WireTone::Lowlight, LOWLIGHT_STRENGTH)
+        );
     }
 
     fn file(content: &str, x: f32) -> FileNode {
@@ -1097,35 +1196,6 @@ mod tests {
             node.line_anchor_y(0, 10.0).unwrap(),
             "the marker row"
         );
-    }
-
-    fn config(only_selected: bool, opacity_mode: OpacityMode) -> EdgeStyleConfig {
-        EdgeStyleConfig {
-            only_selected,
-            opacity_mode,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn lightness_scales_the_channels() {
-        let c = Color32::from_rgb(100, 120, 160);
-        assert_eq!(lightness(c, 100.0), c);
-        assert_eq!(lightness(c, 50.0), Color32::from_rgb(50, 60, 80));
-        assert_eq!(lightness(c, 200.0), Color32::from_rgb(200, 240, 255));
-    }
-
-    #[test]
-    fn arrow_heads_only_on_the_selection_when_only_selected() {
-        let mut cfg = config(true, OpacityMode::Depth);
-        cfg.show_arrow_heads = true;
-        assert!(!arrow_head_visible(&cfg, false, true), "nothing selected");
-        assert!(!arrow_head_visible(&cfg, false, false), "unconnected");
-        assert!(arrow_head_visible(&cfg, true, false), "selection edge");
-        cfg.only_selected = false;
-        assert!(arrow_head_visible(&cfg, false, true), "all edges");
-        cfg.show_arrow_heads = false;
-        assert!(!arrow_head_visible(&cfg, true, false), "arrows off");
     }
 
     #[test]

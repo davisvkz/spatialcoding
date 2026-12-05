@@ -37,11 +37,20 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     app.settle_relations();
     app.run();
     // Architecture: the folder is a card and the file is a ghost with its name.
-    assert!(texts(&app).iter().any(|s| s == "scopes.ts"), "the file's ghost is labelled");
+    assert!(
+        texts(&app).iter().any(|s| s == "scopes.ts"),
+        "the file's ghost is labelled"
+    );
     // The folder is titled inside its box: its name, what it is and its file count.
     let architecture = texts(&app);
-    assert!(architecture.iter().any(|s| s == "directory"), "{architecture:?}");
-    assert!(architecture.iter().any(|s| s == "1 file"), "{architecture:?}");
+    assert!(
+        architecture.iter().any(|s| s == "directory"),
+        "{architecture:?}"
+    );
+    assert!(
+        architecture.iter().any(|s| s == "1 file"),
+        "{architecture:?}"
+    );
     assert!(!texts(&app).iter().any(|s| s.contains("Counter")));
     app.get_by_label("Package").click();
     app.settle_relations();
@@ -50,8 +59,16 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     // and its constructs are ghosts with no text.
     let package = texts(&app);
     assert!(package.iter().any(|s| s == "scopes.ts"));
-    assert!(package.iter().any(|s| s == "file"), "the file card says what it is: {package:?}");
-    assert!(!package.iter().any(|s| s == "Counter" || s == "CLASS" || s == "read"), "a ghost has no name: {package:?}");
+    assert!(
+        package.iter().any(|s| s == "file"),
+        "the file card says what it is: {package:?}"
+    );
+    assert!(
+        !package
+            .iter()
+            .any(|s| s == "Counter" || s == "CLASS" || s == "read"),
+        "a ghost has no name: {package:?}"
+    );
     app.get_by_label("Module").click();
     app.settle_relations();
     app.run();
@@ -68,12 +85,19 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
         let state = app.app_state();
         let node = state.node_store.get_file(id).unwrap();
         let cards = node.cards().expect("the file is drawn as its cards");
-        assert_eq!(node.world_rect(state.settings.node_width, state.settings.font_size).width(), cards.x);
+        assert_eq!(
+            node.world_rect(state.settings.node_width, state.settings.font_size)
+                .width(),
+            cards.x
+        );
     }
 
     let method = painted_token_rect(&app, "read", app.app_state().canvas_rect);
     let sibling = painted_token_rect(&app, "reset", app.app_state().canvas_rect);
-    assert!((method.left() - sibling.left()).abs() < 1.0, "the methods of a class are stacked: {method:?} {sibling:?}");
+    assert!(
+        (method.left() - sibling.left()).abs() < 1.0,
+        "the methods of a class are stacked: {method:?} {sibling:?}"
+    );
     assert!(method.top() < sibling.top());
     click_at_stepping(&mut app, method.center(), Modifiers::NONE);
     let selected = &app.app_state().selection.symbols()[0];
@@ -83,7 +107,12 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     );
 
     // The selected card, on the screen.
-    let selected_at = |app: &App| app.state().card_on_screen(id, 1).expect("the card of `read`").left_top();
+    let selected_at = |app: &App| {
+        app.state()
+            .card_on_screen(id, 1)
+            .expect("the card of `read`")
+            .left_top()
+    };
     let selected_before = selected_at(&app);
     // The click on the method asked a language server about it: its answer
     // and its toast ask for repaints, so the frames are stepped, not run to
@@ -103,7 +132,10 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     assert!(texts(&app).iter().any(|s| s.trim() == "return"));
     let read_code = painted_token_rect(&app, "return", app.app_state().canvas_rect);
     let reset_code = painted_token_rect(&app, "this", app.app_state().canvas_rect);
-    assert!(read_code.bottom() < reset_code.top(), "the two code bodies belong to cards one under the other");
+    assert!(
+        read_code.bottom() < reset_code.top(),
+        "the two code bodies belong to cards one under the other"
+    );
     let reset_name = painted_token_rect(&app, "reset", app.app_state().canvas_rect);
     click_at_stepping(&mut app, reset_name.center(), Modifiers::NONE);
     assert_eq!(app.app_state().selection.symbols()[0].span.start, 5);
@@ -140,7 +172,10 @@ fn semantic_canvas_wheel_zoom_changes_the_size_not_the_level() {
         let delta = (target / old_zoom).ln() / 0.005;
         wheel(&mut app, CANVAS_SPOT, Vec2::new(0.0, delta), modifiers);
         let zoom = app.app_state().viewport.zoom;
-        assert!((zoom - target).abs() < 0.001, "expected {target}, got {zoom}");
+        assert!(
+            (zoom - target).abs() < 0.001,
+            "expected {target}, got {zoom}"
+        );
         assert!((app.app_state().viewport.screen_to_world(CANVAS_SPOT) - focus).length() < 0.01);
         assert!(
             app.get_by_label("Module")
@@ -148,7 +183,10 @@ fn semantic_canvas_wheel_zoom_changes_the_size_not_the_level() {
                 .is_some_and(|s| s == egui::accesskit::Toggled::True),
             "zoom {zoom} must not change the level"
         );
-        assert_eq!(app.app_state().canvas_mode(), spatialcoding::canvas::semantic::CanvasMode::Module);
+        assert_eq!(
+            app.app_state().canvas_mode(),
+            spatialcoding::canvas::semantic::CanvasMode::Module
+        );
     }
 }
 
@@ -173,8 +211,18 @@ fn semantic_canvas_double_click_drills_in_without_losing_the_pointer_anchor() {
     // Module lays the file out as its cards: what was under the pointer
     // starts at the pointer, so the file is still there.
     let state = app.app_state();
-    let file = state.node_store.get_file(id).unwrap().world_rect(state.settings.node_width, state.settings.font_size);
-    assert!(state.viewport.world_to_screen_rect(file).contains(CANVAS_SPOT + Vec2::splat(2.0)), "{file:?}");
+    let file = state
+        .node_store
+        .get_file(id)
+        .unwrap()
+        .world_rect(state.settings.node_width, state.settings.font_size);
+    assert!(
+        state
+            .viewport
+            .world_to_screen_rect(file)
+            .contains(CANVAS_SPOT + Vec2::splat(2.0)),
+        "{file:?}"
+    );
     let _ = at;
 }
 
@@ -514,11 +562,9 @@ fn selecting_a_node_lifts_its_edges_without_adding_symbol_badges() {
     );
 }
 
-/// The font of code on the canvas: the design's monospace at the levels,
-/// egui's own under its name at Classic.
+/// The font of code on the canvas is the design's monospace.
 fn is_code_family(family: &egui::FontFamily) -> bool {
     *family == egui::FontFamily::Monospace
-        || *family == egui::FontFamily::Name(spatialcoding::canvas::look::CLASSIC_CODE_FAMILY.into())
 }
 
 fn painted_token_rect(app: &App, token: &str, within: egui::Rect) -> egui::Rect {
@@ -527,7 +573,12 @@ fn painted_token_rect(app: &App, token: &str, within: egui::Rect) -> egui::Rect 
             let egui::Shape::Text(text) = shape else {
                 return None;
             };
-            let mono = text.galley.job.sections.first().is_some_and(|s| is_code_family(&s.format.font_id.family));
+            let mono = text
+                .galley
+                .job
+                .sections
+                .first()
+                .is_some_and(|s| is_code_family(&s.format.font_id.family));
             if code_only && !mono {
                 return None;
             }
@@ -549,11 +600,6 @@ fn painted_token_rect(app: &App, token: &str, within: egui::Rect) -> egui::Rect 
     found(true)
         .or_else(|| found(false))
         .unwrap_or_else(|| panic!("token {token} not painted within {within:?}"))
-}
-
-#[test]
-fn edge_endpoints_touch_the_usage_and_definition_glyphs_at_different_zooms() {
-    assert_glyph_endpoints(spatialcoding::canvas::semantic::CanvasMode::Classic);
 }
 
 #[test]
@@ -600,7 +646,10 @@ fn semantic_module_edge_ends_inside_the_destination_file_on_its_scope_card() {
         })
         .expect("draws the focused reference");
     // On the card, which is a little inside the file, not on the file's border.
-    assert!(target_rect.contains(tip) && tip.x > target_rect.left() + 2.0, "{tip:?} in {target_rect:?}");
+    assert!(
+        target_rect.contains(tip) && tip.x > target_rect.left() + 2.0,
+        "{tip:?} in {target_rect:?}"
+    );
     assert!(tip.x < hello.left() && tip.y >= hello.top());
 }
 
@@ -1269,14 +1318,14 @@ fn the_file_name_sticks_to_the_top_when_the_node_top_scrolls_off_and_the_hovered
         "the name sits at the top of the canvas as a pill: {pills:?} in {canvas:?}"
     );
 
-    // The pointer over a code line paints a faint band on it: blue at Classic.
+    // The pointer over a code line paints a faint band on it.
     let at = Pos2::new(canvas.center().x, canvas.center().y - 60.0);
     app.input_mut().events.push(egui::Event::PointerMoved(at));
     app.step();
     let bands = frame_shapes(&app)
         .iter()
         .filter(
-            |s| matches!(s, egui::Shape::Rect(r) if r.fill == spatialcoding::canvas::classic::hover_band()),
+            |s| matches!(s, egui::Shape::Rect(r) if r.fill == egui::Color32::from_white_alpha(10)),
         )
         .count();
     assert_eq!(
@@ -1304,20 +1353,17 @@ fn g_and_shift_g_step_the_detail_level_and_the_command_sets_it() {
     app.show_at(app.node_position(id), CANVAS_SPOT);
     let level = |app: &App| app.app_state().canvas_mode();
 
-    // From the plain canvas, G turns the levels on where the zoom is.
-    assert_eq!(level(&app), CanvasMode::Classic);
-    let zoom_before = app.app_state().viewport.zoom;
-    app.press_key(Key::G);
-    app.run();
-    assert_eq!(level(&app), CanvasMode::for_zoom(zoom_before));
-    assert_eq!(app.app_state().viewport.zoom, zoom_before, "turning the levels on does not zoom");
+    assert_eq!(level(&app), CanvasMode::Code);
 
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Package, None);
     app.run();
     app.press_key(Key::G);
     app.run();
     assert_eq!(level(&app), CanvasMode::Module);
-    assert_eq!(app.app_state().viewport.zoom, CanvasMode::Module.preset_zoom().unwrap());
+    assert_eq!(
+        app.app_state().viewport.zoom,
+        CanvasMode::Module.preset_zoom().unwrap()
+    );
     app.press_key_modifiers(Modifiers::SHIFT, Key::G);
     app.run();
     assert_eq!(level(&app), CanvasMode::Package);
@@ -1325,13 +1371,20 @@ fn g_and_shift_g_step_the_detail_level_and_the_command_sets_it() {
     app.run();
     app.press_key_modifiers(Modifiers::SHIFT, Key::G);
     app.run();
-    assert_eq!(level(&app), CanvasMode::Architecture, "there is nothing below Architecture");
+    assert_eq!(
+        level(&app),
+        CanvasMode::Architecture,
+        "there is nothing below Architecture"
+    );
 
     let command = spatialcoding::commands::find("viewport:setDetailLevel").unwrap();
     let ok = (command.run)(app.app_state_mut(), &serde_json::json!({ "level": "code" }));
     assert_eq!(ok.unwrap()["level"], "code");
     assert_eq!(level(&app), CanvasMode::Code);
-    let err = (command.run)(app.app_state_mut(), &serde_json::json!({ "level": "zoomed" }));
+    let err = (command.run)(
+        app.app_state_mut(),
+        &serde_json::json!({ "level": "zoomed" }),
+    );
     assert!(err.is_err());
     assert_eq!(level(&app), CanvasMode::Code, "a bad name changes nothing");
 }
@@ -1376,10 +1429,19 @@ fn module_cards_show_the_name_the_kind_and_the_visibility_of_a_rust_construct() 
             _ => None,
         })
         .collect();
-    for expected in ["Circle", "STRUCT", "PUBLIC", "IMPL", "area", "METHOD", "hidden", "r", "FIELD"] {
-        assert!(texts.iter().any(|s| s == expected), "{expected:?} not painted in {texts:?}");
+    for expected in [
+        "Circle", "STRUCT", "PUBLIC", "IMPL", "area", "METHOD", "hidden", "r", "FIELD",
+    ] {
+        assert!(
+            texts.iter().any(|s| s == expected),
+            "{expected:?} not painted in {texts:?}"
+        );
     }
-    assert_eq!(texts.iter().filter(|s| *s == "PUBLIC").count(), 2, "the struct and `area`, not `hidden` or the field");
+    assert_eq!(
+        texts.iter().filter(|s| *s == "PUBLIC").count(),
+        2,
+        "the struct and `area`, not `hidden` or the field"
+    );
 }
 
 /// The fills of the rectangles drawn this frame.
@@ -1413,7 +1475,10 @@ fn package_ghosts_follow_the_module_cards_two_levels_deep_without_names() {
     app.run();
     let fills = rect_fills(&app);
     for hue in [Hue::Type, Hue::Impl, Hue::Method, Hue::Trait, Hue::Field] {
-        assert!(fills.contains(&scope_palette(hue).bg), "a {hue:?} ghost is drawn");
+        assert!(
+            fills.contains(&scope_palette(hue).bg),
+            "a {hue:?} ghost is drawn"
+        );
     }
     // A ghost of the second level is inside the ghost of its container: the
     // field in the struct, the method in the impl.
@@ -1427,11 +1492,22 @@ fn package_ghosts_follow_the_module_cards_two_levels_deep_without_names() {
             .collect()
     };
     let (structs, fields) = (ghosts_of(&app, Hue::Type), ghosts_of(&app, Hue::Field));
-    assert!(fields.iter().all(|field| structs.iter().any(|outer| outer.contains_rect(*field) && outer.width() > field.width())), "{structs:?} {fields:?}");
+    assert!(
+        fields.iter().all(|field| structs
+            .iter()
+            .any(|outer| outer.contains_rect(*field) && outer.width() > field.width())),
+        "{structs:?} {fields:?}"
+    );
     let (impls, methods) = (ghosts_of(&app, Hue::Impl), ghosts_of(&app, Hue::Method));
     assert_eq!(impls.len(), 1);
-    assert!(methods.iter().any(|method| impls[0].contains_rect(*method)), "`area` is inside the impl: {impls:?} {methods:?}");
-    assert!(methods.iter().any(|method| !impls[0].intersects(*method)), "`helper` is at the top of the file");
+    assert!(
+        methods.iter().any(|method| impls[0].contains_rect(*method)),
+        "`area` is inside the impl: {impls:?} {methods:?}"
+    );
+    assert!(
+        methods.iter().any(|method| !impls[0].intersects(*method)),
+        "`helper` is at the top of the file"
+    );
     // The line of the import is a strip one or two pixels tall, in the neutral color of a file.
     let strip = scope_palette(Hue::File).border;
     assert!(
@@ -1447,9 +1523,14 @@ fn package_ghosts_follow_the_module_cards_two_levels_deep_without_names() {
         })
         .collect();
     for name in ["Circle", "area", "helper", "Shape"] {
-        assert!(!package_texts.iter().any(|s| s == name), "`{name}` is written at Package");
+        assert!(
+            !package_texts.iter().any(|s| s == name),
+            "`{name}` is written at Package"
+        );
     }
-    assert!(package_texts.iter().any(|s| s == "shapes.rs") && package_texts.iter().any(|s| s == "file"));
+    assert!(
+        package_texts.iter().any(|s| s == "shapes.rs") && package_texts.iter().any(|s| s == "file")
+    );
     // From Package to Module the same construct gets its name.
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
     app.run();
@@ -1472,10 +1553,16 @@ fn package_ghosts_follow_the_module_cards_two_levels_deep_without_names() {
             })
             .collect()
     };
-    assert!(outlines(&app).contains(&outline), "Module draws the struct card in the Type hue");
+    assert!(
+        outlines(&app).contains(&outline),
+        "Module draws the struct card in the Type hue"
+    );
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Code, None);
     app.run();
-    assert!(outlines(&app).contains(&outline), "Code draws it in the same hue");
+    assert!(
+        outlines(&app).contains(&outline),
+        "Code draws it in the same hue"
+    );
 }
 
 #[test]
@@ -1503,7 +1590,10 @@ fn resting_on_a_block_shows_the_context_bar_and_callers_opens_the_trace_tray() {
     for _ in 0..5 {
         app.step();
     }
-    assert!(app.query_by_label("Callers").is_none(), "the bar waits for the pointer to rest");
+    assert!(
+        app.query_by_label("Callers").is_none(),
+        "the bar waits for the pointer to rest"
+    );
     for _ in 0..40 {
         app.step();
     }
@@ -1512,7 +1602,12 @@ fn resting_on_a_block_shows_the_context_bar_and_callers_opens_the_trace_tray() {
     }
 
     // Leaving the block takes the bar away.
-    app.input_mut().events.push(egui::Event::PointerMoved(Pos2::new(canvas.right() - 5.0, canvas.bottom() - 5.0)));
+    app.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(Pos2::new(
+            canvas.right() - 5.0,
+            canvas.bottom() - 5.0,
+        )));
     for _ in 0..5 {
         app.step();
     }
@@ -1528,15 +1623,34 @@ fn resting_on_a_block_shows_the_context_bar_and_callers_opens_the_trace_tray() {
         app.step();
     }
     let state = app.app_state();
-    assert_eq!(state.selection.symbols()[0].span.start, 1, "the method `read` is selected");
+    assert_eq!(
+        state.selection.symbols()[0].span.start,
+        1,
+        "the method `read` is selected"
+    );
     let trace = state.trace.as_ref().expect("the tray is open");
     assert_eq!(trace.direction(), Direction::Callers);
-    assert!(trace.primary().as_str().ends_with("read()"), "the tray is about the method: {}", trace.primary());
-    assert!(state.trace_request.is_none() && state.right_panel.is_none(), "the Dependency Edges panel is left alone");
-    assert!(app.query_by_label("Callers").is_none(), "the bar closes after a choice");
+    assert!(
+        trace.primary().as_str().ends_with("read()"),
+        "the tray is about the method: {}",
+        trace.primary()
+    );
+    assert!(
+        state.trace_request.is_none() && state.right_panel.is_none(),
+        "the Dependency Edges panel is left alone"
+    );
+    assert!(
+        app.query_by_label("Callers").is_none(),
+        "the bar closes after a choice"
+    );
 
     // Dependencies is the other way.
-    app.input_mut().events.push(egui::Event::PointerMoved(Pos2::new(canvas.right() - 5.0, canvas.bottom() - 5.0)));
+    app.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(Pos2::new(
+            canvas.right() - 5.0,
+            canvas.bottom() - 5.0,
+        )));
     for _ in 0..5 {
         app.step();
     }
@@ -1551,7 +1665,11 @@ fn resting_on_a_block_shows_the_context_bar_and_callers_opens_the_trace_tray() {
     let trace = app.app_state().trace.as_ref().expect("the tray stays open");
     assert_eq!(trace.direction(), Direction::Dependencies);
     // The method was already selected, which the bar toggles: the tray is still about the method.
-    assert!(trace.primary().as_str().ends_with("read()"), "{}", trace.primary());
+    assert!(
+        trace.primary().as_str().ends_with("read()"),
+        "{}",
+        trace.primary()
+    );
 }
 
 #[test]
@@ -1560,7 +1678,11 @@ fn explore_selects_the_block_and_opens_the_tray_on_it_without_zooming() {
 
     let fx = fixture();
     let path = fx.path("src/scopes.ts");
-    std::fs::write(&path, "class Counter {\n    read() {\n        return 1;\n    }\n}\n").unwrap();
+    std::fs::write(
+        &path,
+        "class Counter {\n    read() {\n        return 1;\n    }\n}\n",
+    )
+    .unwrap();
     let mut app = app_with_stepping(&fx, 1.0 / 60.0);
     let id = app.open(&path);
     app.show_at(app.node_position(id), Pos2::new(300.0, 250.0));
@@ -1580,11 +1702,24 @@ fn explore_selects_the_block_and_opens_the_tray_on_it_without_zooming() {
     }
     assert_eq!(app.app_state().selection.symbols()[0].span.start, 1);
     assert_eq!(app.app_state().viewport.zoom, zoom);
-    let trace = app.app_state().trace.as_ref().expect("the tray is open on the block");
-    assert!(trace.primary().as_str().ends_with("read()"), "{}", trace.primary());
+    let trace = app
+        .app_state()
+        .trace
+        .as_ref()
+        .expect("the tray is open on the block");
+    assert!(
+        trace.primary().as_str().ends_with("read()"),
+        "{}",
+        trace.primary()
+    );
     // The tray floats over the canvas, which keeps its room.
     assert_eq!(app.app_state().canvas_rect, canvas);
-    assert!(app.app_state().trace_rect.is_some_and(|tray| canvas.contains_rect(tray)), "the tray is drawn inside the canvas");
+    assert!(
+        app.app_state()
+            .trace_rect
+            .is_some_and(|tray| canvas.contains_rect(tray)),
+        "the tray is drawn inside the canvas"
+    );
 }
 
 /// The wires drawn this frame: the cubic curves (points, width) and the long
@@ -1603,7 +1738,9 @@ fn drawn_wires(app: &App) -> (Vec<Curve>, Vec<Vec<Pos2>>) {
     let loops = shapes
         .iter()
         .filter_map(|shape| match shape {
-            egui::Shape::Path(p) if p.points.len() >= 8 && p.stroke.width >= 1.0 => Some(p.points.clone()),
+            egui::Shape::Path(p) if p.points.len() >= 8 && p.stroke.width >= 1.0 => {
+                Some(p.points.clone())
+            }
             _ => None,
         })
         .collect();
@@ -1612,7 +1749,13 @@ fn drawn_wires(app: &App) -> (Vec<Curve>, Vec<Vec<Pos2>>) {
 
 /// `main.rs` and `util.rs` placed `gap` world pixels apart, main on the left
 /// (`forward`) or on the right, at the semantic `level` and `zoom`.
-fn two_files_at(fx: &Fixture, level: spatialcoding::canvas::semantic::CanvasMode, zoom: f32, gap: f32, forward: bool) -> (App, u64, u64) {
+fn two_files_at(
+    fx: &Fixture,
+    level: spatialcoding::canvas::semantic::CanvasMode,
+    zoom: f32,
+    gap: f32,
+    forward: bool,
+) -> (App, u64, u64) {
     let mut app = app_with(fx);
     let main = app.open(&fx.path("src/main.rs"));
     let util = app.open(&fx.path("src/util.rs"));
@@ -1629,7 +1772,9 @@ fn two_files_at(fx: &Fixture, level: spatialcoding::canvas::semantic::CanvasMode
         state.right_panel = None;
     }
     app.show_at(Pos2::new(gap / 2.0, 100.0), Pos2::new(700.0, 300.0));
-    app.app_state_mut().viewport.zoom_to(zoom, Pos2::new(700.0, 300.0));
+    app.app_state_mut()
+        .viewport
+        .zoom_to(zoom, Pos2::new(700.0, 300.0));
     app.run();
     (app, main, util)
 }
@@ -1659,7 +1804,8 @@ fn a_code_card_has_a_title_with_the_name_the_kind_and_the_visibility() {
             egui::Shape::Text(text)
                 if text.galley.job.text == "hello"
                     && file.contains(text.pos)
-                    && text.galley.job.sections[0].format.font_id.family == egui::FontFamily::Proportional =>
+                    && text.galley.job.sections[0].format.font_id.family
+                        == egui::FontFamily::Proportional =>
             {
                 Some(text.pos)
             }
@@ -1667,13 +1813,24 @@ fn a_code_card_has_a_title_with_the_name_the_kind_and_the_visibility() {
         })
         .unwrap();
     let code = painted_token_rect(&app, "hello", file);
-    assert!(title.y < code.top(), "the title is above the declaration: {title:?} {code:?}");
+    assert!(
+        title.y < code.top(),
+        "the title is above the declaration: {title:?} {code:?}"
+    );
     // The file is drawn as its cards: as tall as its source and the title of its card.
     let s = app.app_state();
     let node = s.node_store.get_file(util).unwrap();
-    let cards = node.cards().expect("the file is drawn as its cards at Code");
-    assert!(cards.y >= node.line_count as f32 + spatialcoding::canvas::semantic::TITLE_ROWS, "{cards:?}");
-    assert_eq!(node.size(s.settings.node_width, s.settings.font_size).x, cards.x);
+    let cards = node
+        .cards()
+        .expect("the file is drawn as its cards at Code");
+    assert!(
+        cards.y >= node.line_count as f32 + spatialcoding::canvas::semantic::TITLE_ROWS,
+        "{cards:?}"
+    );
+    assert_eq!(
+        node.size(s.settings.node_width, s.settings.font_size).x,
+        cards.x
+    );
 }
 
 #[test]
@@ -1701,9 +1858,20 @@ fn a_type_says_how_many_impls_go_with_it_and_a_gated_item_shows_its_condition() 
                 _ => None,
             })
             .collect();
-        assert_eq!(shown.iter().filter(|s| *s == "+ 2 impls").count(), 1, "{level:?}: Cart and its two impls: {shown:?}");
-        assert!(!shown.iter().any(|s| s == "+ 1 impl" || s == "+ 0 impls"), "{level:?}: Lone has no impl and says nothing");
-        assert_eq!(shown.iter().filter(|s| *s == "cfg(test)").count(), 1, "{level:?}: the gated module shows its condition");
+        assert_eq!(
+            shown.iter().filter(|s| *s == "+ 2 impls").count(),
+            1,
+            "{level:?}: Cart and its two impls: {shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|s| s == "+ 1 impl" || s == "+ 0 impls"),
+            "{level:?}: Lone has no impl and says nothing"
+        );
+        assert_eq!(
+            shown.iter().filter(|s| *s == "cfg(test)").count(),
+            1,
+            "{level:?}: the gated module shows its condition"
+        );
     }
 }
 
@@ -1712,7 +1880,12 @@ fn every_label_of_a_semantic_level_is_large_enough_to_read() {
     use spatialcoding::canvas::semantic::{CanvasMode, MIN_LABEL_PX};
 
     let fx = fixture();
-    for level in [CanvasMode::Architecture, CanvasMode::Package, CanvasMode::Module, CanvasMode::Code] {
+    for level in [
+        CanvasMode::Architecture,
+        CanvasMode::Package,
+        CanvasMode::Module,
+        CanvasMode::Code,
+    ] {
         let (mut app, main, _util) = two_files_at(&fx, level, 1.0, 900.0, true);
         spatialcoding::workspace::set_detail_level(app.app_state_mut(), level, None);
         app.run();
@@ -1720,7 +1893,9 @@ fn every_label_of_a_semantic_level_is_large_enough_to_read() {
         let file = screen_rect(&app, main).intersect(canvas);
         let mut seen = 0;
         for shape in frame_shapes(&app) {
-            let egui::Shape::Text(text) = shape else { continue };
+            let egui::Shape::Text(text) = shape else {
+                continue;
+            };
             if !file.expand(40.0).contains(text.pos) {
                 continue;
             }
@@ -1743,7 +1918,12 @@ fn screen_rect(app: &App, id: u64) -> egui::Rect {
 }
 
 fn screen_rect_in(s: &spatialcoding::state::AppState, id: u64) -> egui::Rect {
-    s.viewport.world_to_screen_rect(s.node_store.get_file(id).unwrap().world_rect(s.settings.node_width, s.settings.font_size))
+    s.viewport.world_to_screen_rect(
+        s.node_store
+            .get_file(id)
+            .unwrap()
+            .world_rect(s.settings.node_width, s.settings.font_size),
+    )
 }
 
 #[test]
@@ -1756,26 +1936,39 @@ fn semantic_wires_are_two_pixels_wide_on_the_screen_at_any_zoom() {
             let (app, _main, _util) = two_files_at(&fx, level, zoom, 1100.0, true);
             let (curves, loops) = drawn_wires(&app);
             assert!(loops.is_empty(), "a forward wire is not a loop");
-            assert!(!curves.is_empty(), "{level:?} at {zoom}: a direct wire joins the two files");
+            assert!(
+                !curves.is_empty(),
+                "{level:?} at {zoom}: a direct wire joins the two files"
+            );
             for (points, width, _) in &curves {
                 // 2 px for one edge; 3 px where the level joins the two edges
                 // of the files (`mod util;` and the call) into one wire.
-                assert!(*width == 2.0 || *width == 3.0, "{level:?} at {zoom}: {width}");
+                assert!(
+                    *width == 2.0 || *width == 3.0,
+                    "{level:?} at {zoom}: {width}"
+                );
                 // The handles are 64 px, not a share of the distance.
-                assert!(((points[1].x - points[0].x) - 64.0).abs() < 1.0 || (points[3] - points[0]).length() < 128.0, "{points:?}");
+                assert!(
+                    ((points[1].x - points[0].x) - 64.0).abs() < 1.0
+                        || (points[3] - points[0]).length() < 128.0,
+                    "{points:?}"
+                );
             }
         }
     }
 }
 
 #[test]
-fn a_wire_that_goes_back_is_a_loop_in_the_semantic_levels_and_still_a_curve_in_classic() {
+fn a_wire_that_goes_back_is_a_loop() {
     use spatialcoding::canvas::semantic::CanvasMode;
 
     let fx = fixture();
-    let (mut app, main, util) = two_files_at(&fx, CanvasMode::Module, 0.6, 1100.0, false);
+    let (app, _main, _util) = two_files_at(&fx, CanvasMode::Module, 0.6, 1100.0, false);
     let (curves, loops) = drawn_wires(&app);
-    assert!(!loops.is_empty(), "the importer is to the right of its dependency: a loop");
+    assert!(
+        !loops.is_empty(),
+        "the importer is to the right of its dependency: a loop"
+    );
     assert!(
         loops.iter().all(|l| {
             let (first, last) = (l[0], l[l.len() - 1]);
@@ -1787,21 +1980,6 @@ fn a_wire_that_goes_back_is_a_loop_in_the_semantic_levels_and_still_a_curve_in_c
         curves.iter().all(|(_, _, color)| !matches!(color, egui::epaint::ColorMode::Solid(c) if c.r() > 0xc0 && c.g() < 0x60)),
         "no red backwards curve"
     );
-
-    // The plain canvas keeps its red curve. It lays the files out again as
-    // their source: put them back the wrong way round.
-    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Classic, None);
-    app.run();
-    {
-        let state = app.app_state_mut();
-        state.node_store.get_file_mut(util).unwrap().position = Pos2::new(0.0, 0.0);
-        state.node_store.get_file_mut(main).unwrap().position = Pos2::new(1100.0, 0.0);
-    }
-    app.show_at(Pos2::new(550.0, 100.0), Pos2::new(700.0, 300.0));
-    app.run();
-    let (curves, loops) = drawn_wires(&app);
-    assert!(loops.is_empty());
-    assert!(!curves.is_empty(), "Classic draws curves");
 }
 
 #[test]
@@ -1813,17 +1991,34 @@ fn a_very_long_wire_shows_only_its_two_ends() {
     let canvas = app.app_state().canvas_rect;
     let (curves, loops) = drawn_wires(&app);
     assert!(loops.is_empty());
-    assert!(!curves.is_empty() && curves.len() % 2 == 0, "two stubs a wire: {}", curves.len());
+    assert!(
+        !curves.is_empty() && curves.len() % 2 == 0,
+        "two stubs a wire: {}",
+        curves.len()
+    );
     for (points, _, _) in &curves {
         // The whole wire would be 3600 px long. A stub leaves its card, which is as
         // wide as its title, and crosses the rest of its file.
-        assert!((points[3] - points[0]).length() < 0.75 * canvas.width(), "a stub is a short piece: {points:?}");
+        assert!(
+            (points[3] - points[0]).length() < 0.75 * canvas.width(),
+            "a stub is a short piece: {points:?}"
+        );
     }
     let (importer, exported) = (screen_rect(&app, main), screen_rect(&app, util));
     // A stub starts on the right of the card that holds the usage and ends on
     // the left of the card that holds the definition, both inside their files.
-    assert!(curves.iter().any(|(p, _, _)| importer.expand(2.0).contains(p[0])), "a stub leaves the importer");
-    assert!(curves.iter().any(|(p, _, _)| exported.expand(2.0).contains(p[3])), "a stub enters the dependency");
+    assert!(
+        curves
+            .iter()
+            .any(|(p, _, _)| importer.expand(2.0).contains(p[0])),
+        "a stub leaves the importer"
+    );
+    assert!(
+        curves
+            .iter()
+            .any(|(p, _, _)| exported.expand(2.0).contains(p[3])),
+        "a stub enters the dependency"
+    );
 }
 
 #[test]
@@ -1833,7 +2028,12 @@ fn a_wire_that_would_cross_a_third_file_is_drawn_as_two_ends() {
     let fx = fixture();
     let (mut app, main, util) = two_files_at(&fx, CanvasMode::Module, 0.3, 2400.0, true);
     let (before, _) = drawn_wires(&app);
-    assert!(before.iter().any(|(p, _, _)| (p[3] - p[0]).length() > 300.0), "one wire joins them");
+    assert!(
+        before
+            .iter()
+            .any(|(p, _, _)| (p[3] - p[0]).length() > 300.0),
+        "one wire joins them"
+    );
     // Put another file between them, level with them, so the wire runs through it.
     let middle = app.open(&fx.path("web/a.ts"));
     app.settle_edges();
@@ -1843,7 +2043,10 @@ fn a_wire_that_would_cross_a_third_file_is_drawn_as_two_ends() {
         state.node_store.get_file_mut(main).unwrap().position = Pos2::new(0.0, 0.0);
         state.node_store.get_file_mut(util).unwrap().position = Pos2::new(2400.0, 0.0);
         // Level with the wire, wherever the cards put it in the two files.
-        let wire_y = before.iter().map(|(p, _, _)| state.viewport.screen_to_world(p[0]).y).fold(f32::INFINITY, f32::min);
+        let wire_y = before
+            .iter()
+            .map(|(p, _, _)| state.viewport.screen_to_world(p[0]).y)
+            .fold(f32::INFINITY, f32::min);
         state.node_store.get_file_mut(middle).unwrap().position = Pos2::new(1000.0, wire_y - 40.0);
     }
     app.run();
@@ -1853,14 +2056,25 @@ fn a_wire_that_would_cross_a_third_file_is_drawn_as_two_ends() {
     // A file drawn as its cards is no taller than they are: only the wire
     // level with it would run through it.
     let between = screen_rect(&app, middle).shrink(2.0);
-    let through = |p: &[Pos2; 4]| (0..=32).any(|i| between.contains(spatialcoding::edges::geometry::cubic(*p, i as f32 / 32.0)));
+    let through = |p: &[Pos2; 4]| {
+        (0..=32)
+            .any(|i| between.contains(spatialcoding::edges::geometry::cubic(*p, i as f32 / 32.0)))
+    };
     assert!(
-        !curves.iter().any(|(p, _, _)| on(importer, p[0]) && on(exported, p[3]) && through(p)),
+        !curves
+            .iter()
+            .any(|(p, _, _)| on(importer, p[0]) && on(exported, p[3]) && through(p)),
         "no single wire runs through the file in between: {:?}",
         curves.iter().map(|c| c.0).collect::<Vec<_>>()
     );
-    assert!(curves.iter().any(|(p, _, _)| on(importer, p[0])), "a stub still leaves the importer");
-    assert!(curves.iter().any(|(p, _, _)| on(exported, p[3])), "a stub still enters the dependency");
+    assert!(
+        curves.iter().any(|(p, _, _)| on(importer, p[0])),
+        "a stub still leaves the importer"
+    );
+    assert!(
+        curves.iter().any(|(p, _, _)| on(exported, p[3])),
+        "a stub still enters the dependency"
+    );
 }
 
 /// The color of a curve a fraction of the way along it, whatever way it is painted.
@@ -1869,7 +2083,10 @@ fn color_at(mode: &egui::epaint::ColorMode, points: &[Pos2; 4], t: f32) -> egui:
         egui::epaint::ColorMode::Solid(color) => *color,
         egui::epaint::ColorMode::UV(paint) => {
             let rect = egui::Rect::from_two_pos(points[0], points[3]);
-            paint(rect, Pos2::new(rect.left() + rect.width() * t, rect.center().y))
+            paint(
+                rect,
+                Pos2::new(rect.left() + rect.width() * t, rect.center().y),
+            )
         }
     }
 }
@@ -1879,7 +2096,9 @@ fn drawn_arrow_heads(app: &App) -> Vec<[Pos2; 3]> {
     frame_shapes(app)
         .iter()
         .filter_map(|shape| match shape {
-            egui::Shape::Path(p) if p.points.len() == 3 && !p.closed => Some([p.points[0], p.points[1], p.points[2]]),
+            egui::Shape::Path(p) if p.points.len() == 3 && !p.closed => {
+                Some([p.points[0], p.points[1], p.points[2]])
+            }
             _ => None,
         })
         .collect()
@@ -1897,18 +2116,31 @@ fn the_edges_between_two_blocks_are_one_wire_that_ends_in_an_arrow_head() {
     let fx = fixture();
     // `main.rs` reaches `util.rs` twice: `mod util;` and the call.
     let (app, main, util) = two_files_at(&fx, CanvasMode::Package, 0.4, 1100.0, true);
-    assert!(app.app_state().edge_store.all_edges().filter(|e| e.source_node == main && e.target_node == util).count() >= 2);
+    assert!(
+        app.app_state()
+            .edge_store
+            .all_edges()
+            .filter(|e| e.source_node == main && e.target_node == util)
+            .count()
+            >= 2
+    );
     let (curves, _) = drawn_wires(&app);
     assert_eq!(curves.len(), 1, "one wire for the pair of files");
     let (points, width, color) = &curves[0];
     assert_eq!(*width, 3.0, "a pixel more for the second edge");
     // At rest the web is quiet: its colors, not at full strength.
     let start = color_at(color, points, 0.0);
-    assert!(start.b() > start.r() && start.a() < 255 && start.a() > 128, "{start:?}");
+    assert!(
+        start.b() > start.r() && start.a() < 255 && start.a() > 128,
+        "{start:?}"
+    );
     // The head: its tip is the end of the wire, its arms are behind it.
     let exported = screen_rect(&app, util);
     let heads = drawn_arrow_heads(&app);
-    let head = heads.iter().find(|head| (head[1] - points[3]).length() < 0.5).expect("an arrow head at the end of the wire");
+    let head = heads
+        .iter()
+        .find(|head| (head[1] - points[3]).length() < 0.5)
+        .expect("an arrow head at the end of the wire");
     assert!((head[1].x - exported.left()).abs() < 1.0);
     assert!(head[0].x < head[1].x && head[2].x < head[1].x && head[0].y != head[2].y);
 }
@@ -1921,7 +2153,9 @@ fn a_selected_file_names_where_its_bridge_and_its_wire_out_of_view_go() {
         frame_shapes(app)
             .iter()
             .filter_map(|shape| match shape {
-                egui::Shape::Text(text) if text.galley.job.text.contains('\u{2192}') => Some(text.galley.job.text.clone()),
+                egui::Shape::Text(text) if text.galley.job.text.contains('\u{2192}') => {
+                    Some(text.galley.job.text.clone())
+                }
                 _ => None,
             })
             .collect()
@@ -1936,7 +2170,13 @@ fn a_selected_file_names_where_its_bridge_and_its_wire_out_of_view_go() {
     app.run();
     let (curves, _) = drawn_wires(&app);
     assert_eq!(curves.len(), 2, "a bridge is drawn as its two ends");
-    assert!(labels(&app).iter().any(|s| s.starts_with('\u{2192}') && s.contains("util.rs")), "{:?}", labels(&app));
+    assert!(
+        labels(&app)
+            .iter()
+            .any(|s| s.starts_with('\u{2192}') && s.contains("util.rs")),
+        "{:?}",
+        labels(&app)
+    );
 
     // Pointing at one of its ends shows the hidden middle, dashed.
     let dashes = |app: &App| {
@@ -1952,7 +2192,11 @@ fn a_selected_file_names_where_its_bridge_and_its_wire_out_of_view_go() {
     let before = dashes(&app);
     let on_stub = spatialcoding::edges::geometry::cubic(curves[0].0, 0.5);
     pointer_to(&mut app, on_stub);
-    assert!(dashes(&app) > before + 10, "{} dashes, {before} before", dashes(&app));
+    assert!(
+        dashes(&app) > before + 10,
+        "{} dashes, {before} before",
+        dashes(&app)
+    );
 
     // A direct wire whose target is out of view: named at the border.
     let (mut app, main, util) = two_files_at(&fx, CanvasMode::Package, 0.4, 1100.0, true);
@@ -1960,9 +2204,17 @@ fn a_selected_file_names_where_its_bridge_and_its_wire_out_of_view_go() {
     let importer = app.node_position(main);
     app.show_at(importer, Pos2::new(1000.0, 300.0));
     let canvas = app.app_state().canvas_rect;
-    assert!(screen_rect(&app, util).left() > canvas.right(), "the dependency is out of view");
+    assert!(
+        screen_rect(&app, util).left() > canvas.right(),
+        "the dependency is out of view"
+    );
     let named = labels(&app);
-    assert!(named.iter().any(|s| s.starts_with('\u{2192}') && s.contains("util.rs")), "{named:?}");
+    assert!(
+        named
+            .iter()
+            .any(|s| s.starts_with('\u{2192}') && s.contains("util.rs")),
+        "{named:?}"
+    );
 }
 
 #[test]
@@ -1982,10 +2234,17 @@ fn wires_that_leave_the_same_card_are_spread_along_its_side() {
     app.run();
     let importer = screen_rect(&app, main);
     let (curves, _) = drawn_wires(&app);
-    let mut starts: Vec<f32> = curves.iter().filter(|(p, _, _)| (p[0].x - importer.right()).abs() < 1.0).map(|(p, _, _)| p[0].y).collect();
+    let mut starts: Vec<f32> = curves
+        .iter()
+        .filter(|(p, _, _)| (p[0].x - importer.right()).abs() < 1.0)
+        .map(|(p, _, _)| p[0].y)
+        .collect();
     starts.sort_by(f32::total_cmp);
     assert_eq!(starts.len(), 2, "{curves:?}");
-    assert!((starts[1] - starts[0] - 6.0).abs() < 0.5, "6 px apart on the side: {starts:?}");
+    assert!(
+        (starts[1] - starts[0] - 6.0).abs() < 0.5,
+        "6 px apart on the side: {starts:?}"
+    );
     // The upper wire goes to the upper file: they do not cross on the way out.
     let ends = |y: f32| curves.iter().find(|(p, _, _)| p[0].y == y).unwrap().0[3].y;
     assert!(ends(starts[0]) < ends(starts[1]));
@@ -2002,7 +2261,11 @@ fn pointing_at_a_wire_lights_it_and_says_what_it_joins_and_a_click_selects_both_
     pointer_to(&mut app, on_wire);
     let (curves, _) = drawn_wires(&app);
     let start = color_at(&curves[0].2, &curves[0].0, 0.0);
-    assert_eq!(start.a(), 255, "the wire under the pointer is at full strength");
+    assert_eq!(
+        start.a(),
+        255,
+        "the wire under the pointer is at full strength"
+    );
     assert_eq!(curves[0].1, 4.0, "and a pixel thicker");
     let shown: Vec<String> = frame_shapes(&app)
         .iter()
@@ -2011,7 +2274,12 @@ fn pointing_at_a_wire_lights_it_and_says_what_it_joins_and_a_click_selects_both_
             _ => None,
         })
         .collect();
-    assert!(shown.iter().any(|s| s.contains("main.rs") && s.contains("util.rs") && s.contains("2 uses")), "{shown:?}");
+    assert!(
+        shown
+            .iter()
+            .any(|s| s.contains("main.rs") && s.contains("util.rs") && s.contains("2 uses")),
+        "{shown:?}"
+    );
     click_at(&mut app, on_wire, Modifiers::NONE);
     let mut selected = app.selected();
     selected.sort();
@@ -2020,7 +2288,9 @@ fn pointing_at_a_wire_lights_it_and_says_what_it_joins_and_a_click_selects_both_
     assert_eq!(selected, both);
     // Away from the wire nothing is said, and a click there clears.
     pointer_to(&mut app, on_wire + Vec2::new(0.0, 60.0));
-    assert!(!frame_shapes(&app).iter().any(|s| matches!(s, egui::Shape::Text(t) if t.galley.job.text.contains("2 uses"))));
+    assert!(!frame_shapes(&app)
+        .iter()
+        .any(|s| matches!(s, egui::Shape::Text(t) if t.galley.job.text.contains("2 uses"))));
 }
 
 #[test]
@@ -2035,7 +2305,10 @@ fn pointing_at_a_card_lights_its_wires_and_marks_which_way_they_go() {
     pointer_to(&mut app, on_card);
     let (curves, _) = drawn_wires(&app);
     assert_eq!(color_at(&curves[0].2, &curves[0].0, 0.0).a(), 255);
-    assert!(drawn_arrow_heads(&app).len() > heads_at_rest + 3, "flow marks along the wire");
+    assert!(
+        drawn_arrow_heads(&app).len() > heads_at_rest + 3,
+        "flow marks along the wire"
+    );
 }
 
 #[test]
@@ -2045,12 +2318,18 @@ fn selecting_a_card_veils_the_cards_that_are_not_part_of_what_it_reaches() {
     let fx = fixture();
     let mut app = app_with(&fx);
     let file = fx.path("src/cards.rs");
-    std::fs::write(&file, "pub fn first() {\n    second();\n}\n\npub fn second() {}\n\npub fn third() {}\n").unwrap();
+    std::fs::write(
+        &file,
+        "pub fn first() {\n    second();\n}\n\npub fn second() {}\n\npub fn third() {}\n",
+    )
+    .unwrap();
     let id = app.open(&file);
     app.app_state_mut().settings.canvas_mode = CanvasMode::Module;
     app.show_at(app.node_position(id), Pos2::new(500.0, 200.0));
     app.run();
-    let veil = spatialcoding::ui::tokens::tokens().bg2.gamma_multiply(spatialcoding::canvas::card_style::VEIL_ALPHA);
+    let veil = spatialcoding::ui::tokens::tokens()
+        .bg2
+        .gamma_multiply(spatialcoding::canvas::card_style::VEIL_ALPHA);
     let veils = |app: &App| {
         frame_shapes(app)
             .iter()
@@ -2065,12 +2344,15 @@ fn selecting_a_card_veils_the_cards_that_are_not_part_of_what_it_reaches() {
 }
 
 #[test]
-fn the_legend_of_the_levels_opens_from_the_canvas_and_is_not_shown_at_classic() {
+fn the_legend_of_the_levels_opens_from_the_canvas() {
     use spatialcoding::canvas::semantic::CanvasMode;
 
     let fx = fixture();
     let (mut app, _main, _util) = two_files_at(&fx, CanvasMode::Module, 0.65, 900.0, true);
-    assert!(app.query_by_label("Traced path").is_none(), "closed at first");
+    assert!(
+        app.query_by_label("Traced path").is_none(),
+        "closed at first"
+    );
     app.get_by_label("Legend").click();
     app.run();
     assert!(app.app_state().legend_open);
@@ -2081,9 +2363,9 @@ fn the_legend_of_the_levels_opens_from_the_canvas_and_is_not_shown_at_classic() 
     app.get_by_label("Hide legend").click();
     app.run();
     assert!(!app.app_state().legend_open);
-    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Classic, None);
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Code, None);
     app.run();
-    assert!(app.query_by_label("Legend").is_none());
+    assert!(app.query_by_label("Legend").is_some());
 }
 
 #[test]
@@ -2105,16 +2387,35 @@ fn selecting_a_file_keeps_its_wires_and_greys_the_others() {
     app.run();
     let (importer, other) = (screen_rect(&app, main), screen_rect(&app, app_ts));
     let (curves, _) = drawn_wires(&app);
-    let from_main: Vec<_> = curves.iter().filter(|(p, _, _)| (p[0].y - importer.center().y).abs() < importer.height()).collect();
-    let from_app: Vec<_> = curves.iter().filter(|(p, _, _)| (p[0].y - other.center().y).abs() < other.height() && p[0].y > importer.bottom()).collect();
-    assert!(!from_main.is_empty() && !from_app.is_empty(), "both pairs have a wire: {} / {}", from_main.len(), from_app.len());
+    let from_main: Vec<_> = curves
+        .iter()
+        .filter(|(p, _, _)| (p[0].y - importer.center().y).abs() < importer.height())
+        .collect();
+    let from_app: Vec<_> = curves
+        .iter()
+        .filter(|(p, _, _)| {
+            (p[0].y - other.center().y).abs() < other.height() && p[0].y > importer.bottom()
+        })
+        .collect();
+    assert!(
+        !from_main.is_empty() && !from_app.is_empty(),
+        "both pairs have a wire: {} / {}",
+        from_main.len(),
+        from_app.len()
+    );
     for (points, _, color) in &from_main {
         let start = color_at(color, points, 0.0);
-        assert!(start.b() > start.r() + 40 && start.a() == 255, "the selection's wire is blue at full strength: {start:?}");
+        assert!(
+            start.b() > start.r() + 40 && start.a() == 255,
+            "the selection's wire is blue at full strength: {start:?}"
+        );
     }
     for (points, _, color) in &from_app {
         let start = color_at(color, points, 0.0);
-        assert!(start.r().abs_diff(start.b()) < 40 && start.a() < 200, "the other wire is grey and half seen: {start:?}");
+        assert!(
+            start.r().abs_diff(start.b()) < 40 && start.a() < 200,
+            "the other wire is grey and half seen: {start:?}"
+        );
     }
     let _ = util;
 }
@@ -2146,8 +2447,16 @@ fn constructs_in_a_ring_are_all_cycles_even_where_the_wire_goes_forward() {
                 None,
                 Some(LineSpan { start: 0, end: 0 }),
                 Some(LineSpan { start: 0, end: 0 }),
-                Some(NameSpan { line: 0, start_byte: 7, end_byte: 8 }),
-                Some(NameSpan { line: 0, start_byte: 16, end_byte: 17 }),
+                Some(NameSpan {
+                    line: 0,
+                    start_byte: 7,
+                    end_byte: 8,
+                }),
+                Some(NameSpan {
+                    line: 0,
+                    start_byte: 16,
+                    end_byte: 17,
+                }),
                 EdgeKind::Direct,
             );
         }
@@ -2159,18 +2468,30 @@ fn constructs_in_a_ring_are_all_cycles_even_where_the_wire_goes_forward() {
         state.relations_stamp = None;
     }
     app.show_at(Pos2::new(1000.0, 100.0), Pos2::new(700.0, 300.0));
-    app.app_state_mut().viewport.zoom_to(0.3, Pos2::new(700.0, 300.0));
+    app.app_state_mut()
+        .viewport
+        .zoom_to(0.3, Pos2::new(700.0, 300.0));
     app.run();
-    assert_eq!(app.app_state().relations.cycle_edges().len(), 3, "the ring is a cycle of constructs");
+    assert_eq!(
+        app.app_state().relations.cycle_edges().len(),
+        3,
+        "the ring is a cycle of constructs"
+    );
     let (curves, loops) = drawn_wires(&app);
-    assert_eq!(loops.len(), 3, "all three wires are loops, though two of them go forward: {} curves", curves.len());
+    assert_eq!(
+        loops.len(),
+        3,
+        "all three wires are loops, though two of them go forward: {} curves",
+        curves.len()
+    );
     assert!(curves.is_empty());
 }
 
 /// The fill and the stroke of the node box painted at `rect`.
 fn node_box(app: &App, rect: egui::Rect) -> (egui::Color32, egui::Stroke, f32) {
     let shapes = frame_shapes(app);
-    let near = |r: &egui::Rect| (r.min - rect.min).length() < 0.5 && (r.max - rect.max).length() < 0.5;
+    let near =
+        |r: &egui::Rect| (r.min - rect.min).length() < 0.5 && (r.max - rect.max).length() < 0.5;
     let fill = shapes
         .iter()
         .find_map(|s| match s {
@@ -2181,7 +2502,9 @@ fn node_box(app: &App, rect: egui::Rect) -> (egui::Color32, egui::Stroke, f32) {
     let (stroke, rounding) = shapes
         .iter()
         .find_map(|s| match s {
-            egui::Shape::Rect(r) if near(&r.rect) && r.stroke.width > 0.0 => Some((r.stroke, f32::from(r.corner_radius.nw))),
+            egui::Shape::Rect(r) if near(&r.rect) && r.stroke.width > 0.0 => {
+                Some((r.stroke, f32::from(r.corner_radius.nw)))
+            }
             _ => None,
         })
         .expect("the node has a border");
@@ -2189,15 +2512,19 @@ fn node_box(app: &App, rect: egui::Rect) -> (egui::Color32, egui::Stroke, f32) {
 }
 
 #[test]
-fn classic_nodes_are_square_one_pixel_boxes_on_the_reference_background() {
-    use spatialcoding::canvas::semantic::CanvasMode;
+fn code_nodes_use_the_theme_card() {
     let fx = fixture();
     let mut app = app_with(&fx);
     let id = app.open(&fx.path("src/util.rs"));
     app.show_at(app.node_position(id), Pos2::new(500.0, 300.0));
     let screen = |app: &App| {
         let s = app.app_state();
-        s.viewport.world_to_screen_rect(s.node_store.get_file(id).unwrap().world_rect(s.settings.node_width, s.settings.font_size))
+        s.viewport.world_to_screen_rect(
+            s.node_store
+                .get_file(id)
+                .unwrap()
+                .world_rect(s.settings.node_width, s.settings.font_size),
+        )
     };
     let background = |app: &App| {
         let canvas = app.app_state().canvas_rect;
@@ -2209,31 +2536,16 @@ fn classic_nodes_are_square_one_pixel_boxes_on_the_reference_background() {
             })
             .expect("the canvas has a background")
     };
-    let reference = egui::Color32::from_rgb(9, 9, 9);
-    assert_eq!(background(&app), reference, "the background of v2");
-    let (fill, stroke, rounding) = node_box(&app, screen(&app));
-    assert_eq!(fill, reference, "a node is the color of the canvas");
-    assert_eq!((stroke.width, stroke.color), (1.0, egui::Color32::from_rgb(0x36, 0x36, 0x36)));
-    assert_eq!(rounding, 0.0, "square corners");
-
-    // Selected: a wider pale blue border, still square.
-    app.app_state_mut().selection.select(id);
-    app.run();
-    let (_, stroke, rounding) = node_box(&app, screen(&app));
-    // `#AED6FF` at 50% as the reference's page composites it: over the canvas it is `#5C7084`.
-    assert_eq!((stroke.width, stroke.color), (2.0, spatialcoding::canvas::look::css_rgba(0xAE, 0xD6, 0xFF, 128)));
-    assert_eq!(rounding, 0.0);
-    app.app_state_mut().selection.clear();
-
-    // The levels keep the card look of their own.
-    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Code, None);
-    app.run();
     let theme = spatialcoding::ui::theme::Theme::dark();
     assert_eq!(background(&app), theme.canvas_bg);
     let (fill, stroke, rounding) = node_box(&app, screen(&app));
     assert_eq!(fill, theme.node_bg);
     assert_eq!(stroke.color, theme.node_border);
-    assert!(rounding > 0.0, "a file card has round corners");
+    assert!(rounding > 0.0);
+    app.app_state_mut().selection.select(id);
+    app.run();
+    let (_, selected, _) = node_box(&app, screen(&app));
+    assert_eq!(selected.color, theme.selected_border);
 }
 
 /// The font family and the color of the code token `token` painted on the canvas.
@@ -2242,9 +2554,12 @@ fn painted_token(app: &App, token: &str) -> (egui::FontFamily, egui::Color32) {
     frame_shapes(app)
         .iter()
         .find_map(|shape| match shape {
-            egui::Shape::Text(text) if text.galley.job.text == token && canvas.contains(text.pos) => {
+            egui::Shape::Text(text)
+                if text.galley.job.text == token && canvas.contains(text.pos) =>
+            {
                 let format = &text.galley.job.sections.first()?.format;
-                is_code_family(&format.font_id.family).then(|| (format.font_id.family.clone(), format.color))
+                is_code_family(&format.font_id.family)
+                    .then(|| (format.font_id.family.clone(), format.color))
             }
             _ => None,
         })
@@ -2252,40 +2567,38 @@ fn painted_token(app: &App, token: &str) -> (egui::FontFamily, egui::Color32) {
 }
 
 #[test]
-fn classic_code_is_github_dark_in_the_classic_code_font() {
-    use spatialcoding::canvas::look::CLASSIC_CODE_FAMILY;
+fn code_uses_the_etchpad_palette() {
     use spatialcoding::canvas::semantic::CanvasMode;
     use spatialcoding::highlight::palette::{SyntaxPalette, TokenClass};
     let fx = fixture();
     let path = fx.path("src/store.ts");
-    std::fs::write(&path, "// note\nexport function compose(a: number) {\n  return 'x'\n}\n").unwrap();
+    std::fs::write(
+        &path,
+        "// note\nexport function compose(a: number) {\n  return 'x'\n}\n",
+    )
+    .unwrap();
     let mut app = app_with(&fx);
     let id = app.open(&path);
     app.show_at(app.node_position(id), Pos2::new(500.0, 300.0));
 
-    // Classic: GitHub Dark, in egui's own monospace.
-    let classic = egui::FontFamily::Name(CLASSIC_CODE_FAMILY.into());
-    assert_eq!(painted_token(&app, "export"), (classic.clone(), egui::Color32::from_rgb(0xff, 0x7b, 0x72)), "keyword");
-    assert_eq!(painted_token(&app, "compose"), (classic.clone(), egui::Color32::from_rgb(0xd2, 0xa8, 0xff)), "function");
-    assert_eq!(painted_token(&app, "'x'"), (classic.clone(), egui::Color32::from_rgb(0xa5, 0xd6, 0xff)), "string");
-    assert_eq!(painted_token(&app, "// note"), (classic.clone(), egui::Color32::from_rgb(0x8b, 0x94, 0x9e)), "comment");
-    // The line numbers are in the same font.
-    let numbers = frame_shapes(&app).iter().any(|s| matches!(s, egui::Shape::Text(t)
-        if t.galley.job.text == "2" && t.galley.job.sections.first().is_some_and(|s| s.format.font_id.family == classic)));
-    assert!(numbers, "line numbers use the Classic code font");
-
-    // The levels: the design's palette, in the design's monospace, and no
-    // file is highlighted again for it.
+    // Every level uses the design's palette without re-highlighting.
     let highlighted = app.state().highlighted_files();
-    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Code, None);
-    app.run();
     let etchpad = |class| SyntaxPalette::Etchpad.class_color(class);
-    assert_eq!(painted_token(&app, "export"), (egui::FontFamily::Monospace, etchpad(TokenClass::Keyword)));
-    assert_eq!(painted_token(&app, "// note"), (egui::FontFamily::Monospace, etchpad(TokenClass::Comment)));
-    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Classic, None);
+    assert_eq!(
+        painted_token(&app, "export"),
+        (egui::FontFamily::Monospace, etchpad(TokenClass::Keyword))
+    );
+    assert_eq!(
+        painted_token(&app, "// note"),
+        (egui::FontFamily::Monospace, etchpad(TokenClass::Comment))
+    );
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
     app.run();
-    assert_eq!(painted_token(&app, "export").1, egui::Color32::from_rgb(0xff, 0x7b, 0x72));
-    assert_eq!(app.state().highlighted_files(), highlighted, "switching the mode recolors without highlighting again");
+    assert_eq!(
+        app.state().highlighted_files(),
+        highlighted,
+        "switching levels does not highlight again"
+    );
 }
 
 /// A Rust file with a struct, a field, a constructor and a method, at Code.
@@ -2314,7 +2627,13 @@ fn stripes(app: &App, color: egui::Color32) -> Vec<egui::Rect> {
     frame_shapes(app)
         .iter()
         .filter_map(|shape| match shape {
-            egui::Shape::Rect(r) if r.fill == color && r.rect.width() <= 8.0 && r.rect.height() > r.rect.width() * 2.0 => Some(r.rect),
+            egui::Shape::Rect(r)
+                if r.fill == color
+                    && r.rect.width() <= 8.0
+                    && r.rect.height() > r.rect.width() * 2.0 =>
+            {
+                Some(r.rect)
+            }
             _ => None,
         })
         .collect()
@@ -2332,19 +2651,40 @@ fn a_function_card_has_a_stripe_on_both_edges_a_field_on_the_left_and_a_type_non
     assert_eq!(method.len(), 6, "{method:?}");
     // The stripes of the card of `area`: the nearest one on each side of its code.
     let area = painted_token_rect(&app, "3.14", file);
-    let beside: Vec<_> = method.iter().filter(|r| r.y_range().contains(area.center().y)).collect();
-    let left = beside.iter().filter(|r| r.right() <= area.left()).max_by(|a, b| a.left().total_cmp(&b.left())).expect("a stripe at its left");
-    let right = beside.iter().filter(|r| r.left() >= area.right()).min_by(|a, b| a.left().total_cmp(&b.left())).expect("a stripe at its right");
-    assert_eq!((left.top(), left.bottom()), (right.top(), right.bottom()), "the two edges of one card");
+    let beside: Vec<_> = method
+        .iter()
+        .filter(|r| r.y_range().contains(area.center().y))
+        .collect();
+    let left = beside
+        .iter()
+        .filter(|r| r.right() <= area.left())
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .expect("a stripe at its left");
+    let right = beside
+        .iter()
+        .filter(|r| r.left() >= area.right())
+        .min_by(|a, b| a.left().total_cmp(&b.left()))
+        .expect("a stripe at its right");
+    assert_eq!(
+        (left.top(), left.bottom()),
+        (right.top(), right.bottom()),
+        "the two edges of one card"
+    );
     let around = [left, right];
 
     // The field has one, wider, at its left; the struct and the impls have none.
     let field = stripes(&app, scope_palette(Hue::Field).border);
     assert_eq!(field.len(), 1, "{field:?}");
-    assert!(field[0].width() > around[0].width(), "a field's stripe is the wider one");
+    assert!(
+        field[0].width() > around[0].width(),
+        "a field's stripe is the wider one"
+    );
     assert!(field[0].right() < painted_token_rect(&app, "radius", file).left());
     for hue in [Hue::Type, Hue::Impl, Hue::Trait] {
-        assert!(stripes(&app, scope_palette(hue).border).is_empty(), "{hue:?} is a container");
+        assert!(
+            stripes(&app, scope_palette(hue).border).is_empty(),
+            "{hue:?} is a container"
+        );
     }
 }
 
@@ -2363,27 +2703,53 @@ fn a_constructor_is_hatched_over_its_whole_card() {
             _ => None,
         })
         .collect();
-    assert!(hatch.len() > 10, "the constructor is hatched: {}", hatch.len());
+    assert!(
+        hatch.len() > 10,
+        "the constructor is hatched: {}",
+        hatch.len()
+    );
     // Every stripe runs from the top of the card to its bottom, falling to the right.
     let (top, bottom) = (hatch[0][0].y, hatch[0][1].y);
-    assert!(hatch.iter().all(|[a, b]| a.y == top && b.y == bottom && b.x > a.x));
+    assert!(hatch
+        .iter()
+        .all(|[a, b]| a.y == top && b.y == bottom && b.x > a.x));
     // The card is the one of `new`: its title and its code are inside the
     // hatched span, and the card of `area`, beside or under it, is not hatched.
     let body = painted_token_rect(&app, "0.5", file);
-    assert!(top < body.top() && body.bottom() < bottom, "the hatch goes under the code, not only the title");
+    assert!(
+        top < body.top() && body.bottom() < bottom,
+        "the hatch goes under the code, not only the title"
+    );
     assert!(bottom - top > body.height() * 4.0);
     let method = spatialcoding::canvas::scope_palette::scope_palette(Hue::Method).border;
-    let edges: Vec<egui::Rect> = stripes(&app, method).into_iter().filter(|r| r.y_range().contains(body.center().y)).collect();
-    let card_left = edges.iter().filter(|r| r.right() <= body.left()).map(|r| r.left()).fold(f32::MIN, f32::max);
-    let card_right = edges.iter().filter(|r| r.left() >= body.right()).map(|r| r.right()).fold(f32::MAX, f32::min);
+    let edges: Vec<egui::Rect> = stripes(&app, method)
+        .into_iter()
+        .filter(|r| r.y_range().contains(body.center().y))
+        .collect();
+    let card_left = edges
+        .iter()
+        .filter(|r| r.right() <= body.left())
+        .map(|r| r.left())
+        .fold(f32::MIN, f32::max);
+    let card_right = edges
+        .iter()
+        .filter(|r| r.left() >= body.right())
+        .map(|r| r.right())
+        .fold(f32::MAX, f32::min);
     // A stripe is clipped by the card: where it crosses the card's middle row it is inside the card.
     let middle = (top + bottom) * 0.5;
     for [a, b] in &hatch {
         let x = a.x + (b.x - a.x) * (middle - a.y) / (b.y - a.y);
-        assert!(x > card_left - (bottom - top) && x < card_right + (bottom - top), "{a:?} {b:?} of {card_left}..{card_right}");
+        assert!(
+            x > card_left - (bottom - top) && x < card_right + (bottom - top),
+            "{a:?} {b:?} of {card_left}..{card_right}"
+        );
     }
     let other = painted_token_rect(&app, "3.14", file);
-    assert!(other.top() > bottom || other.left() > card_right, "`area` is in another card");
+    assert!(
+        other.top() > bottom || other.left() > card_right,
+        "`area` is in another card"
+    );
     // The title says constructor, and the trait impl says what it is.
     let texts: Vec<String> = frame_shapes(&app)
         .iter()
@@ -2411,48 +2777,67 @@ fn a_card_name_is_near_white_and_its_kind_keeps_the_hue() {
     let (app, _file) = anatomy_app(&fx);
     let color_of = |text: &str, family: egui::FontFamily| {
         frame_shapes(&app).iter().find_map(|shape| match shape {
-            egui::Shape::Text(t) if t.galley.job.text == text && t.galley.job.sections[0].format.font_id.family == family => {
+            egui::Shape::Text(t)
+                if t.galley.job.text == text
+                    && t.galley.job.sections[0].format.font_id.family == family =>
+            {
                 Some(t.galley.job.sections[0].format.color)
             }
             _ => None,
         })
     };
     let fg1 = spatialcoding::ui::tokens::tokens().fg1;
-    assert_eq!(color_of("area", egui::FontFamily::Proportional), Some(fg1), "the name of a method");
-    assert_eq!(color_of("Circle", egui::FontFamily::Proportional), Some(fg1), "the name of a type");
-    assert_eq!(color_of("method", egui::FontFamily::Monospace), Some(scope_palette(Hue::Method).color));
-    assert_eq!(color_of("struct", egui::FontFamily::Monospace), Some(scope_palette(Hue::Type).color));
+    assert_eq!(
+        color_of("area", egui::FontFamily::Proportional),
+        Some(fg1),
+        "the name of a method"
+    );
+    assert_eq!(
+        color_of("Circle", egui::FontFamily::Proportional),
+        Some(fg1),
+        "the name of a type"
+    );
+    assert_eq!(
+        color_of("method", egui::FontFamily::Monospace),
+        Some(scope_palette(Hue::Method).color)
+    );
+    assert_eq!(
+        color_of("struct", egui::FontFamily::Monospace),
+        Some(scope_palette(Hue::Type).color)
+    );
 }
 
 #[test]
 fn code_at_a_semantic_level_has_no_line_numbers() {
-    use spatialcoding::canvas::semantic::CanvasMode;
     let fx = fixture();
-    let (mut app, file) = anatomy_app(&fx);
+    let (app, file) = anatomy_app(&fx);
     let numbers = |app: &App| {
         frame_shapes(app)
             .iter()
-            .filter(|shape| matches!(shape, egui::Shape::Text(t)
+            .filter(|shape| {
+                matches!(shape, egui::Shape::Text(t)
                 if file.expand(40.0).contains(t.pos)
                     && !t.galley.job.text.is_empty()
                     && t.galley.job.text.chars().all(|c| c.is_ascii_digit())
-                    && is_code_family(&t.galley.job.sections[0].format.font_id.family)))
+                    && is_code_family(&t.galley.job.sections[0].format.font_id.family))
+            })
             .count()
     };
     assert_eq!(numbers(&app), 0, "the Code level draws no line numbers");
     // The code starts a little inside its well, where the gutter was.
     let id = *app.app_state().node_store.file_nodes.keys().next().unwrap();
-    let card = app.state().card_on_screen(id, 0).expect("the card of the struct");
+    let card = app
+        .state()
+        .card_on_screen(id, 0)
+        .expect("the card of the struct");
     let keyword = painted_token_rect(&app, "pub", card);
-    assert!(keyword.left() - card.left() < 40.0, "{keyword:?} in {card:?}");
-    // Classic keeps its numbers.
-    app.app_state_mut().settings.canvas_mode = CanvasMode::Classic;
-    app.run();
-    assert!(numbers(&app) >= 10, "Classic numbers its lines: {}", numbers(&app));
+    assert!(
+        keyword.left() - card.left() < 40.0,
+        "{keyword:?} in {card:?}"
+    );
 }
 
-/// Below 30% zoom the Code level drew the Classic token bars at the Classic
-/// rows, over the cards. The bars are in the rows the cards give the lines.
+/// Below 30% zoom the Code level draws token bars in the rows given by cards.
 #[test]
 fn zoomed_out_code_bars_follow_the_cards() {
     use spatialcoding::highlight::palette::{SyntaxPalette, TokenClass};
@@ -2463,22 +2848,41 @@ fn zoomed_out_code_bars_follow_the_cards() {
     app.app_state_mut().viewport.target_zoom = 0.25;
     app.show_at(app.node_position(id), Pos2::new(420.0, 60.0));
     let file = screen_rect(&app, id);
-    let keyword = SyntaxPalette::Etchpad.class_color(TokenClass::Keyword).gamma_multiply(0.4);
+    let keyword = SyntaxPalette::Etchpad
+        .class_color(TokenClass::Keyword)
+        .gamma_multiply(0.4);
     let bars: Vec<egui::Rect> = frame_shapes(&app)
         .iter()
         .filter_map(|shape| match shape {
-            egui::Shape::Rect(r) if r.fill == keyword && file.contains(r.rect.center()) => Some(r.rect),
+            egui::Shape::Rect(r) if r.fill == keyword && file.contains(r.rect.center()) => {
+                Some(r.rect)
+            }
             _ => None,
         })
         .collect();
-    assert!(bars.len() >= 6, "keywords are drawn as bars: {}", bars.len());
+    assert!(
+        bars.len() >= 6,
+        "keywords are drawn as bars: {}",
+        bars.len()
+    );
     // Every bar is in a card: the struct and its two impls.
-    let cards: Vec<egui::Rect> = [0, 4, 14].iter().map(|&line| app.state().card_on_screen(id, line).expect("a card")).collect();
+    let cards: Vec<egui::Rect> = [0, 4, 14]
+        .iter()
+        .map(|&line| app.state().card_on_screen(id, line).expect("a card"))
+        .collect();
     for bar in &bars {
-        assert!(cards.iter().any(|card| card.contains(bar.center())), "the bars follow the cards: {bar:?} in {cards:?}");
+        assert!(
+            cards.iter().any(|card| card.contains(bar.center())),
+            "the bars follow the cards: {bar:?} in {cards:?}"
+        );
     }
     // The impls use the struct: they are not all in one column.
-    assert!(cards.iter().any(|card| card.left() > cards[0].right() || card.right() < cards[0].left()), "{cards:?}");
+    assert!(
+        cards
+            .iter()
+            .any(|card| card.left() > cards[0].right() || card.right() < cards[0].left()),
+        "{cards:?}"
+    );
     assert!(bars.iter().all(|bar| bar.bottom() < file.bottom()));
 }
 
@@ -2486,8 +2890,16 @@ fn zoomed_out_code_bars_follow_the_cards() {
 fn folder_box(app: &App, fx: &Fixture, rel: &str) -> (u64, egui::Rect) {
     let path = fx.path(rel);
     let state = app.app_state();
-    let folder = state.node_store.folder_nodes.values().find(|f| f.path == path).unwrap_or_else(|| panic!("the folder {rel}"));
-    (folder.id, state.viewport.world_to_screen_rect(folder.bounds))
+    let folder = state
+        .node_store
+        .folder_nodes
+        .values()
+        .find(|f| f.path == path)
+        .unwrap_or_else(|| panic!("the folder {rel}"));
+    (
+        folder.id,
+        state.viewport.world_to_screen_rect(folder.bounds),
+    )
 }
 
 /// Every text of the frame with the rectangle it is painted in.
@@ -2495,7 +2907,10 @@ fn placed_texts(app: &App) -> Vec<(String, egui::Rect)> {
     frame_shapes(app)
         .into_iter()
         .filter_map(|shape| match shape {
-            egui::Shape::Text(text) => Some((text.galley.job.text.clone(), text.galley.rect.translate(text.pos.to_vec2()))),
+            egui::Shape::Text(text) => Some((
+                text.galley.job.text.clone(),
+                text.galley.rect.translate(text.pos.to_vec2()),
+            )),
             _ => None,
         })
         .collect()
@@ -2517,18 +2932,41 @@ fn a_directory_has_its_name_and_kind_inside_its_box_at_the_levels() {
         spatialcoding::workspace::set_detail_level(app.app_state_mut(), level, None);
         app.settle_relations();
         app.run();
-        let corner = app.app_state().node_store.folder_nodes.values().find(|f| f.path == fx.path("src")).unwrap().bounds.min;
+        let corner = app
+            .app_state()
+            .node_store
+            .folder_nodes
+            .values()
+            .find(|f| f.path == fx.path("src"))
+            .unwrap()
+            .bounds
+            .min;
         app.show_at(corner, Pos2::new(420.0, 260.0));
         let (_, rect) = folder_box(&app, &fx, "src");
         let texts = placed_texts(&app);
         // The name ends in a slash and the kind is written beside it, both inside the box.
         for wanted in ["src/", "directory"] {
-            let at = texts.iter().find(|(text, _)| text == wanted).unwrap_or_else(|| panic!("{level:?}: `{wanted}` is written: {texts:?}")).1;
+            let at = texts
+                .iter()
+                .find(|(text, _)| text == wanted)
+                .unwrap_or_else(|| panic!("{level:?}: `{wanted}` is written: {texts:?}"))
+                .1;
             // (The line box of a text is a pixel or two taller than its letters.)
-            assert!(rect.expand(2.0).contains_rect(at), "{level:?}: `{wanted}` at {at:?} is inside the box {rect:?}");
-            assert!(at.top() < rect.top() + rect.height() * 0.5, "{level:?}: at the top of the box");
+            assert!(
+                rect.expand(2.0).contains_rect(at),
+                "{level:?}: `{wanted}` at {at:?} is inside the box {rect:?}"
+            );
+            assert!(
+                at.top() < rect.top() + rect.height() * 0.5,
+                "{level:?}: at the top of the box"
+            );
         }
-        assert!(!texts.iter().any(|(text, at)| text == "src" && at.bottom() <= rect.top()), "{level:?}: no name above the box");
+        assert!(
+            !texts
+                .iter()
+                .any(|(text, at)| text == "src" && at.bottom() <= rect.top()),
+            "{level:?}: no name above the box"
+        );
         // The content is on the well of the directory recipe and the title on a band of its fill.
         let shapes = frame_shapes(&app);
         let near = |a: egui::Pos2, b: egui::Pos2| (a - b).length() < 0.5;
@@ -2541,7 +2979,10 @@ fn a_directory_has_its_name_and_kind_inside_its_box_at_the_levels() {
             _ => None,
         });
         let band = band.unwrap_or_else(|| panic!("{level:?}: a title band at the top of the box"));
-        assert!((band.width() - rect.width()).abs() < 0.5 && band.height() < rect.height() * 0.5, "{level:?}: {band:?} in {rect:?}");
+        assert!(
+            (band.width() - rect.width()).abs() < 0.5 && band.height() < rect.height() * 0.5,
+            "{level:?}: {band:?} in {rect:?}"
+        );
         assert!(band.height() >= 10.0, "{level:?}: tall enough for a label");
     }
 }
@@ -2554,35 +2995,68 @@ fn architecture_shows_nested_directories_and_uniform_file_ghosts() {
     use spatialcoding::model::Hue;
 
     let fx = fixture();
-    let body = |lines: usize| (0..lines).map(|i| format!("pub fn f{i}() {{}}\n")).collect::<String>();
+    let body = |lines: usize| {
+        (0..lines)
+            .map(|i| format!("pub fn f{i}() {{}}\n"))
+            .collect::<String>()
+    };
     std::fs::create_dir_all(fx.path("nested/deep/inner")).unwrap();
     std::fs::write(fx.path("nested/deep/inner/leaf.rs"), body(40)).unwrap();
     std::fs::write(fx.path("nested/deep/long.rs"), body(400)).unwrap();
     std::fs::write(fx.path("nested/top.rs"), body(12)).unwrap();
     let mut app = app_with(&fx);
     app.app_state_mut().left_panel = None;
-    for rel in ["nested/deep/inner/leaf.rs", "nested/deep/long.rs", "nested/top.rs"] {
+    for rel in [
+        "nested/deep/inner/leaf.rs",
+        "nested/deep/long.rs",
+        "nested/top.rs",
+    ] {
         app.open(&fx.path(rel));
     }
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Architecture, None);
     app.settle_relations();
     app.run();
-    let corner = app.app_state().node_store.folder_nodes.values().find(|f| f.path == fx.path("nested")).unwrap().bounds.min;
+    let corner = app
+        .app_state()
+        .node_store
+        .folder_nodes
+        .values()
+        .find(|f| f.path == fx.path("nested"))
+        .unwrap()
+        .bounds
+        .min;
     app.show_at(corner, Pos2::new(300.0, 120.0));
     let zoom = app.app_state().viewport.zoom;
 
     // The top folder is a card titled inside, and so is each directory in it.
     let texts = placed_texts(&app);
-    for (rel, title) in [("nested", "nested/"), ("nested/deep", "deep/"), ("nested/deep/inner", "inner/")] {
+    for (rel, title) in [
+        ("nested", "nested/"),
+        ("nested/deep", "deep/"),
+        ("nested/deep/inner", "inner/"),
+    ] {
         let (_, rect) = folder_box(&app, &fx, rel);
-        let at = texts.iter().find(|(text, _)| text == title).unwrap_or_else(|| panic!("`{title}` is written: {texts:?}")).1;
-        assert!(rect.expand(1.0).contains_rect(at), "`{title}` at {at:?} is inside {rect:?}");
+        let at = texts
+            .iter()
+            .find(|(text, _)| text == title)
+            .unwrap_or_else(|| panic!("`{title}` is written: {texts:?}"))
+            .1;
+        assert!(
+            rect.expand(1.0).contains_rect(at),
+            "`{title}` at {at:?} is inside {rect:?}"
+        );
     }
-    assert!(texts.iter().any(|(text, _)| text == "3 files"), "the card counts its files: {texts:?}");
+    assert!(
+        texts.iter().any(|(text, _)| text == "3 files"),
+        "the card counts its files: {texts:?}"
+    );
     let (_, outer) = folder_box(&app, &fx, "nested");
     let (_, deep) = folder_box(&app, &fx, "nested/deep");
     let (_, inner) = folder_box(&app, &fx, "nested/deep/inner");
-    assert!(outer.contains_rect(deep) && deep.contains_rect(inner), "boxes nest: {outer:?} {deep:?} {inner:?}");
+    assert!(
+        outer.contains_rect(deep) && deep.contains_rect(inner),
+        "boxes nest: {outer:?} {deep:?} {inner:?}"
+    );
     let dir = scope_palette(Hue::Directory);
     let shapes = frame_shapes(&app);
     let near = |a: egui::Pos2, b: egui::Pos2| (a - b).length() < 0.5;
@@ -2604,18 +3078,32 @@ fn architecture_shows_nested_directories_and_uniform_file_ghosts() {
         .collect();
     assert_eq!(ghosts.len(), 3, "{ghosts:?}");
     for ghost in &ghosts {
-        assert!((ghost.height() - FILE_GHOST_HEIGHT * zoom).abs() < 0.01, "{ghost:?} at zoom {zoom}");
+        assert!(
+            (ghost.height() - FILE_GHOST_HEIGHT * zoom).abs() < 0.01,
+            "{ghost:?} at zoom {zoom}"
+        );
         assert!(outer.contains_rect(*ghost));
     }
     for name in ["leaf.rs", "long.rs", "top.rs"] {
-        assert!(texts.iter().any(|(text, at)| text == name && ghosts.iter().any(|ghost| ghost.expand(3.0).contains_rect(*at))), "`{name}` is written in its ghost");
+        assert!(
+            texts.iter().any(|(text, at)| text == name
+                && ghosts
+                    .iter()
+                    .any(|ghost| ghost.expand(3.0).contains_rect(*at))),
+            "`{name}` is written in its ghost"
+        );
     }
 }
 
 /// Where a file node is on the screen.
 fn file_rect(app: &App, id: u64) -> egui::Rect {
     let s = app.app_state();
-    s.viewport.world_to_screen_rect(s.node_store.get_file(id).unwrap().world_rect(s.settings.node_width, s.settings.font_size))
+    s.viewport.world_to_screen_rect(
+        s.node_store
+            .get_file(id)
+            .unwrap()
+            .world_rect(s.settings.node_width, s.settings.font_size),
+    )
 }
 
 /// Where the name of a file is painted, with its font.
@@ -2625,7 +3113,11 @@ fn file_name_text(app: &App, name: &str) -> Vec<(egui::Rect, egui::FontId, egui:
         .filter_map(|shape| match shape {
             egui::Shape::Text(text) if text.galley.job.text == name => {
                 let format = &text.galley.job.sections[0].format;
-                let color = if format.color == egui::Color32::PLACEHOLDER { text.fallback_color } else { format.color };
+                let color = if format.color == egui::Color32::PLACEHOLDER {
+                    text.fallback_color
+                } else {
+                    format.color
+                };
                 Some((text.visual_bounding_rect(), format.font_id.clone(), color))
             }
             _ => None,
@@ -2634,79 +3126,34 @@ fn file_name_text(app: &App, name: &str) -> Vec<(egui::Rect, egui::FontId, egui:
 }
 
 #[test]
-fn the_classic_file_name_sits_in_the_top_strip_zoomed_in_and_above_the_border_zoomed_out() {
-    use spatialcoding::canvas::classic::{FILE_NAME, FILE_NAME_PX};
-
-    let fx = fixture();
-    let mut app = app_with(&fx);
-    app.app_state_mut().left_panel = None;
-    let id = app.open(&fx.path("src/main.rs"));
-    let top_at = |app: &mut App, zoom: f32| {
-        {
-            let s = app.app_state_mut();
-            s.viewport.zoom = zoom;
-            s.viewport.target_zoom = zoom;
-        }
-        let position = app.node_position(id);
-        app.show_at(position, Pos2::new(500.0, 300.0));
-        let names = file_name_text(app, "main.rs");
-        assert_eq!(names.len(), 1, "one name at zoom {zoom}: {names:?}");
-        let (rect, font, color) = names[0].clone();
-        assert_eq!(font, egui::FontId::proportional(FILE_NAME_PX), "the same size at zoom {zoom}");
-        assert_eq!(color, FILE_NAME, "zoom {zoom}");
-        (rect, file_rect(app, id))
-    };
-    // Zoomed in, the letters are inside the strip the node keeps free above its code.
-    for zoom in [1.0, 0.6] {
-        let (name, node) = top_at(&mut app, zoom);
-        let strip = egui::Rect::from_min_max(node.min, egui::pos2(node.right(), node.top() + 20.0 * zoom));
-        assert!(strip.expand(0.5).contains_rect(name), "zoom {zoom}: {name:?} in {strip:?}");
-        assert!((name.center().x - node.center().x).abs() < 1.0, "centered");
-    }
-    // Zoomed out, the strip is thinner than the letters: the name rises above the border.
-    let (name, node) = top_at(&mut app, 0.13);
-    assert!(name.top() < node.top() && name.center().y < node.top(), "{name:?} over {node:?}");
-    assert!(name.bottom() <= node.top() + 20.0 * 0.13 + 0.5, "it still ends at the bottom of the strip");
-}
-
-#[test]
-fn the_classic_file_name_is_not_shrunk_to_the_node() {
-    use spatialcoding::canvas::classic::FILE_NAME_PX;
-
+fn code_file_name_stays_inside_the_card() {
     let fx = fixture();
     let long = "a_file_with_a_rather_long_name_for_its_node.rs";
     std::fs::write(fx.path("src").join(long), "pub fn f() {}\n").unwrap();
     let mut app = app_with(&fx);
     app.app_state_mut().left_panel = None;
     let id = app.open(&fx.path("src").join(long));
-    {
-        let s = app.app_state_mut();
-        s.viewport.zoom = 0.13;
-        s.viewport.target_zoom = 0.13;
-    }
-    let position = app.node_position(id);
-    app.show_at(position, Pos2::new(500.0, 300.0));
-    let node = file_rect(&app, id);
-    let names = file_name_text(&app, long);
-    assert_eq!(names.len(), 1, "the name is drawn in the overview: {names:?}");
-    let (rect, font, _) = &names[0];
-    assert_eq!(font.size, FILE_NAME_PX);
-    assert!(rect.width() > node.width(), "wider than its node and not shrunk: {rect:?} over {node:?}");
-    // The levels keep their header: at Code the name is in the file's title band.
-    spatialcoding::workspace::set_detail_level(app.app_state_mut(), spatialcoding::canvas::semantic::CanvasMode::Code, None);
     app.run();
     let position = app.node_position(id);
     app.show_at(position, Pos2::new(300.0, 300.0));
     let node = file_rect(&app, id);
     let names = file_name_text(&app, long);
-    assert!(names.iter().any(|(rect, ..)| node.expand(2.0).contains_rect(*rect)), "inside the card: {names:?} in {node:?}");
-    assert!(frame_shapes(&app).iter().any(|shape| matches!(shape, egui::Shape::Text(text) if text.galley.job.text == "file")), "titled with the word file");
+    assert!(
+        names
+            .iter()
+            .any(|(rect, ..)| node.expand(2.0).contains_rect(*rect)),
+        "inside the card: {names:?} in {node:?}"
+    );
+    assert!(
+        frame_shapes(&app).iter().any(
+            |shape| matches!(shape, egui::Shape::Text(text) if text.galley.job.text == "file")
+        ),
+        "titled with the word file"
+    );
 }
 
 #[test]
-fn the_classic_sticky_pill_is_a_small_dark_box() {
-    use spatialcoding::canvas::classic::{FILE_NAME, PILL_BORDER, PILL_FILL, PILL_ROUNDING};
-
+fn the_sticky_pill_stays_at_the_top_of_the_canvas() {
     let fx = fixture();
     let body: String = (1..=30).map(|i| format!("let line{i} = {i};\n")).collect();
     std::fs::write(fx.path("src/long.rs"), body).unwrap();
@@ -2726,130 +3173,36 @@ fn the_classic_sticky_pill_is_a_small_dark_box() {
     let canvas = app.app_state().canvas_rect;
     let shapes = frame_shapes(&app);
     let pill = shapes.iter().find_map(|shape| match shape {
-        egui::Shape::Rect(rect) if rect.fill == PILL_FILL => Some(rect.clone()),
+        egui::Shape::Rect(rect)
+            if rect.fill == spatialcoding::ui::theme::Theme::dark().control_bg
+                && rect.rect.left() >= canvas.left()
+                && rect.rect.right() <= canvas.right()
+                && rect.rect.top() >= canvas.top()
+                && rect.rect.bottom() < canvas.top() + 40.0 =>
+        {
+            Some(rect.clone())
+        }
         _ => None,
     });
-    let pill = pill.expect("a pill with the near-black fill");
-    assert!(pill.rect.top() >= canvas.top() && pill.rect.bottom() < canvas.top() + 40.0, "at the top of the canvas: {:?}", pill.rect);
-    assert_eq!(pill.corner_radius, egui::CornerRadius::same(PILL_ROUNDING as u8), "a small radius, not a capsule");
+    let pill = pill.expect("a sticky pill");
     assert!(
-        shapes.iter().any(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.rect == pill.rect && rect.stroke.color == PILL_BORDER && rect.stroke.width == 1.0)),
-        "with a dark 1 px border"
+        pill.rect.top() >= canvas.top() && pill.rect.bottom() < canvas.top() + 40.0,
+        "at the top of the canvas: {:?}",
+        pill.rect
     );
+    assert!(pill.corner_radius.nw > 0);
     let names = file_name_text(&app, "long.rs");
-    assert!(names.iter().any(|(rect, _, color)| pill.rect.contains_rect(*rect) && *color == FILE_NAME), "{names:?}");
-}
-
-/// The rectangles of the frame filled with `fill`.
-fn filled_with(app: &App, fill: egui::Color32) -> Vec<egui::Rect> {
-    frame_shapes(app)
-        .into_iter()
-        .filter_map(|shape| match shape {
-            egui::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect),
-            _ => None,
-        })
-        .collect()
+    assert!(
+        names
+            .iter()
+            .any(|(rect, _, _)| pill.rect.contains_rect(*rect)),
+        "{names:?}"
+    );
 }
 
 fn move_pointer(app: &mut App, to: Pos2) {
     app.input_mut().events.push(egui::Event::PointerMoved(to));
     app.run();
-}
-
-#[test]
-fn hovering_an_identifier_marks_the_token_without_asking_the_server() {
-    use spatialcoding::canvas::classic::{hover_band, hover_token};
-
-    let fx = fixture();
-    // A line long enough for a guessed column width to drift by its end.
-    let line = "    let total = alpha_value + beta_value * gamma_value - delta_value + zeta_value;";
-    std::fs::write(fx.path("src/hover.rs"), format!("pub fn sum(alpha_value: u32) -> u32 {{\n{line}\n    total\n}}\n")).unwrap();
-    let mut app = app_with(&fx);
-    let id = app.open(&fx.path("src/hover.rs"));
-    {
-        let s = app.app_state_mut();
-        s.right_panel = None;
-        s.left_panel = None;
-    }
-    assert!(!app.app_state().settings.lsp.query_on_hover, "Query On Hover is off by default");
-    for zoom in [1.0, 0.73, 0.41] {
-        {
-            let s = app.app_state_mut();
-            s.viewport.zoom = zoom;
-            s.viewport.target_zoom = zoom;
-        }
-        let position = app.node_position(id);
-        app.show_at(position, Pos2::new(260.0, 200.0));
-        let canvas = app.app_state().canvas_rect;
-        for token in ["total", "gamma_value", "zeta_value"] {
-            let painted = painted_token_rect(&app, token, canvas);
-            move_pointer(&mut app, painted.center());
-            let marks = filled_with(&app, hover_token());
-            assert_eq!(marks.len(), 1, "zoom {zoom}, {token}: {marks:?}");
-            let mark = marks[0];
-            // The mark is on the letters as painted, not a column away.
-            assert!((mark.left() - painted.left()).abs() < 0.6 && (mark.right() - painted.right()).abs() < 0.6, "zoom {zoom}, {token}: {mark:?} over {painted:?}");
-            let bands = filled_with(&app, hover_band());
-            assert_eq!(bands.len(), 1, "one band: {bands:?}");
-            assert!(bands[0].contains(painted.center()) && bands[0].width() > mark.width() * 3.0, "the band is the whole row: {:?}", bands[0]);
-            assert!((bands[0].top() - mark.top()).abs() < 0.01 && (bands[0].bottom() - mark.bottom()).abs() < 0.01, "the mark is as tall as the row");
-        }
-        // Between two words the row keeps its band and no word is marked.
-        let total = painted_token_rect(&app, "total", canvas);
-        move_pointer(&mut app, Pos2::new(total.left() - total.width() / 5.0 * 0.5, total.center().y));
-        assert!(filled_with(&app, hover_token()).is_empty(), "zoom {zoom}: a space is not a token");
-        assert_eq!(filled_with(&app, hover_band()).len(), 1);
-    }
-    // Nothing was asked of a language server: no pin and no preview.
-    assert!(app.app_state().lsp.pins.pins().is_empty());
-    assert_eq!(app.app_state().lsp.pins.len(), 0);
-
-    // At a semantic level the row keeps its own band and no word is marked.
-    spatialcoding::workspace::set_detail_level(app.app_state_mut(), spatialcoding::canvas::semantic::CanvasMode::Code, None);
-    app.settle_relations();
-    app.run();
-    let position = app.node_position(id);
-    app.show_at(position, Pos2::new(260.0, 200.0));
-    let painted = painted_token_rect(&app, "gamma_value", app.app_state().canvas_rect);
-    move_pointer(&mut app, painted.center());
-    assert!(filled_with(&app, hover_token()).is_empty() && filled_with(&app, hover_band()).is_empty());
-}
-
-#[test]
-fn classic_bars_are_two_world_pixels_shorter_than_the_line() {
-    use spatialcoding::nodes::file_node::line_height;
-
-    let fx = fixture();
-    let mut app = app_with(&fx);
-    app.app_state_mut().left_panel = None;
-    let id = app.open(&fx.path("src/main.rs"));
-    let font = app.app_state().settings.font_size;
-    // 0.25 has a bar per token, 0.13 one per line: the same rule for both.
-    for zoom in [0.25_f32, 0.13] {
-        {
-            let s = app.app_state_mut();
-            s.viewport.zoom = zoom;
-            s.viewport.target_zoom = zoom;
-        }
-        let position = app.node_position(id);
-        app.show_at(position, Pos2::new(400.0, 200.0));
-        let node = file_rect(&app, id);
-        // A bar is a syntax color at the reference's alpha of .4 (102 of 255).
-        let bars: Vec<egui::Rect> = frame_shapes(&app)
-            .into_iter()
-            .filter_map(|shape| match shape {
-                egui::Shape::Rect(rect) if rect.fill.a() == 102 && node.contains_rect(rect.rect) => Some(rect.rect),
-                _ => None,
-            })
-            .collect();
-        assert!(bars.len() >= 3, "zoom {zoom}: {bars:?}");
-        let line = line_height(font) * zoom;
-        let wanted = line - 2.0 * zoom;
-        assert!(wanted > 1.0, "the rule, not the one pixel floor, at zoom {zoom}");
-        for bar in &bars {
-            assert!((bar.height() - wanted).abs() < 0.01, "zoom {zoom}: a bar of {} in a line of {line}, wanted {wanted}", bar.height());
-        }
-    }
 }
 
 #[test]
@@ -2865,18 +3218,30 @@ fn the_middle_of_a_bridge_shows_as_the_pointer_nears_it() {
         frame_shapes(app)
             .into_iter()
             .filter_map(|shape| match shape {
-                egui::Shape::LineSegment { points, stroke } if stroke.width == DENSE_STROKE_PX && (points[1] - points[0]).length() < 8.0 => Some(stroke.color.a()),
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.width == DENSE_STROKE_PX
+                        && (points[1] - points[0]).length() < 8.0 =>
+                {
+                    Some(stroke.color.a())
+                }
                 _ => None,
             })
             .collect()
     };
-    assert!(dashes(&app).is_empty(), "with the pointer away only the two ends are drawn");
+    assert!(
+        dashes(&app).is_empty(),
+        "with the pointer away only the two ends are drawn"
+    );
     // Where the first end stops and the hidden middle starts.
     // The first end is the stub that leaves the importer, on the left; bring
     // the point where it stops to the middle of the canvas.
     let first_end = |app: &App| {
         let (curves, _) = drawn_wires(app);
-        curves.iter().map(|(points, _, _)| *points).min_by(|a, b| a[0].x.total_cmp(&b[0].x)).expect("a stub")[3]
+        curves
+            .iter()
+            .map(|(points, _, _)| *points)
+            .min_by(|a, b| a[0].x.total_cmp(&b[0].x))
+            .expect("a stub")[3]
     };
     let world = app.app_state().viewport.screen_to_world(first_end(&app));
     app.show_at(world, canvas.center());
@@ -2887,18 +3252,40 @@ fn the_middle_of_a_bridge_shows_as_the_pointer_nears_it() {
 
     // 30 px beside it: half way in. The file has a second wire, a little
     // above or below, which shows less: the pointer goes the other way.
-    let other = drawn_wires(&app).0.iter().map(|(points, _, _)| points[3]).filter(|end| (*end - start).length() > 2.0).min_by(|a, b| (*a - start).length().total_cmp(&(*b - start).length()));
-    let away = Vec2::new(0.0, if other.is_some_and(|other| other.y > start.y) { -1.0 } else { 1.0 });
+    let other = drawn_wires(&app)
+        .0
+        .iter()
+        .map(|(points, _, _)| points[3])
+        .filter(|end| (*end - start).length() > 2.0)
+        .min_by(|a, b| (*a - start).length().total_cmp(&(*b - start).length()));
+    let away = Vec2::new(
+        0.0,
+        if other.is_some_and(|other| other.y > start.y) {
+            -1.0
+        } else {
+            1.0
+        },
+    );
     move_pointer(&mut app, start + away * 30.0);
     let near = dashes(&app);
     assert!(!near.is_empty(), "the middle shows");
     let most = *near.iter().max().unwrap() as i32;
-    assert!((most - whole as i32 / 2).abs() <= 6, "about half of {whole}: {near:?}");
+    assert!(
+        (most - whole as i32 / 2).abs() <= 6,
+        "about half of {whole}: {near:?}"
+    );
     // On the end itself the wire is pointed at and its middle is whole.
     move_pointer(&mut app, start);
     let on = dashes(&app);
-    assert!(on.iter().any(|alpha| (*alpha as i32 - whole as i32).abs() <= 2), "{on:?}");
-    assert!(on.iter().all(|alpha| *alpha as i32 <= whole as i32 + 2), "{on:?}");
+    assert!(
+        on.iter()
+            .any(|alpha| (*alpha as i32 - whole as i32).abs() <= 2),
+        "{on:?}"
+    );
+    assert!(
+        on.iter().all(|alpha| *alpha as i32 <= whole as i32 + 2),
+        "{on:?}"
+    );
     // 100 px away it is gone again.
     move_pointer(&mut app, start + away * 100.0);
     assert!(dashes(&app).is_empty());

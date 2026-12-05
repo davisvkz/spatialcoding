@@ -104,17 +104,7 @@ pub fn draw_toolbar(ui: &mut egui::Ui, state: &mut AppState) {
             crate::workspace::remove_nodes(state, &ids);
         }
         separator(ui, &theme);
-        let enabled = state.canvas_mode() != CanvasMode::Classic;
-        if ui.selectable_label(enabled, "Semantic blocks")
-            .on_hover_text("Draw the code by detail level: Architecture, Package, Module and Code")
-            .clicked()
-        {
-            state.settings.canvas_mode =
-                if enabled { CanvasMode::Classic } else { CanvasMode::for_zoom(state.viewport.zoom) };
-        }
-        if state.canvas_mode() != CanvasMode::Classic {
-            detail_bar(ui, state, &theme);
-        }
+        detail_bar(ui, state, &theme);
     });
 }
 

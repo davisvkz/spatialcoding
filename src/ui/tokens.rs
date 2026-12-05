@@ -25,7 +25,12 @@ pub fn with_alpha(color: Color32, alpha: u8) -> Color32 {
 /// brighter.
 pub fn css_alpha(color: Color32, alpha: u8) -> Color32 {
     let scaled = |channel: u8| ((channel as u16 * alpha as u16 + 127) / 255) as u8;
-    Color32::from_rgba_premultiplied(scaled(color.r()), scaled(color.g()), scaled(color.b()), alpha)
+    Color32::from_rgba_premultiplied(
+        scaled(color.r()),
+        scaled(color.g()),
+        scaled(color.b()),
+        alpha,
+    )
 }
 
 /// The look of a callout: the box over the name at a call site of the trace.
@@ -45,8 +50,14 @@ impl Callout {
         let tokens = tokens();
         match self {
             Self::Focus => (with_alpha(tokens.focus, 18), with_alpha(tokens.focus, 140)),
-            Self::Member => (with_alpha(Color32::WHITE, 10), with_alpha(Color32::WHITE, 89)),
-            Self::Relative => (with_alpha(tokens.relative, 18), with_alpha(tokens.relative, 140)),
+            Self::Member => (
+                with_alpha(Color32::WHITE, 10),
+                with_alpha(Color32::WHITE, 89),
+            ),
+            Self::Relative => (
+                with_alpha(tokens.relative, 18),
+                with_alpha(tokens.relative, 140),
+            ),
         }
     }
 
@@ -54,9 +65,18 @@ impl Callout {
     pub fn hover_colors(self) -> (Color32, Color32) {
         let tokens = tokens();
         match self {
-            Self::Focus => (css_alpha(oklch(0.80, 0.15, 220.0), 51), css_alpha(oklch(0.86, 0.13, 220.0), 242)),
-            Self::Member => (css_alpha(Color32::WHITE, 31), css_alpha(Color32::WHITE, 204)),
-            Self::Relative => (css_alpha(tokens.relative, 51), css_alpha(tokens.relative, 242)),
+            Self::Focus => (
+                css_alpha(oklch(0.80, 0.15, 220.0), 51),
+                css_alpha(oklch(0.86, 0.13, 220.0), 242),
+            ),
+            Self::Member => (
+                css_alpha(Color32::WHITE, 31),
+                css_alpha(Color32::WHITE, 204),
+            ),
+            Self::Relative => (
+                css_alpha(tokens.relative, 51),
+                css_alpha(tokens.relative, 242),
+            ),
         }
     }
 }
@@ -243,19 +263,51 @@ pub struct LevelGeometry {
 }
 
 impl LevelGeometry {
-    pub const CODE: Self =
-        Self { scale: 1.0, scope_border: 1.0, stripe: 4.0, field_stripe: 6.0, diff_dot: 10.0, inset: 8.0, scope_title: 12.5, file_title: 12.0 };
-    pub const MODULE: Self =
-        Self { scale: 0.3, scope_border: 4.0, stripe: 12.0, field_stripe: 14.0, diff_dot: 28.0, inset: 8.0, scope_title: 30.0, file_title: 36.0 };
-    pub const PACKAGE: Self =
-        Self { scale: 0.15, scope_border: 8.0, stripe: 16.0, field_stripe: 18.0, diff_dot: 56.0, inset: 8.0, scope_title: 84.0, file_title: 64.0 };
-    pub const ARCHITECTURE: Self =
-        Self { scale: 0.07, scope_border: 8.0, stripe: 16.0, field_stripe: 18.0, diff_dot: 112.0, inset: 8.0, scope_title: 168.0, file_title: 84.0 };
+    pub const CODE: Self = Self {
+        scale: 1.0,
+        scope_border: 1.0,
+        stripe: 4.0,
+        field_stripe: 6.0,
+        diff_dot: 10.0,
+        inset: 8.0,
+        scope_title: 12.5,
+        file_title: 12.0,
+    };
+    pub const MODULE: Self = Self {
+        scale: 0.3,
+        scope_border: 4.0,
+        stripe: 12.0,
+        field_stripe: 14.0,
+        diff_dot: 28.0,
+        inset: 8.0,
+        scope_title: 30.0,
+        file_title: 36.0,
+    };
+    pub const PACKAGE: Self = Self {
+        scale: 0.15,
+        scope_border: 8.0,
+        stripe: 16.0,
+        field_stripe: 18.0,
+        diff_dot: 56.0,
+        inset: 8.0,
+        scope_title: 84.0,
+        file_title: 64.0,
+    };
+    pub const ARCHITECTURE: Self = Self {
+        scale: 0.07,
+        scope_border: 8.0,
+        stripe: 16.0,
+        field_stripe: 18.0,
+        diff_dot: 112.0,
+        inset: 8.0,
+        scope_title: 168.0,
+        file_title: 84.0,
+    };
 
-    /// The geometry of a canvas mode; `Classic` draws like `Code`.
+    /// The geometry of a canvas level.
     pub fn for_mode(mode: CanvasMode) -> Self {
         match mode {
-            CanvasMode::Classic | CanvasMode::Code => Self::CODE,
+            CanvasMode::Code => Self::CODE,
             CanvasMode::Module => Self::MODULE,
             CanvasMode::Package => Self::PACKAGE,
             CanvasMode::Architecture => Self::ARCHITECTURE,
@@ -317,11 +369,21 @@ mod tests {
             let g = LevelGeometry::for_mode(mode);
             (g.px(g.scope_title, 1.0), g.px(g.file_title, 1.0))
         };
-        let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        let close =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
         assert!(close(world(CanvasMode::Code), (12.5, 12.0)));
-        assert!(close(world(CanvasMode::Module), (9.0, 10.8)), "30 and 36 at 0.3");
-        assert!(close(world(CanvasMode::Package), (12.6, 9.6)), "84 and 64 at 0.15");
-        assert!(close(world(CanvasMode::Architecture), (11.76, 5.88)), "168 and 84 at 0.07");
+        assert!(
+            close(world(CanvasMode::Module), (9.0, 10.8)),
+            "30 and 36 at 0.3"
+        );
+        assert!(
+            close(world(CanvasMode::Package), (12.6, 9.6)),
+            "84 and 64 at 0.15"
+        );
+        assert!(
+            close(world(CanvasMode::Architecture), (11.76, 5.88)),
+            "168 and 84 at 0.07"
+        );
         // Drawn small, a title stops at the floor.
         let module = LevelGeometry::MODULE;
         assert_eq!(module.scope_title_px(0.3, 9.0), 9.0);
@@ -343,7 +405,10 @@ mod tests {
         let t = tokens();
         let luma = |c: Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
         let order = [t.bg0, t.bg2, t.bg3, t.bg4];
-        assert!(order.windows(2).all(|w| luma(w[0]) < luma(w[1])), "{order:?}");
+        assert!(
+            order.windows(2).all(|w| luma(w[0]) < luma(w[1])),
+            "{order:?}"
+        );
         let text = [t.fg5, t.fg4, t.fg3, t.fg2, t.fg1];
         assert!(text.windows(2).all(|w| luma(w[0]) < luma(w[1])), "{text:?}");
     }
@@ -351,10 +416,15 @@ mod tests {
     #[test]
     fn level_geometry_follows_the_scale_table() {
         assert_eq!(LevelGeometry::for_mode(CanvasMode::Code).scale, 1.0);
-        assert_eq!(LevelGeometry::for_mode(CanvasMode::Classic), LevelGeometry::CODE);
         assert_eq!(LevelGeometry::for_mode(CanvasMode::Module).scale, 0.3);
-        assert_eq!(LevelGeometry::for_mode(CanvasMode::Package).scope_border, 8.0);
-        assert_eq!(LevelGeometry::for_mode(CanvasMode::Architecture).diff_dot, 112.0);
+        assert_eq!(
+            LevelGeometry::for_mode(CanvasMode::Package).scope_border,
+            8.0
+        );
+        assert_eq!(
+            LevelGeometry::for_mode(CanvasMode::Architecture).diff_dot,
+            112.0
+        );
         // A length is the value times the level's scale and the camera zoom.
         assert_eq!(LevelGeometry::MODULE.px(4.0, 0.5), 4.0 * 0.3 * 0.5);
         assert_eq!(LevelGeometry::CODE.px(4.0, 0.5), 2.0);
