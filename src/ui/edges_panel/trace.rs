@@ -133,7 +133,11 @@ pub(super) fn draw(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-fn draw_links(ui: &mut egui::Ui, state: &AppState, direction_id: egui::Id) -> Option<(u64, Option<usize>)> {
+fn draw_links(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    direction_id: egui::Id,
+) -> Option<(u64, Option<usize>)> {
     let Some(file) = state
         .selection
         .primary
