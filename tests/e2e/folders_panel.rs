@@ -32,10 +32,14 @@ fn folder(app: &App, fx: &Fixture, rel: &str) -> u64 {
         .id
 }
 
-fn beziers(app: &App) -> usize {
+fn painted_wires(app: &App) -> usize {
     frame_shapes(app)
         .iter()
-        .filter(|s| matches!(s, egui::Shape::CubicBezier(_)))
+        .filter(|s| match s {
+            egui::Shape::CubicBezier(_) => true,
+            egui::Shape::Path(path) => path.points.len() > 6,
+            _ => false,
+        })
         .count()
 }
 
@@ -294,13 +298,13 @@ fn edges_into_a_collapsed_folder_end_on_its_box_and_merge_by_default() {
     app.app_state_mut().layout_settings.auto_layout = false;
     app.app_state_mut().pending_fit = true;
     app.run();
-    let expanded = beziers(&app);
+    let expanded = painted_wires(&app);
     assert!(expanded >= 2, "uses.ts links to b.ts and c.ts: {expanded}");
 
     spatialcoding::folder_actions::set_collapsed(app.app_state_mut(), shared, true);
     app.app_state_mut().pending_fit = true;
     app.run();
-    let merged = beziers(&app);
+    let merged = painted_wires(&app);
     assert_eq!(merged, 1, "both links end on the shared box, drawn once");
     let box_rect = app
         .app_state()
@@ -325,7 +329,11 @@ fn edges_into_a_collapsed_folder_end_on_its_box_and_merge_by_default() {
 
     app.app_state_mut().settings.folders.merge_collapsed_edges = false;
     app.run();
-    assert_eq!(beziers(&app), expanded, "unmerged: one edge per link again");
+    let unmerged = painted_wires(&app);
+    assert!(
+        unmerged > merged && unmerged <= expanded,
+        "distinct links return when proxy merging is off; coincident wire ends still aggregate: {merged} → {unmerged} (expanded {expanded})"
+    );
 }
 
 /// The fixture plus nested/deep/inner/leaf.rs, all four files open, folders shown.
@@ -366,16 +374,19 @@ fn folder_frames_show_by_default_and_names_follow_the_display_switches() {
         "frames are shown by default"
     );
     let texts = painted_texts(&app);
-    assert!(texts.iter().any(|t| t == "src"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "src/"), "{texts:?}");
     // nested/deep only holds inner: Merge Empty Folders names the chain once.
-    assert!(texts.iter().any(|t| t.contains("deep/inner")), "{texts:?}");
+    assert!(
+        texts.iter().any(|t| t.contains("deep/ › inner/")),
+        "{texts:?}"
+    );
 
     // Hide Folders takes the frames and the names away, and brings them back.
     app.get_by_label("Hide Folders").click();
     app.run();
     assert!(app.app_state().settings.folders.hide_folders);
     assert!(
-        !painted_texts(&app).iter().any(|t| t == "src"),
+        !painted_texts(&app).iter().any(|t| t == "src/"),
         "hidden folders draw no name"
     );
     assert!(frame_of(&app, &fx, "src").is_none(), "nor a frame");
@@ -387,7 +398,7 @@ fn folder_frames_show_by_default_and_names_follow_the_display_switches() {
     app.run();
     let texts = painted_texts(&app);
     assert!(
-        texts.iter().any(|t| t == "inner") || texts.iter().any(|t| t.contains(" / inner")),
+        texts.iter().any(|t| t == "inner/") || texts.iter().any(|t| t.contains(" / inner/")),
         "{texts:?}"
     );
 
@@ -396,7 +407,7 @@ fn folder_frames_show_by_default_and_names_follow_the_display_switches() {
     app.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Folder Names")
         .click();
     app.run();
-    assert!(!painted_texts(&app).iter().any(|t| t == "src"));
+    assert!(!painted_texts(&app).iter().any(|t| t == "src/"));
     assert!(
         frame_of(&app, &fx, "src").is_some(),
         "the frame stays without its name"
@@ -413,7 +424,8 @@ fn frame_of(app: &App, fx: &Fixture, rel: &str) -> Option<egui::epaint::RectShap
     frame_shapes(app).into_iter().find_map(|shape| match shape {
         egui::Shape::Rect(rect)
             if (rect.rect.min - bounds.min).length() < 0.5
-                && (rect.rect.max - bounds.max).length() < 0.5 =>
+                && (rect.rect.max - bounds.max).length() < 0.5
+                && rect.stroke.width > 0.0 =>
         {
             Some(rect)
         }
@@ -510,6 +522,12 @@ fn advanced_section_folds_and_its_switches_set_the_folder_options() {
 fn auto_collapse_on_zoom_turns_small_folders_into_blocks_without_moving_files() {
     let fx = fixture();
     let mut app = display_app(&fx);
+    spatialcoding::workspace::set_detail_level(
+        app.app_state_mut(),
+        spatialcoding::canvas::semantic::CanvasMode::Architecture,
+        None,
+    );
+    app.run();
     let positions: Vec<egui::Pos2> = app
         .app_state()
         .node_store
@@ -543,6 +561,16 @@ fn auto_collapse_on_zoom_turns_small_folders_into_blocks_without_moving_files() 
         s.viewport.zoom = 1.0;
         s.viewport.target_zoom = 1.0;
     }
+    app.run();
+    assert!(
+        !app.app_state().node_store.view.zoom_collapsed.is_empty(),
+        "Architecture remains collapsed independent of zoom"
+    );
+    spatialcoding::workspace::set_detail_level(
+        app.app_state_mut(),
+        spatialcoding::canvas::semantic::CanvasMode::Code,
+        None,
+    );
     app.run();
     assert!(app.app_state().node_store.view.zoom_collapsed.is_empty());
 }

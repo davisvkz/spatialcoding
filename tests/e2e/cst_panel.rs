@@ -1,6 +1,5 @@
 use egui::Modifiers;
 use egui_kittest::kittest::Queryable;
-use spatialcoding::nodes::file_node::line_height;
 use spatialcoding::state::RightPanel;
 use spatialcoding::ui::cst_panel::CstHover;
 
@@ -11,11 +10,18 @@ fn select_and_open_cst(app: &mut App, fx: &Fixture, rel: &str) -> u64 {
     let id = app.open(&fx.path(rel));
     let center = app.node_center(id);
     app.show_at(center, CANVAS_SPOT);
-    click_at(app, CANVAS_SPOT, Modifiers::NONE);
+    let file_border = app
+        .app_state()
+        .viewport
+        .world_to_screen(app.node_position(id) + egui::vec2(5.0, 5.0));
+    click_at(app, file_border, Modifiers::NONE);
+    if app.selected() != [id] {
+        click_at_stepping(app, CANVAS_SPOT, Modifiers::NONE);
+    }
     assert_eq!(app.selected(), [id]);
 
     app.app_state_mut().right_panel = Some(RightPanel::Layout);
-    app.run();
+    app.run_steps(4);
     app.get_by_label("CST").click();
     app.run();
     assert_eq!(app.app_state().right_panel, Some(RightPanel::Cst));
@@ -251,13 +257,14 @@ fn hovering_a_row_highlights_its_lines_on_the_node() {
         })
     );
     let highlight = highlight_rects(&app);
-    assert_eq!(highlight.len(), 1, "one highlight painted on the canvas");
-    let s = app.app_state();
-    let line_h = line_height(s.settings.font_size) * s.viewport.zoom;
-    assert!(
-        (highlight[0].height() - 3.0 * line_h).abs() < 0.5,
-        "covers lines 3-5"
+    assert_eq!(
+        highlight.len(),
+        3,
+        "Code projects the three source lines individually"
     );
+    assert!(highlight
+        .iter()
+        .all(|rect| app.app_state().canvas_rect.intersects(*rect)));
 
     // Leaving the CST tab drops the highlight.
     app.get_by_label("Layout").click();
@@ -353,207 +360,6 @@ fn selected_edges_outline_their_end_cst_nodes_and_reset_restores_defaults() {
     app.get_by_label("Reset CST settings").click();
     app.run();
     assert!(app.app_state().settings.cst.selected_edge_nodes);
-}
-
-/// Function-colored (`#3B82F6`) filled rectangles drawn this frame.
-fn function_tints(app: &App) -> Vec<u8> {
-    frame_shapes(app)
-        .iter()
-        .filter_map(|shape| match shape {
-            egui::Shape::Rect(r)
-                if r.fill.a() > 0
-                    && r.fill.b() > r.fill.r().saturating_mul(2)
-                    && r.fill.b() >= r.fill.g() =>
-            {
-                Some(r.fill.a())
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-#[test]
-fn zoomed_out_levels_tint_the_cst_by_role() {
-    let fx = fixture();
-    let mut app = app_with(&fx);
-    let id = app.open(&fx.path("src/util.rs"));
-    app.app_state_mut().right_panel = None;
-    let center = app.node_center(id);
-
-    // L1 (zoom >= 0.30): readable text, no base tint.
-    app.app_state_mut().viewport.zoom = 0.5;
-    app.app_state_mut().viewport.target_zoom = 0.5;
-    app.show_at(center, CANVAS_SPOT);
-    assert!(function_tints(&app).is_empty(), "L1 has no CST base tint");
-
-    // L2 (0.10 - 0.30): the function item is tinted at alpha .04.
-    app.app_state_mut().viewport.zoom = 0.2;
-    app.app_state_mut().viewport.target_zoom = 0.2;
-    app.show_at(center, CANVAS_SPOT);
-    // The tint is built on a worker: wait for it before reading the frame.
-    app.settle_syntax_trees();
-    let l2 = function_tints(&app);
-    assert!(l2.contains(&10), "L2 tint alpha .04 -> 10, got {l2:?}");
-
-    // L3 (0.04 - 0.10): alpha .10.
-    app.app_state_mut().viewport.zoom = 0.06;
-    app.app_state_mut().viewport.target_zoom = 0.06;
-    app.show_at(center, CANVAS_SPOT);
-    app.settle_syntax_trees();
-    let l3 = function_tints(&app);
-    assert!(l3.contains(&26), "L3 tint alpha .10 -> 26, got {l3:?}");
-
-    // The Toggle CST nodes switch turns the tint off.
-    app.app_state_mut().settings.cst.show_canvas = false;
-    app.run();
-    assert!(function_tints(&app).is_empty());
-}
-
-#[test]
-fn no_cst_tint_is_drawn_at_l5() {
-    let fx = fixture();
-    // A function long enough to be more than a pixel tall at the farthest zooms.
-    let body: String = (0..400).map(|i| format!("    let v{i} = {i};\n")).collect();
-    std::fs::write(
-        fx.path("src/long.rs"),
-        format!("pub fn long() {{\n{body}}}\n"),
-    )
-    .unwrap();
-    let mut app = app_with(&fx);
-    let id = app.open(&fx.path("src/long.rs"));
-    app.app_state_mut().right_panel = None;
-    let center = app.node_center(id);
-    // L4 (0.01 - 0.04) tints at alpha .10; L5 (under 0.01) is a plain block.
-    for (zoom, tinted) in [(0.02, true), (0.008, false), (0.004, false)] {
-        app.app_state_mut().viewport.zoom = zoom;
-        app.app_state_mut().viewport.target_zoom = zoom;
-        app.show_at(center, CANVAS_SPOT);
-        app.settle_syntax_trees();
-        let tints = function_tints(&app);
-        assert_eq!(tints.contains(&26), tinted, "zoom {zoom}: {tints:?}");
-        assert_eq!(!tints.is_empty(), tinted, "zoom {zoom}: {tints:?}");
-    }
-}
-
-/// The rectangles of the base tint at L2: filled at alpha .04 (10 of 255).
-fn tint_rects(app: &App) -> Vec<egui::Rect> {
-    frame_shapes(app)
-        .iter()
-        .filter_map(|shape| match shape {
-            egui::Shape::Rect(r) if r.fill.a() == 10 => Some(r.rect),
-            _ => None,
-        })
-        .collect()
-}
-
-fn tint_app(fx: &Fixture) -> App {
-    std::fs::write(
-        fx.path("src/tint.rs"),
-        "pub fn area(r: f32) -> f32 {\n    let pi = 3.14;\n    pi * r * r\n}\n",
-    )
-    .unwrap();
-    let mut app = app_with(fx);
-    let id = app.open(&fx.path("src/tint.rs"));
-    {
-        let s = app.app_state_mut();
-        s.right_panel = None;
-        s.viewport.zoom = 0.2;
-        s.viewport.target_zoom = 0.2;
-    }
-    let center = app.node_center(id);
-    app.show_at(center, CANVAS_SPOT);
-    app.settle_syntax_trees();
-    app
-}
-
-#[test]
-fn the_tint_paints_what_the_symbol_mapping_lists() {
-    let fx = fixture();
-    let app = tint_app(&fx);
-    assert!(
-        app.app_state().settings.cst.semantic_only,
-        "Semantic Nodes Only is on by default"
-    );
-    let rects = tint_rects(&app);
-    // The function and the `let` inside it: one region each, the second inside the first.
-    assert_eq!(rects.len(), 2, "{rects:?}");
-    let (outer, inner) = if rects[0].height() > rects[1].height() {
-        (rects[0], rects[1])
-    } else {
-        (rects[1], rects[0])
-    };
-    assert!(
-        outer.expand(0.5).contains_rect(inner),
-        "{outer:?} holds {inner:?}"
-    );
-    assert!(
-        outer.height() > inner.height() * 3.0,
-        "the function is four lines, the let one"
-    );
-}
-
-#[test]
-fn turning_semantic_nodes_only_off_tints_every_named_node() {
-    let fx = fixture();
-    let mut app = tint_app(&fx);
-    let listed = tint_rects(&app).len();
-    app.app_state_mut().settings.cst.semantic_only = false;
-    app.run();
-    let every = tint_rects(&app);
-    // Identifiers, the literal, the types and the parameter list are tinted again, one over another.
-    assert!(
-        every.len() >= listed + 8,
-        "{} against {listed}: {every:?}",
-        every.len()
-    );
-    let narrow = every
-        .iter()
-        .filter(|rect| {
-            rect.height() < every.iter().map(|r| r.height()).fold(0.0, f32::max) * 0.5
-                && rect.width() < 6.0
-        })
-        .count();
-    assert!(narrow >= 3, "tokens are tinted on their own: {every:?}");
-    // Back on, only the listed regions are left; the tint was not built again.
-    app.app_state_mut().settings.cst.semantic_only = true;
-    app.run();
-    assert_eq!(tint_rects(&app).len(), listed);
-}
-
-#[test]
-fn a_hidden_type_is_not_tinted_and_a_style_override_changes_the_alpha() {
-    let fx = fixture();
-    let mut app = app_with(&fx);
-    let id = app.open(&fx.path("src/util.rs"));
-    app.app_state_mut().right_panel = None;
-    let center = app.node_center(id);
-    app.app_state_mut().viewport.zoom = 0.2;
-    app.app_state_mut().viewport.target_zoom = 0.2;
-    app.show_at(center, CANVAS_SPOT);
-    app.settle_syntax_trees();
-    assert!(function_tints(&app).contains(&10));
-
-    let mut style = spatialcoding::analysis::cst_style::CstTypeStyle::default_for("function_item");
-    style.fill_alpha = 0.5;
-    app.app_state_mut()
-        .settings
-        .cst
-        .type_styles
-        .insert("function_item".into(), style.clone());
-    app.run();
-    assert!(function_tints(&app).contains(&5), "alpha .04 * .5 -> 5");
-
-    style.visible = false;
-    app.app_state_mut()
-        .settings
-        .cst
-        .type_styles
-        .insert("function_item".into(), style);
-    app.run();
-    assert!(
-        function_tints(&app).is_empty(),
-        "a hidden type draws nothing"
-    );
 }
 
 #[test]

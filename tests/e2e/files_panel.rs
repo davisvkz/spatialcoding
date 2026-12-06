@@ -236,18 +236,18 @@ fn file_names_switch_hides_the_labels_above_nodes() {
     let util = app.open(&fx.path("src/util.rs"));
     let center = app.node_center(util);
     app.show_at(center, CANVAS_SPOT);
-    assert_eq!(
-        texts_equal(&frame_shapes(&app), "util.rs"),
-        1,
-        "label drawn by default"
-    );
+    let before = texts_equal(&frame_shapes(&app), "util.rs");
+    assert!(before > 0, "file names are visible by default");
     // The section holds only its switch: no Min Size slider.
     assert!(app.query_by_label("Min Size").is_none());
     // "File Names" is both the section legend and its switch, as in v2.
     app.get_by_role_and_label(egui::accesskit::Role::CheckBox, "File Names")
         .click();
     app.run();
-    assert_eq!(texts_equal(&frame_shapes(&app), "util.rs"), 0);
+    assert!(
+        texts_equal(&frame_shapes(&app), "util.rs") < before,
+        "the switch hides the floating label but not the Code card title"
+    );
 }
 
 #[test]

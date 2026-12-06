@@ -15,7 +15,13 @@ fn key_1_applies_the_hierarchical_layout() {
     app.run();
 
     let s = app.app_state();
-    let column = s.settings.node_width + s.layout_settings.file_spacing;
+    let column = s
+        .node_store
+        .get_file(main)
+        .unwrap()
+        .world_rect(s.settings.node_width, s.settings.font_size)
+        .width()
+        + s.layout_settings.file_spacing;
     let (main_pos, util_pos) = (app.node_position(main), app.node_position(util));
     // Both sit in the `src/` folder box, inset by its padding.
     assert_eq!(
@@ -123,8 +129,16 @@ fn extra_modifiers_do_not_trigger_another_shortcut() {
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::X);
     assert_eq!(app.app_state().node_store.file_nodes.len(), 1);
     // Ctrl+Alt+Shift+O opens the folders with changes, not every file.
-    press(&mut app, Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT, Key::O);
-    assert_eq!(app.app_state().node_store.file_nodes.len(), 1, "not Open all");
+    press(
+        &mut app,
+        Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT,
+        Key::O,
+    );
+    assert_eq!(
+        app.app_state().node_store.file_nodes.len(),
+        1,
+        "not Open all"
+    );
     // Ctrl+Shift+/ is Docs, not Shortcuts.
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Slash);
     assert!(app.app_state().show_docs && !app.app_state().show_shortcuts);
@@ -151,12 +165,18 @@ fn selection_shortcuts_select_all_and_remove() {
 
     app.app_state_mut().selection.select(util);
     press(&mut app, Modifiers::NONE, Key::Delete);
-    assert!(app.app_state().node_store.file_nodes.is_empty(), "Delete removes too");
+    assert!(
+        app.app_state().node_store.file_nodes.is_empty(),
+        "Delete removes too"
+    );
 
     let b = app.open(&fx.path("src/main.rs"));
     app.app_state_mut().selection.select(b);
     press(&mut app, ctrl(), Key::X);
-    assert!(app.app_state().node_store.file_nodes.is_empty(), "Ctrl+X removes too");
+    assert!(
+        app.app_state().node_store.file_nodes.is_empty(),
+        "Ctrl+X removes too"
+    );
 }
 
 #[test]
@@ -176,7 +196,10 @@ fn general_shortcuts_toggle_windows_panels_and_the_minimap() {
     press(&mut app, ctrl(), Key::Comma);
     assert!(app.app_state().show_settings);
     press(&mut app, Modifiers::NONE, Key::Escape);
-    assert!(!app.app_state().show_settings, "Esc closes the dialog first");
+    assert!(
+        !app.app_state().show_settings,
+        "Esc closes the dialog first"
+    );
 
     use spatialcoding::state::LeftPanel;
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
@@ -195,7 +218,10 @@ fn ctrl_s_hides_the_open_panels_and_brings_them_back() {
     app.app_state_mut().right_panel = Some(RightPanel::Folders);
 
     press(&mut app, ctrl(), Key::S);
-    assert_eq!((app.app_state().left_panel, app.app_state().right_panel), (None, None));
+    assert_eq!(
+        (app.app_state().left_panel, app.app_state().right_panel),
+        (None, None)
+    );
     press(&mut app, ctrl(), Key::S);
     assert_eq!(app.app_state().left_panel, Some(LeftPanel::Search));
     assert_eq!(app.app_state().right_panel, Some(RightPanel::Folders));
@@ -217,11 +243,18 @@ fn zoom_shortcuts_step_the_zoom_and_stay_in_range() {
     let zoomed_in = app.app_state().viewport.target_zoom;
     assert!(zoomed_in > 0.5, "Ctrl+= zooms in: {zoomed_in}");
     press(&mut app, ctrl(), Key::Minus);
-    assert!(app.app_state().viewport.target_zoom < zoomed_in, "Ctrl+- zooms out");
+    assert!(
+        app.app_state().viewport.target_zoom < zoomed_in,
+        "Ctrl+- zooms out"
+    );
     for _ in 0..40 {
         press(&mut app, ctrl(), Key::Equals);
     }
-    assert_eq!(app.app_state().viewport.target_zoom, 1.0, "100% is the maximum");
+    assert_eq!(
+        app.app_state().viewport.target_zoom,
+        1.0,
+        "100% is the maximum"
+    );
 }
 
 #[test]
@@ -230,17 +263,48 @@ fn folder_shortcuts_collapse_and_expand() {
     let mut app = app_with(&fx);
     app.open(&fx.path("src/main.rs"));
     app.open(&fx.path("web/app.ts"));
-    assert!(app.app_state().node_store.folder_nodes.values().all(|f| !f.collapsed));
+    assert!(app
+        .app_state()
+        .node_store
+        .folder_nodes
+        .values()
+        .all(|f| !f.collapsed));
 
     press(&mut app, Modifiers::NONE, Key::R);
-    assert!(app.app_state().node_store.folder_nodes.values().any(|f| f.collapsed), "R collapses leaf folders");
+    assert!(
+        app.app_state()
+            .node_store
+            .folder_nodes
+            .values()
+            .any(|f| f.collapsed),
+        "R collapses leaf folders"
+    );
     press(&mut app, Modifiers::NONE, Key::E);
-    assert!(app.app_state().node_store.folder_nodes.values().all(|f| !f.collapsed), "E expands them again");
+    assert!(
+        app.app_state()
+            .node_store
+            .folder_nodes
+            .values()
+            .all(|f| !f.collapsed),
+        "E expands them again"
+    );
 
     press(&mut app, Modifiers::SHIFT, Key::R);
-    assert!(app.app_state().node_store.folder_nodes.values().all(|f| f.collapsed), "Shift+R collapses all without a folder under the mouse");
+    assert!(
+        app.app_state()
+            .node_store
+            .folder_nodes
+            .values()
+            .all(|f| f.collapsed),
+        "Shift+R collapses all without a folder under the mouse"
+    );
     press(&mut app, Modifiers::SHIFT, Key::E);
-    assert!(app.app_state().node_store.folder_nodes.values().all(|f| !f.collapsed));
+    assert!(app
+        .app_state()
+        .node_store
+        .folder_nodes
+        .values()
+        .all(|f| !f.collapsed));
 }
 
 #[test]

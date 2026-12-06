@@ -39,11 +39,18 @@ impl Fixture {
 }
 
 pub fn fixture() -> Fixture {
-    let dir = tempfile::Builder::new().prefix("demo-proj").tempdir().unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("demo-proj")
+        .tempdir()
+        .unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     populate(&root);
     let name = root.file_name().unwrap().to_string_lossy().into_owned();
-    Fixture { _dir: dir, root, name }
+    Fixture {
+        _dir: dir,
+        root,
+        name,
+    }
 }
 
 /// Like [`fixture`], but the project folder is called `name` (inside a
@@ -54,7 +61,11 @@ pub fn fixture_named(name: &str) -> Fixture {
     let root = std::fs::canonicalize(dir.path()).unwrap().join(name);
     std::fs::create_dir_all(&root).unwrap();
     populate(&root);
-    Fixture { _dir: dir, root, name: name.to_owned() }
+    Fixture {
+        _dir: dir,
+        root,
+        name: name.to_owned(),
+    }
 }
 
 fn populate(root: &Path) {
@@ -65,7 +76,10 @@ fn populate(root: &Path) {
     };
     write("Cargo.toml", b"[package]\nname = \"demo\"\n");
     write("README.md", b"# demo\n");
-    write("src/main.rs", b"mod util;\n\nfn main() {\n    util::hello();\n}\n");
+    write(
+        "src/main.rs",
+        b"mod util;\n\nfn main() {\n    util::hello();\n}\n",
+    );
     write("src/util.rs", b"pub fn hello() {}\n");
     write("web/app.ts", b"import { a } from './a';\nconsole.log(a);\n");
     write("web/a.ts", b"export const a = 1;\n");
@@ -96,7 +110,12 @@ pub fn app_sized(size: Vec2, step_dt: f32) -> App {
         .with_size(size)
         .with_step_dt(step_dt)
         .build_eframe(|cc| SpatialCodingApp::new(cc));
-    harness.state_mut().state_mut().lsp.manager.set_launcher(fake_lsp::launcher());
+    harness
+        .state_mut()
+        .state_mut()
+        .lsp
+        .manager
+        .set_launcher(fake_lsp::launcher());
     // The closed files are read on the frame's thread, so that every run sees
     // the same thing on the same frame.
     harness.state_mut().state_mut().reach.inline = true;
@@ -112,7 +131,9 @@ pub fn app_with(fx: &Fixture) -> App {
 pub fn app_with_stepping(fx: &Fixture, step_dt: f32) -> App {
     let mut harness = app_stepping(step_dt);
     harness.state_mut().open_folder(fx.root.clone());
-    harness.run();
+    // Opening a workspace starts background indexing; the fixture only
+    // needs the immediately loaded folder, not a quiescent language server.
+    harness.run_steps(4);
     harness
 }
 
@@ -141,7 +162,10 @@ pub trait AppExt {
     fn node_position(&self, id: u64) -> Pos2;
     fn selected(&self) -> Vec<u64>;
     /// Runs a command-palette command, as if it was picked.
-    fn execute_palette_command(&mut self, command: spatialcoding::ui::command_palette::PaletteCommand);
+    fn execute_palette_command(
+        &mut self,
+        command: spatialcoding::ui::command_palette::PaletteCommand,
+    );
 }
 
 impl AppExt for App {
@@ -164,7 +188,10 @@ impl AppExt for App {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         self.step();
         while self.app_state().deps.is_waiting() {
-            assert!(std::time::Instant::now() < deadline, "timed out waiting for the dependency edges");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for the dependency edges"
+            );
             std::thread::sleep(std::time::Duration::from_millis(5));
             self.step();
         }
@@ -182,7 +209,10 @@ impl AppExt for App {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         self.step();
         while self.app_state().relations_job.is_some() {
-            assert!(std::time::Instant::now() < deadline, "timed out waiting for the relations");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for the relations"
+            );
             std::thread::sleep(std::time::Duration::from_millis(2));
             self.step();
         }
@@ -192,7 +222,10 @@ impl AppExt for App {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         self.step();
         while spatialcoding::folder_imports::poll(self.app_state()) {
-            assert!(std::time::Instant::now() < deadline, "timed out waiting for the folder imports");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for the folder imports"
+            );
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         self.run();
@@ -217,7 +250,10 @@ impl AppExt for App {
         self.app_state().node_store.get_file(id).unwrap().position
     }
 
-    fn execute_palette_command(&mut self, command: spatialcoding::ui::command_palette::PaletteCommand) {
+    fn execute_palette_command(
+        &mut self,
+        command: spatialcoding::ui::command_palette::PaletteCommand,
+    ) {
         self.state_mut().execute_command(command);
     }
 
@@ -257,7 +293,10 @@ pub fn click_at(harness: &mut App, pos: Pos2, modifiers: Modifiers) {
     button(harness, pos, true, modifiers);
     button(harness, pos, false, modifiers);
     harness.input_mut().modifiers = Modifiers::NONE;
-    harness.run();
+    // Clicking a code token may start an asynchronous language-server query.
+    // Render its immediate result without treating the pending server repaint
+    // as a settled UI; callers needing its answer use `settle_edges` or steps.
+    harness.run_steps(4);
 }
 
 /// [`click_at`] that steps one frame instead of running to rest, for a click

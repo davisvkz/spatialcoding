@@ -1,5 +1,4 @@
 use egui_kittest::kittest::Queryable;
-use spatialcoding::edges::style::EdgeStyle;
 use spatialcoding::state::RightPanel;
 
 use crate::common::*;
@@ -78,9 +77,17 @@ fn the_panel_lists_unresolved_ts_imports_and_only_counts_packages() {
     app.get_by_label("Unresolved imports (static)");
     app.get_by_label("1 unresolved import");
     app.get_by_label("2 external imports (packages, not drawn)");
-    app.get_by_label_contains("web/app.ts:2 \u{b7} ./missing: No file for this import in the folder");
-    assert!(app.query_by_label_contains("react").is_none(), "packages are counted, not listed");
-    assert!(app.query_by_label_contains("web/app.ts:3").is_none(), "./a resolves to a file of the folder");
+    app.get_by_label_contains(
+        "web/app.ts:2 \u{b7} ./missing: No file for this import in the folder",
+    );
+    assert!(
+        app.query_by_label_contains("react").is_none(),
+        "packages are counted, not listed"
+    );
+    assert!(
+        app.query_by_label_contains("web/app.ts:3").is_none(),
+        "./a resolves to a file of the folder"
+    );
 }
 
 #[test]
@@ -149,16 +156,22 @@ fn git_controls_compare_real_relationships_and_hide_deleted_links() {
     fn changed_stroke(shape: &egui::Shape, red: bool) -> bool {
         match shape {
             egui::Shape::Vec(shapes) => shapes.iter().any(|s| changed_stroke(s, red)),
-            egui::Shape::CubicBezier(b) => match b.stroke.color {
-                egui::epaint::ColorMode::Solid(c) => {
-                    if red {
-                        u16::from(c.r()) > u16::from(c.g()) * 2
-                    } else {
-                        u16::from(c.g()) > u16::from(c.r()) * 2
-                    }
+            egui::Shape::CubicBezier(b) => changed_color(&b.stroke.color, red),
+            egui::Shape::Path(path) if path.points.len() > 6 => {
+                changed_color(&path.stroke.color, red)
+            }
+            _ => false,
+        }
+    }
+    fn changed_color(color: &egui::epaint::ColorMode, red: bool) -> bool {
+        match color {
+            egui::epaint::ColorMode::Solid(c) => {
+                if red {
+                    u16::from(c.r()) > u16::from(c.g()) * 2
+                } else {
+                    u16::from(c.g()) > u16::from(c.r()) * 2
                 }
-                _ => false,
-            },
+            }
             _ => false,
         }
     }
@@ -221,7 +234,7 @@ fn git_controls_compare_real_relationships_and_hide_deleted_links() {
 
 #[test]
 fn reference_visibility_controls_update_the_shared_graph_policy() {
-    use spatialcoding::edges::style::{GradientGapMode, RelationshipType};
+    use spatialcoding::edges::style::RelationshipType;
     let mut app = app();
     app.app_state_mut().right_panel = Some(RightPanel::DependencyEdges);
     app.run();
@@ -234,9 +247,10 @@ fn reference_visibility_controls_update_the_shared_graph_policy() {
         0,
         "All keeps the panel compact"
     );
-    assert_eq!(toggle_count(&app, "Highlight Backwards Edges"), 1);
+    assert_eq!(toggle_count(&app, "Backwards"), 0);
     app.get_by_label("All").click();
     app.run();
+    assert_eq!(toggle_count(&app, "Backwards"), 1);
     assert_eq!(
         toggle_count(&app, "References"),
         0,
@@ -251,17 +265,11 @@ fn reference_visibility_controls_update_the_shared_graph_policy() {
     app.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Backwards")
         .click();
     app.run();
-    app.get_by_label("Highlight Backwards Edges").click();
-    app.run();
-    assert!(
-        app.app_state().edge_style.use_gradient,
-        "the gradient is on by default, as in v2"
-    );
     let cfg = &app.app_state().edge_style;
     assert!(!cfg.show_all);
     assert!(!cfg.relationships[RelationshipType::References.index()].visible);
     assert!(!cfg.highlight_selected);
-    assert!(!cfg.folder_levels && !cfg.highlight_backwards && cfg.highlight_reverse_layout);
+    assert!(!cfg.folder_levels && !cfg.highlight_backwards);
     app.get_by_label("All").click();
     app.run();
     assert_eq!(toggle_count(&app, "Selected"), 0);
@@ -271,11 +279,9 @@ fn reference_visibility_controls_update_the_shared_graph_policy() {
         !app.app_state().edge_style.relationships[RelationshipType::References.index()].visible
     );
     assert!(!app.app_state().edge_style.highlight_selected);
-    app.get_by_label("Fixed").click();
-    app.run();
-    assert_eq!(
-        app.app_state().edge_style.gradient_gap_mode,
-        GradientGapMode::Fixed
+    assert!(
+        app.query_by_label("Fixed").is_none(),
+        "Classic gradient controls were retired"
     );
     assert!(app.get_by_label("Diff Colors").is_disabled());
     assert!(app.get_by_label("Deleted").is_disabled());
@@ -324,7 +330,11 @@ fn folder_levels_backwards_and_selection_filter_strokes_and_ports_together() {
             app.output()
                 .shapes
                 .iter()
-                .filter(|shape| matches!(shape.shape, egui::Shape::CubicBezier(_)))
+                .filter(|shape| match &shape.shape {
+                    egui::Shape::CubicBezier(_) => true,
+                    egui::Shape::Path(path) => path.points.len() > 6,
+                    _ => false,
+                })
                 .count(),
             count,
             "unexpected strokes for sources {sources:?}",
@@ -493,7 +503,7 @@ fn layout_rail_opens_layout_panel_and_apply_layout_arranges_nodes() {
 }
 
 #[test]
-fn edges_panel_changes_edge_style() {
+fn edges_panel_changes_wire_port_preferences() {
     let mut app = app();
     app.app_state_mut().right_panel = Some(RightPanel::Layout);
     app.run();
@@ -505,16 +515,14 @@ fn edges_panel_changes_edge_style() {
         Some(RightPanel::DependencyEdges)
     );
 
-    app.get_by_label("Step").click();
+    assert!(app.app_state().edge_style.show_ports);
+    app.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Ports")
+        .click();
     app.run();
-    assert_eq!(app.app_state().edge_style.style, EdgeStyle::Step);
+    assert!(!app.app_state().edge_style.show_ports);
 
-    // On by default (v2: arrows on the selection's edges); the click turns them off.
-    assert!(app.app_state().edge_style.show_arrow_heads);
-    app.get_by_label("Arrow Heads").click();
-    app.run();
-    assert!(!app.app_state().edge_style.show_arrow_heads);
-
+    assert!(app.query_by_label("Step").is_none());
+    assert!(app.query_by_label("Arrow Heads").is_none());
     assert!(
         app.query_by_label("Symbol Pills").is_none(),
         "removed badges have no toggle"

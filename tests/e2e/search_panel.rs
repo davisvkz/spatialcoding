@@ -14,7 +14,10 @@ fn open_search(app: &mut App) {
 fn wait_for(app: &mut App, done: impl Fn(&App) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !done(app) {
-        assert!(std::time::Instant::now() < deadline, "timed out waiting for search results");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for search results"
+        );
         std::thread::sleep(std::time::Duration::from_millis(10));
         app.step();
     }
@@ -39,9 +42,13 @@ fn file_search_matches_loaded_file_names_and_a_click_focuses_the_node() {
     files_mode(&mut app);
     type_text(&mut app, "util");
     app.get_by_label("src/util.rs").click();
-    app.run();
+    app.run_steps(4);
     let state = app.app_state();
-    let node = state.node_store.file_nodes.values().find(|n| n.path == fx.path("src/util.rs"));
+    let node = state
+        .node_store
+        .file_nodes
+        .values()
+        .find(|n| n.path == fx.path("src/util.rs"));
     assert!(node.is_some(), "the clicked file is opened on the canvas");
     assert_eq!(state.selection.primary, node.map(|n| n.id));
 }
@@ -63,12 +70,22 @@ fn content_search_finds_text_inside_files_and_focuses_its_line() {
     let mut app = app_with(&fx);
     open_search(&mut app);
     type_text_stepping(&mut app, "console.log");
-    wait_for(&mut app, |a| a.query_by_label_contains("web/app.ts:2").is_some());
+    wait_for(&mut app, |a| {
+        a.query_by_label_contains("web/app.ts:2").is_some()
+    });
     app.get_by_label_contains("web/app.ts:2").click();
     app.run();
     let state = app.app_state();
-    let node = state.node_store.file_nodes.values().find(|n| n.path == fx.path("web/app.ts")).unwrap();
-    assert_eq!(state.lsp.target.as_ref().map(|t| (t.node_id, t.start_line)), Some((node.id, 1)));
+    let node = state
+        .node_store
+        .file_nodes
+        .values()
+        .find(|n| n.path == fx.path("web/app.ts"))
+        .unwrap();
+    assert_eq!(
+        state.lsp.target.as_ref().map(|t| (t.node_id, t.start_line)),
+        Some((node.id, 1))
+    );
 }
 
 #[test]
@@ -93,9 +110,18 @@ fn files_and_folders_mode_finds_folders_and_a_click_opens_them() {
     files_mode(&mut app);
     type_text(&mut app, "web");
     app.get_by_label("web/").click();
-    app.run();
-    let opened: Vec<_> = app.app_state().node_store.file_nodes.values().map(|n| n.path.clone()).collect();
-    assert!(opened.contains(&fx.path("web/app.ts")), "the folder's files are on the canvas: {opened:?}");
+    app.run_steps(4);
+    let opened: Vec<_> = app
+        .app_state()
+        .node_store
+        .file_nodes
+        .values()
+        .map(|n| n.path.clone())
+        .collect();
+    assert!(
+        opened.contains(&fx.path("web/app.ts")),
+        "the folder's files are on the canvas: {opened:?}"
+    );
 }
 
 #[test]
@@ -103,13 +129,22 @@ fn tab_switches_between_code_and_files_and_folders() {
     let fx = fixture();
     let mut app = app_with(&fx);
     open_search(&mut app);
-    assert_eq!(app.app_state().search.mode, spatialcoding::ui::search_panel::SearchMode::Code);
+    assert_eq!(
+        app.app_state().search.mode,
+        spatialcoding::ui::search_panel::SearchMode::Code
+    );
     app.press_key(egui::Key::Tab);
     app.run();
-    assert_eq!(app.app_state().search.mode, spatialcoding::ui::search_panel::SearchMode::Files);
+    assert_eq!(
+        app.app_state().search.mode,
+        spatialcoding::ui::search_panel::SearchMode::Files
+    );
     app.press_key(egui::Key::Tab);
     app.run();
-    assert_eq!(app.app_state().search.mode, spatialcoding::ui::search_panel::SearchMode::Code);
+    assert_eq!(
+        app.app_state().search.mode,
+        spatialcoding::ui::search_panel::SearchMode::Code
+    );
 }
 
 #[test]
@@ -118,7 +153,9 @@ fn the_filters_change_what_code_search_finds() {
     let mut app = app_with(&fx);
     open_search(&mut app);
     type_text_stepping(&mut app, "CONSOLE");
-    wait_for(&mut app, |a| !a.app_state().search.content_hits().is_empty());
+    wait_for(&mut app, |a| {
+        !a.app_state().search.content_hits().is_empty()
+    });
     let found = |app: &App| app.app_state().search.content_hits().len();
     assert_eq!(found(&app), 1, "case-insensitive by default");
 
@@ -148,7 +185,9 @@ fn canvas_and_ignored_filters_and_the_on_off_canvas_groups() {
     std::fs::write(fx.path("src/util.rs"), "pub fn hello() {} // needle\n").unwrap();
     std::fs::write(fx.path("src/main.rs"), "fn main() { /* needle */ }\n").unwrap();
     let mut app = app_with(&fx);
-    app.state_mut().state_mut().add_ignore_pattern("/dist/".into());
+    app.state_mut()
+        .state_mut()
+        .add_ignore_pattern("/dist/".into());
     app.app_state_mut().folder_files_cache.replace(None);
     app.open(&fx.path("src/main.rs"));
     open_search(&mut app);
@@ -186,9 +225,18 @@ fn arrows_move_the_active_result_and_enter_opens_it() {
     app.press_key(egui::Key::ArrowDown);
     app.run();
     app.press_key(egui::Key::Enter);
-    app.run();
+    // Opening a match starts indexing and animation; only the immediate open
+    // matters here, not when every background repaint has settled.
+    app.run_steps(4);
     let second = &app.app_state().search.content_hits()[1].path.clone();
-    assert!(app.app_state().node_store.file_nodes.values().any(|n| &n.path == second), "Enter opened the active result");
+    assert!(
+        app.app_state()
+            .node_store
+            .file_nodes
+            .values()
+            .any(|n| &n.path == second),
+        "Enter opened the active result"
+    );
 }
 
 #[test]
@@ -214,8 +262,15 @@ fn a_file_with_a_search_result_is_filled_at_the_farthest_level() {
     let other = app.open(&fx.path("src/main.rs"));
     open_search(&mut app);
     type_text_stepping(&mut app, "console.log");
-    wait_for(&mut app, |a| !a.app_state().search.content_hits().is_empty());
-    assert!(app.app_state().search.content_hits().iter().all(|hit| hit.path == fx.path("web/app.ts")));
+    wait_for(&mut app, |a| {
+        !a.app_state().search.content_hits().is_empty()
+    });
+    assert!(app
+        .app_state()
+        .search
+        .content_hits()
+        .iter()
+        .all(|hit| hit.path == fx.path("web/app.ts")));
     {
         let s = app.app_state_mut();
         s.selection.clear();
@@ -226,7 +281,12 @@ fn a_file_with_a_search_result_is_filled_at_the_farthest_level() {
     app.show_at(center, CANVAS_SPOT);
     let screen = |app: &App, id: u64| {
         let s = app.app_state();
-        s.viewport.world_to_screen_rect(s.node_store.get_file(id).unwrap().world_rect(s.settings.node_width, s.settings.font_size))
+        s.viewport.world_to_screen_rect(
+            s.node_store
+                .get_file(id)
+                .unwrap()
+                .world_rect(s.settings.node_width, s.settings.font_size),
+        )
     };
     let amber = egui::Color32::from_rgba_unmultiplied(0xFB, 0xBF, 0x24, 80);
     let filled = |app: &App, id: u64| {
@@ -248,5 +308,8 @@ fn a_file_with_a_search_result_is_filled_at_the_farthest_level() {
     app.app_state_mut().left_panel = None;
     app.step();
     app.step();
-    assert!(!filled(&app, found), "closed, the panel's results mark nothing");
+    assert!(
+        !filled(&app, found),
+        "closed, the panel's results mark nothing"
+    );
 }

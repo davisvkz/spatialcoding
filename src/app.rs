@@ -545,7 +545,7 @@ impl SpatialCodingApp {
             &self.state.viewport,
             canvas_rect,
             self.state.look(),
-            true,
+            self.state.settings.show_grid,
         );
 
         drop(part);
@@ -1360,10 +1360,6 @@ impl SpatialCodingApp {
             let Some(node) = self.state.node_store.get_file(*id) else { continue };
             let world_rect = node.world_rect(self.state.settings.node_width, font_size);
             if !world_rect.intersects(visible_world) {
-                continue;
-            }
-            // The edge's connection marker takes the circle's place.
-            if self.state.edge_style.show_connection_markers {
                 continue;
             }
             let rows = code_rows(&self.state, &self.semantic_blocks, node);

@@ -24,29 +24,34 @@ fn canvas_product(app: &mut App, fx: &Fixture) -> (u64, Pos2) {
     app.app_state_mut().left_panel = None;
     app.app_state_mut().right_panel = None;
     app.app_state_mut().selection.clear();
-    let font = app.app_state().settings.font_size;
     let node = app.app_state().node_store.get_file(id).unwrap();
     let origin = node.position + egui::vec2(0.0, HEADER_HEIGHT + CODE_PADDING);
     app.show_at(origin, Pos2::new(350.0, 180.0));
     // Find the actual glyph bounds, not an estimated column width.
-    let at = frame_shapes(app)
-        .iter()
-        .find_map(|s| {
-            let egui::Shape::Text(text) = s else {
-                return None;
-            };
-            let offset = text.galley.job.text.find("Product")?;
-            let chars = text.galley.job.text[..offset].chars().count();
-            let left = text
-                .galley
-                .pos_from_ccursor(egui::text::CCursor::new(chars));
-            let right = text
-                .galley
-                .pos_from_ccursor(egui::text::CCursor::new(chars + 7));
-            let p = text.pos + egui::vec2((left.min.x + right.min.x) * 0.5, left.center().y);
-            (p.y < 180.0 + line_height(font)).then_some(p)
-        })
-        .expect("the definition name is painted");
+    let at =
+        frame_shapes(app)
+            .iter()
+            .find_map(|s| {
+                let egui::Shape::Text(text) = s else {
+                    return None;
+                };
+                let offset = text.galley.job.text.find("Product")?;
+                if !text.galley.job.sections.first().is_some_and(|section| {
+                    section.format.font_id.family == egui::FontFamily::Monospace
+                }) {
+                    return None;
+                }
+                let chars = text.galley.job.text[..offset].chars().count();
+                let left = text
+                    .galley
+                    .pos_from_ccursor(egui::text::CCursor::new(chars));
+                let right = text
+                    .galley
+                    .pos_from_ccursor(egui::text::CCursor::new(chars + 7));
+                let p = text.pos + egui::vec2((left.min.x + right.min.x) * 0.5, left.center().y);
+                app.app_state().canvas_rect.contains(p).then_some(p)
+            })
+            .expect("the definition name is painted");
     (id, at)
 }
 
@@ -70,33 +75,80 @@ fn canvas_query_on_hover_pins_a_preview_that_leaving_drops_and_a_click_keeps() {
         app.step();
     }
     assert!(app.app_state().lsp.pins.pins().is_empty(), "off by default");
-    let (offset, zoom) = (app.app_state().viewport.offset, app.app_state().viewport.zoom);
+    let (offset, zoom) = (
+        app.app_state().viewport.offset,
+        app.app_state().viewport.zoom,
+    );
 
     app.app_state_mut().settings.lsp.query_on_hover = true;
-    wait_until(&mut app, "the hover preview", |a| a.app_state().lsp.pins.pins().first().is_some_and(|p| p.graph().is_some()));
+    wait_until(&mut app, "the hover preview", |a| {
+        a.app_state()
+            .lsp
+            .pins
+            .pins()
+            .first()
+            .is_some_and(|p| p.graph().is_some())
+    });
     let pins = app.app_state().lsp.pins.pins();
-    assert_eq!((pins.len(), pins[0].preview, pins[0].name.as_str(), pins[0].node_id), (1, true, "Product", id));
-    assert_eq!(app.app_state().lsp.pins.len(), 0, "a preview is not counted as pinned");
+    assert_eq!(
+        (
+            pins.len(),
+            pins[0].preview,
+            pins[0].name.as_str(),
+            pins[0].node_id
+        ),
+        (1, true, "Product", id)
+    );
+    assert_eq!(
+        app.app_state().lsp.pins.len(),
+        0,
+        "a preview is not counted as pinned"
+    );
     assert!(app.selected().is_empty() && app.app_state().selection.symbols().is_empty());
-    assert_eq!((app.app_state().viewport.offset, app.app_state().viewport.zoom), (offset, zoom));
-    assert_eq!(app.app_state().node_store.file_nodes.len(), 1, "a preview opens no files");
+    assert_eq!(
+        (
+            app.app_state().viewport.offset,
+            app.app_state().viewport.zoom
+        ),
+        (offset, zoom)
+    );
+    assert_eq!(
+        app.app_state().node_store.file_nodes.len(),
+        1,
+        "a preview opens no files"
+    );
 
     // Moving away drops it.
-    app.input_mut().events.push(egui::Event::PointerMoved(Pos2::new(900.0, 700.0)));
+    app.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(Pos2::new(900.0, 700.0)));
     for _ in 0..3 {
         app.step();
     }
-    assert!(app.app_state().lsp.pins.pins().is_empty(), "the preview goes with the pointer");
+    assert!(
+        app.app_state().lsp.pins.pins().is_empty(),
+        "the preview goes with the pointer"
+    );
 
     // Resting again and clicking keeps it as a real pin.
     app.input_mut().events.push(egui::Event::PointerMoved(at));
-    wait_until(&mut app, "the preview again", |a| a.app_state().lsp.pins.pins().first().is_some_and(|p| p.graph().is_some()));
+    wait_until(&mut app, "the preview again", |a| {
+        a.app_state()
+            .lsp
+            .pins
+            .pins()
+            .first()
+            .is_some_and(|p| p.graph().is_some())
+    });
     click_at(&mut app, at, Modifiers::NONE);
     for _ in 0..3 {
         app.step();
     }
     let pins = app.app_state().lsp.pins.pins();
-    assert!(pins.len() == 1 && !pins[0].preview, "the click keeps the pin: {pins:?}");
+    assert!(
+        pins.len() == 1 && !pins[0].preview,
+        "the click keeps the pin: {pins:?}"
+    );
     assert_eq!(app.app_state().lsp.pins.len(), 1);
 }
 
@@ -115,11 +167,17 @@ fn select_and_open_lsp(app: &mut App, fx: &Fixture, rel: &str) -> u64 {
     let id = app.open(&fx.path(rel));
     let center = app.node_center(id);
     app.show_at(center, CANVAS_SPOT);
-    click_at(app, CANVAS_SPOT, Modifiers::NONE);
+    let file_border = app
+        .app_state()
+        .viewport
+        .world_to_screen(app.node_position(id) + egui::vec2(5.0, 5.0));
+    click_at(app, file_border, Modifiers::NONE);
     assert_eq!(app.selected(), [id]);
 
     app.app_state_mut().right_panel = Some(RightPanel::Layout);
-    app.run();
+    // Selecting a code card can also start a symbol query; do not require
+    // the language server to settle before opening its panel.
+    app.run_steps(4);
     app.get_by_label("LSP Symbols").click();
     settle(app);
     assert_eq!(app.app_state().right_panel, Some(RightPanel::LspSymbols));
@@ -206,9 +264,16 @@ fn clicking_a_symbol_row_pins_it_and_a_result_focuses_its_line() {
 
     app.get_by_label("fn hello  L1").click();
     settle(&mut app);
-    assert_eq!(app.app_state().selection.symbols().len(), 1, "LSP rows share canvas symbol focus");
+    assert_eq!(
+        app.app_state().selection.symbols().len(),
+        1,
+        "LSP rows share canvas symbol focus"
+    );
     let pins = app.app_state().lsp.pins.pins();
-    assert_eq!((pins.len(), pins[0].name.as_str(), pins[0].preview), (1, "hello", false));
+    assert_eq!(
+        (pins.len(), pins[0].name.as_str(), pins[0].preview),
+        (1, "hello", false)
+    );
     app.get_by_label("Pinned Symbols (1)");
     app.get_by_label("Files (2)");
     app.get_by_label_contains("Results (");
@@ -225,15 +290,30 @@ fn clicking_a_symbol_row_pins_it_and_a_result_focuses_its_line() {
     assert_eq!(s.node_store.file_nodes.len(), 2, "main.rs was opened");
     let main = s.selection.primary.unwrap();
     assert_ne!(main, util);
-    assert!(s.node_store.get_file(main).unwrap().path.ends_with("src/main.rs"));
-    assert_eq!(s.lsp.target, Some(LineHighlight { node_id: main, start_line: 3, end_line: 3 }));
+    assert!(s
+        .node_store
+        .get_file(main)
+        .unwrap()
+        .path
+        .ends_with("src/main.rs"));
+    assert_eq!(
+        s.lsp.target,
+        Some(LineHighlight {
+            node_id: main,
+            start_line: 3,
+            end_line: 3
+        })
+    );
     assert!(s.pending_focus.is_none(), "the canvas applied the focus");
 
     // Line 4 of main.rs is now in the middle of the canvas.
     let node = s.node_store.get_file(main).unwrap();
     let rect = node.world_rect(s.settings.node_width, s.settings.font_size);
-    let line_y = rect.top() + HEADER_HEIGHT + CODE_PADDING + 3.5 * line_height(s.settings.font_size);
-    let on_screen = s.viewport.world_to_screen(Pos2::new(rect.center().x, line_y));
+    let line_y =
+        rect.top() + HEADER_HEIGHT + CODE_PADDING + 3.5 * line_height(s.settings.font_size);
+    let on_screen = s
+        .viewport
+        .world_to_screen(Pos2::new(rect.center().x, line_y));
     assert!(
         (300.0..1100.0).contains(&on_screen.x) && (300.0..600.0).contains(&on_screen.y),
         "line shown near the canvas center: {on_screen:?}"
@@ -242,7 +322,11 @@ fn clicking_a_symbol_row_pins_it_and_a_result_focuses_its_line() {
     // The pin stays listed, the target line is painted on the node.
     app.get_by_label("Pinned Symbols (1)");
     let color = s.theme.selection.gamma_multiply(0.4);
-    let painted = app.output().shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == color));
+    let painted = app
+        .output()
+        .shapes
+        .iter()
+        .any(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == color));
     assert!(painted, "target line highlighted");
 }
 
@@ -306,7 +390,15 @@ fn scrolled_lsp_rows_keep_correct_hover_and_pointer_click_bounds() {
     );
     click_at_stepping(&mut app, center, Modifiers::NONE);
     settle(&mut app);
-    assert_eq!(app.app_state().lsp.pins.pins().first().map(|p| p.name.as_str()), Some("symbol_34"));
+    assert_eq!(
+        app.app_state()
+            .lsp
+            .pins
+            .pins()
+            .first()
+            .map(|p| p.name.as_str()),
+        Some("symbol_34")
+    );
 }
 
 #[test]
@@ -341,10 +433,18 @@ fn symbol_graph_history_and_clear_symbols() {
     let mut app = app_with_fake_lsp(&fx);
     app.app_state_mut().settings.lsp.auto_open_matches = false;
     select_and_open_lsp(&mut app, &fx, "src/util.rs");
-    app.get_by_label_contains("Click a symbol to show LSP graph results.");
+    app.get_by_label_contains("Click a symbol to pin its graph.");
     assert!(app.get_by_label("Previous symbol").is_disabled());
     assert!(app.get_by_label("Clear Symbols").is_disabled());
-    let pinned = |app: &App| app.app_state().lsp.pins.pins().iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    let pinned = |app: &App| {
+        app.app_state()
+            .lsp
+            .pins
+            .pins()
+            .iter()
+            .map(|p| p.name.clone())
+            .collect::<Vec<_>>()
+    };
 
     app.get_by_label("fn hello  L1").click();
     settle(&mut app);
@@ -411,10 +511,20 @@ fn query_on_hover_over_a_list_row_pins_a_preview_without_selecting() {
     for _ in 0..3 {
         app.step();
     }
-    wait_until(&mut app, "the row preview", |a| a.app_state().lsp.pins.pins().first().is_some_and(|p| p.graph().is_some()));
+    wait_until(&mut app, "the row preview", |a| {
+        a.app_state()
+            .lsp
+            .pins
+            .pins()
+            .first()
+            .is_some_and(|p| p.graph().is_some())
+    });
     let pin = &app.app_state().lsp.pins.pins()[0];
     assert!(pin.preview && pin.name == "hello");
-    assert!(app.app_state().selection.symbols().is_empty(), "hovering does not select");
+    assert!(
+        app.app_state().selection.symbols().is_empty(),
+        "hovering does not select"
+    );
 }
 
 #[test]
@@ -434,11 +544,22 @@ fn language_servers_dialog_lists_servers_and_file_counts() {
     assert!(!app.get_by_label("Load project environment").is_disabled());
     assert!(app.app_state().settings.lsp.load_project_env);
     let root = fx.root.clone();
-    assert!(app.app_state().lsp.manager.status(ServerId::Rust, &root).is_some(), "a server is running");
+    assert!(
+        app.app_state()
+            .lsp
+            .manager
+            .status(ServerId::Rust, &root)
+            .is_some(),
+        "a server is running"
+    );
     app.get_by_label("Load project environment").click();
     app.run();
     assert!(!app.app_state().settings.lsp.load_project_env);
-    assert_eq!(app.app_state().lsp.manager.status(ServerId::Rust, &root), None, "the servers were restarted");
+    assert_eq!(
+        app.app_state().lsp.manager.status(ServerId::Rust, &root),
+        None,
+        "the servers were restarted"
+    );
     app.get_by_label("Load project environment").click();
     app.run();
     assert!(app.app_state().settings.lsp.load_project_env);
@@ -453,8 +574,15 @@ struct FakeRegistry(std::collections::HashMap<String, Vec<u8>>);
 
 impl Downloader for FakeRegistry {
     fn get(&self, url: &str) -> Result<Download, String> {
-        let body = self.0.get(url).ok_or_else(|| format!("{url}: 404"))?.clone();
-        Ok(Download { len: Some(body.len() as u64), reader: Box::new(std::io::Cursor::new(body)) })
+        let body = self
+            .0
+            .get(url)
+            .ok_or_else(|| format!("{url}: 404"))?
+            .clone();
+        Ok(Download {
+            len: Some(body.len() as u64),
+            reader: Box::new(std::io::Cursor::new(body)),
+        })
     }
 }
 
@@ -468,7 +596,9 @@ fn fake_pyright_registry() -> FakeRegistry {
     header.set_size(content.len() as u64);
     header.set_mode(0o644);
     header.set_cksum();
-    builder.append_data(&mut header, "package/langserver.index.js", &content[..]).unwrap();
+    builder
+        .append_data(&mut header, "package/langserver.index.js", &content[..])
+        .unwrap();
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     gz.write_all(&builder.into_inner().unwrap()).unwrap();
     let tgz = gz.finish().unwrap();
@@ -481,15 +611,27 @@ fn fake_pyright_registry() -> FakeRegistry {
     });
     FakeRegistry(
         [
-            ("https://registry.npmjs.org/pyright/latest".to_string(), meta.to_string().into_bytes()),
-            ("https://registry.npmjs.org/pyright/-/pyright-1.0.0.tgz".to_string(), tgz),
+            (
+                "https://registry.npmjs.org/pyright/latest".to_string(),
+                meta.to_string().into_bytes(),
+            ),
+            (
+                "https://registry.npmjs.org/pyright/-/pyright-1.0.0.tgz".to_string(),
+                tgz,
+            ),
         ]
         .into(),
     )
 }
 
 fn linux_with_node(node: Option<(u32, u32, u32)>) -> Platform {
-    Platform { os: "linux".into(), arch: "x86_64".into(), node, has_go: true, musl: false }
+    Platform {
+        os: "linux".into(),
+        arch: "x86_64".into(),
+        node,
+        has_go: true,
+        musl: false,
+    }
 }
 
 fn open_language_servers(app: &mut App, fx: &Fixture) {
@@ -509,7 +651,10 @@ fn language_servers_dialog_installs_a_missing_server() {
         dir.path().to_path_buf(),
         Arc::new(fake_pyright_registry()),
         Some(linux_with_node(Some((24, 0, 0)))),
-        Probe { env: |_| None, exists: |_| false },
+        Probe {
+            env: |_| None,
+            exists: |_| false,
+        },
     );
     open_language_servers(&mut app, &fx);
     assert!(app.get_all_by_label("Not installed").count() >= 4);
@@ -520,9 +665,16 @@ fn language_servers_dialog_installs_a_missing_server() {
         app.step();
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(dir.path().join("python/node_modules/pyright/langserver.index.js").is_file());
+    assert!(dir
+        .path()
+        .join("python/node_modules/pyright/langserver.index.js")
+        .is_file());
     assert!(app.query_by_label("Install Python").is_none());
-    assert!(app.app_state().toasts.iter().any(|t| t.text == "Python language server installed"));
+    assert!(app
+        .app_state()
+        .toasts
+        .iter()
+        .any(|t| t.text == "Python language server installed"));
     // Remove deletes the managed copy and the row offers Install again.
     app.get_by_label("Remove").click();
     app.run();
@@ -539,7 +691,10 @@ fn a_failed_install_shows_why_and_offers_retry() {
         dir.path().to_path_buf(),
         Arc::new(FakeRegistry(Default::default())),
         Some(linux_with_node(Some((24, 0, 0)))),
-        Probe { env: |_| None, exists: |_| false },
+        Probe {
+            env: |_| None,
+            exists: |_| false,
+        },
     );
     open_language_servers(&mut app, &fx);
     app.get_by_label("Install Python").click();
@@ -550,7 +705,9 @@ fn a_failed_install_shows_why_and_offers_retry() {
         std::thread::sleep(Duration::from_millis(10));
     }
     app.get_by_label("Failed");
-    assert!(app.app_state().toasts.iter().any(|t| t.text.contains("Could not install the Python language server")));
+    assert!(app.app_state().toasts.iter().any(|t| t
+        .text
+        .contains("Could not install the Python language server")));
     assert!(!dir.path().join("python").exists());
 }
 
@@ -563,7 +720,10 @@ fn install_is_disabled_without_node_and_servers_on_path_show_installed() {
         dir.path().to_path_buf(),
         Arc::new(FakeRegistry(Default::default())),
         Some(linux_with_node(None)),
-        Probe { env: |_| None, exists: |program| program == "gopls" },
+        Probe {
+            env: |_| None,
+            exists: |program| program == "gopls",
+        },
     );
     open_language_servers(&mut app, &fx);
     assert!(app.get_by_label("Install Python").is_disabled());
@@ -578,7 +738,12 @@ fn the_palette_opens_the_language_servers_dialog() {
     let fx = fixture();
     let mut app = app_with_fake_lsp(&fx);
     assert!(!app.app_state().lsp.show_servers);
-    spatialcoding::commands::run(app.app_state_mut(), "lsp:openLanguageServers", &serde_json::Value::Null).unwrap();
+    spatialcoding::commands::run(
+        app.app_state_mut(),
+        "lsp:openLanguageServers",
+        &serde_json::Value::Null,
+    )
+    .unwrap();
     app.run();
     app.get_by_label("Language Servers");
 }
@@ -604,7 +769,11 @@ fn keep_zoom_and_out_of_view_tags() {
     app.show_at(Pos2::new(-20_000.0, -20_000.0), CANVAS_SPOT);
     let canvas = egui::Rect::from_min_max(Pos2::new(40.0, 30.0), Pos2::new(1060.0, 900.0));
     let tags = spatialcoding::ui::pin_overlay::out_of_view(app.app_state(), canvas);
-    assert_eq!(tags.len(), 2, "util.rs and main.rs are off screen: {tags:?}");
+    assert_eq!(
+        tags.len(),
+        2,
+        "util.rs and main.rs are off screen: {tags:?}"
+    );
 
     app.get_by_label("ref  main.rs:4").click();
     settle(&mut app);
@@ -621,20 +790,56 @@ fn auto_open_matches_also_serves_pins_from_the_canvas_but_not_previews() {
     // Off: the pin's results stay unopened.
     app.app_state_mut().settings.lsp.auto_open_matches = false;
     spatialcoding::ui::symbol_pins::pin(None, app.app_state_mut(), util, 0, 7, false);
-    wait_until(&mut app, "the pin graph", |a| a.app_state().lsp.pins.pins().first().is_some_and(|p| p.graph().is_some()));
+    wait_until(&mut app, "the pin graph", |a| {
+        a.app_state()
+            .lsp
+            .pins
+            .pins()
+            .first()
+            .is_some_and(|p| p.graph().is_some())
+    });
     app.step();
-    assert_eq!(app.app_state().node_store.file_nodes.len(), 1, "Auto Open Matches off");
+    assert_eq!(
+        app.app_state().node_store.file_nodes.len(),
+        1,
+        "Auto Open Matches off"
+    );
 
     // On, from a preview: nothing opens until a click keeps it.
     app.app_state_mut().lsp.pins.clear();
     app.app_state_mut().settings.lsp.auto_open_matches = true;
-    spatialcoding::ui::symbol_pins::pin_token(None, app.app_state_mut(), util, 0, 7, spatialcoding::ui::symbol_pins::PinMode::Preview);
-    wait_until(&mut app, "the preview graph", |a| a.app_state().lsp.pins.pins().first().is_some_and(|p| p.graph().is_some()));
+    spatialcoding::ui::symbol_pins::pin_token(
+        None,
+        app.app_state_mut(),
+        util,
+        0,
+        7,
+        spatialcoding::ui::symbol_pins::PinMode::Preview,
+    );
+    wait_until(&mut app, "the preview graph", |a| {
+        a.app_state()
+            .lsp
+            .pins
+            .pins()
+            .first()
+            .is_some_and(|p| p.graph().is_some())
+    });
     app.step();
-    assert_eq!(app.app_state().node_store.file_nodes.len(), 1, "a preview opens nothing");
+    assert_eq!(
+        app.app_state().node_store.file_nodes.len(),
+        1,
+        "a preview opens nothing"
+    );
     spatialcoding::ui::symbol_pins::pin(None, app.app_state_mut(), util, 0, 7, false);
-    wait_until(&mut app, "main.rs to open", |a| a.app_state().node_store.file_nodes.len() == 2);
-    assert!(app.app_state().node_store.file_nodes.values().any(|n| n.path.ends_with("src/main.rs")));
+    wait_until(&mut app, "main.rs to open", |a| {
+        a.app_state().node_store.file_nodes.len() == 2
+    });
+    assert!(app
+        .app_state()
+        .node_store
+        .file_nodes
+        .values()
+        .any(|n| n.path.ends_with("src/main.rs")));
     assert!(!app.app_state().lsp.pins.pins()[0].preview);
 }
 
@@ -646,12 +851,24 @@ fn reveal_through_collapse_keeps_the_files_of_pinned_symbols_visible() {
     let main = app.open(&fx.path("src/main.rs"));
     app.app_state_mut().settings.lsp.auto_open_matches = false;
     spatialcoding::ui::symbol_pins::pin(None, app.app_state_mut(), util, 0, 7, false);
-    wait_until(&mut app, "the pin graph", |a| a.app_state().lsp.pins.pins().first().is_some_and(|p| p.graph().is_some()));
+    wait_until(&mut app, "the pin graph", |a| {
+        a.app_state()
+            .lsp
+            .pins
+            .pins()
+            .first()
+            .is_some_and(|p| p.graph().is_some())
+    });
     app.app_state_mut().settings.lsp.reveal_through_collapse = false;
-    assert!(!spatialcoding::folder_actions::folder_view(app.app_state()).revealed_files.contains(&main));
+    assert!(!spatialcoding::folder_actions::folder_view(app.app_state())
+        .revealed_files
+        .contains(&main));
     app.app_state_mut().settings.lsp.reveal_through_collapse = true;
     let view = spatialcoding::folder_actions::folder_view(app.app_state());
-    assert!(view.revealed_files.contains(&main) && view.revealed_files.contains(&util), "the pin's results and its token");
+    assert!(
+        view.revealed_files.contains(&main) && view.revealed_files.contains(&util),
+        "the pin's results and its token"
+    );
 }
 
 #[test]
@@ -661,14 +878,17 @@ fn the_activity_line_names_the_language_server_while_it_loads() {
     let gate = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     let held = gate.clone();
     let mut app = app_with(&fx);
-    app.app_state_mut().lsp.manager.set_launcher(Arc::new(move |_, _| {
-        let (lock, cv) = &*held;
-        let mut open = lock.lock().unwrap();
-        while !*open {
-            open = cv.wait(open).unwrap();
-        }
-        Err("released".into())
-    }));
+    app.app_state_mut()
+        .lsp
+        .manager
+        .set_launcher(Arc::new(move |_, _| {
+            let (lock, cv) = &*held;
+            let mut open = lock.lock().unwrap();
+            while !*open {
+                open = cv.wait(open).unwrap();
+            }
+            Err("released".into())
+        }));
     // Not `app.open`: it waits for the (held) servers.
     let util = spatialcoding::workspace::open_file(app.app_state_mut(), &fx.path("src/util.rs"));
     app.app_state_mut().settings.show_activity_indicator = true;
@@ -677,7 +897,11 @@ fn the_activity_line_names_the_language_server_while_it_loads() {
     app.step();
     let root = app.app_state().loaded_dir.clone().unwrap();
     assert_eq!(
-        app.app_state().lsp.manager.loading_message(&root).as_deref(),
+        app.app_state()
+            .lsp
+            .manager
+            .loading_message(&root)
+            .as_deref(),
         Some("Rust language server loading\u{2026}")
     );
     let painted = frame_shapes(&app).iter().any(|s| matches!(s, egui::Shape::Text(t) if t.galley.job.text == "Rust language server loading\u{2026}"));

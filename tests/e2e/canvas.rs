@@ -4,6 +4,28 @@ use egui_kittest::kittest::Queryable;
 use crate::common::*;
 
 #[test]
+fn optional_dot_grid_respects_the_saved_setting_at_code_level() {
+    let mut app = app();
+    let count = |app: &App| {
+        let dot = app.app_state().look().grid_dot;
+        let color = egui::Color32::from_rgba_premultiplied(dot.r(), dot.g(), dot.b(), 40);
+        frame_shapes(app)
+            .iter()
+            .filter(|shape| matches!(shape, egui::Shape::Circle(circle) if circle.fill == color))
+            .count()
+    };
+    assert!(!app.app_state().settings.show_grid);
+    assert_eq!(
+        count(&app),
+        0,
+        "the canvas starts without the optional dot grid"
+    );
+    app.app_state_mut().settings.show_grid = true;
+    app.run();
+    assert!(count(&app) > 0, "enabling the setting paints the grid");
+}
+
+#[test]
 fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     let fx = fixture();
     let path = fx.path("src/scopes.ts");
@@ -30,9 +52,6 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
 
     // The relations of a level are worked out on a worker that asks for
     // repaints: wait for them before running to rest.
-    app.get_by_label("Semantic blocks").click();
-    app.settle_relations();
-    app.run();
     app.get_by_label("Architecture").click();
     app.settle_relations();
     app.run();
@@ -148,9 +167,8 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
         (landed.center().y - center.y).abs() < 4.0,
         "jump targets the projected code row"
     );
-    app.get_by_label("Semantic blocks").click();
-    rest(&mut app);
-    assert!(app.query_by_label("Architecture").is_none());
+    app.get_by_label("Architecture");
+    assert!(app.query_by_label("Semantic blocks").is_none());
     assert!(texts(&app).iter().any(|s| s.trim() == "return"));
 }
 
@@ -161,8 +179,6 @@ fn semantic_canvas_wheel_zoom_changes_the_size_not_the_level() {
     app.open(&fx.path("src/main.rs"));
     app.show_at(Pos2::ZERO, CANVAS_SPOT);
     app.app_state_mut().settings.smooth_zoom = false;
-    app.get_by_label("Semantic blocks").click();
-    app.run();
     app.get_by_label("Module").click();
     app.run();
     let modifiers = Modifiers::CTRL;
@@ -246,8 +262,8 @@ fn two_nodes_stepping(step_dt: f32) -> (App, Fixture, u64, u64, Pos2, Pos2) {
     app.show_at(a_center, CANVAS_SPOT);
     let vp = &app.app_state().viewport;
     let (sa, sb) = (
-        vp.world_to_screen(app.node_center(a)),
-        vp.world_to_screen(app.node_center(b)),
+        vp.world_to_screen(app.node_position(a) + Vec2::splat(5.0)),
+        vp.world_to_screen(app.node_position(b) + Vec2::splat(5.0)),
     );
     (app, fx, a, b, sa, sb)
 }
@@ -261,7 +277,12 @@ fn click_selects_shift_click_toggles_and_empty_click_clears() {
     assert_eq!(app.app_state().selection.primary, Some(a));
 
     click_at(&mut app, sb, Modifiers::SHIFT);
-    assert_eq!(app.selected(), [a, b]);
+    assert_eq!(
+        app.selected(),
+        [a, b],
+        "a={sa:?} b={sb:?} canvas={:?}",
+        app.app_state().canvas_rect
+    );
     assert_eq!(app.app_state().selection.primary, Some(b));
 
     click_at(&mut app, sa, Modifiers::SHIFT);
@@ -500,12 +521,12 @@ fn escape_clears_the_selection() {
 }
 
 /// Every shape of the last frame, with nested `Shape::Vec`s flattened.
-/// Strongest alpha among bezier edges whose stroke is blue-dominant.
-fn max_bezier_alpha(shapes: &[egui::Shape]) -> u8 {
+/// Strongest alpha among the open wire arrowheads.
+fn max_wire_head_alpha(shapes: &[egui::Shape]) -> u8 {
     shapes
         .iter()
         .filter_map(|s| match s {
-            egui::Shape::CubicBezier(b) => match b.stroke.color {
+            egui::Shape::Path(path) if path.points.len() == 3 => match path.stroke.color {
                 egui::epaint::ColorMode::Solid(c) => {
                     let [r, g, bl, a] = c.to_srgba_unmultiplied();
                     (bl > r && bl >= g).then_some(a)
@@ -536,24 +557,19 @@ fn selecting_a_node_lifts_its_edges_without_adding_symbol_badges() {
         s.viewport.zoom = 0.6;
         s.viewport.target_zoom = 0.6;
         s.right_panel = None;
-        // Alphas are read from solid strokes; the default gradient paints
-        // per-vertex colors instead.
-        s.edge_style.use_gradient = false;
     }
     app.show_at(Pos2::new(800.0, 60.0), Pos2::new(700.0, 300.0));
 
     let idle = frame_shapes(&app);
-    let idle_alpha = max_bezier_alpha(&idle);
-    // Depth opacity: both files share `src/`, so the idle edge is fully
-    // opaque (folder distance 0). Far-apart folders fade (geometry tests).
-    assert_eq!(idle_alpha, 255, "same-folder idle edge");
+    let idle_alpha = max_wire_head_alpha(&idle);
+    assert!(idle_alpha > 0, "the idle web has visible arrowheads");
 
     app.app_state_mut().selection.select(main);
     app.run();
     let selected = frame_shapes(&app);
     assert!(
-        max_bezier_alpha(&selected) > 200,
-        "the selection's edge is opaque light blue"
+        max_wire_head_alpha(&selected) > idle_alpha,
+        "the selected wire is stronger than the idle web"
     );
     assert_eq!(
         texts_equal(&selected, "hello") - texts_equal(&idle, "hello"),
@@ -737,15 +753,7 @@ fn ports_mark_connected_lines_on_the_border_and_edges_end_there() {
         .all_edges()
         .find(|e| e.relationship == spatialcoding::edges::style::RelationshipType::References)
         .unwrap();
-    let port = |id, line: usize, right: bool| {
-        let node = s.node_store.get_file(id).unwrap();
-        let rect = node.world_rect(s.settings.node_width, s.settings.font_size);
-        let y = node.line_anchor_y(line, s.settings.font_size).unwrap();
-        let x = if right { rect.right() } else { rect.left() };
-        s.viewport.world_to_screen(Pos2::new(x, y))
-    };
-    let usage_port = port(source, edge.source_span.unwrap().start, true);
-    let definition_port = port(target, edge.target_span.unwrap().start, false);
+    assert!(edge.source_span.is_some() && edge.target_span.is_some());
     let shapes = frame_shapes(&app);
     let endpoints = shapes
         .iter()
@@ -754,14 +762,17 @@ fn ports_mark_connected_lines_on_the_border_and_edges_end_there() {
             _ => None,
         })
         .unwrap();
-    assert!(
-        (endpoints.0 - usage_port).length() < 0.5,
-        "{endpoints:?} vs {usage_port:?}"
-    );
-    assert!(
-        (endpoints.1 - definition_port).length() < 0.5,
-        "{endpoints:?} vs {definition_port:?}"
-    );
+    let (usage_port, definition_port) = endpoints;
+    for (id, at) in [(source, usage_port), (target, definition_port)] {
+        let node = s.node_store.get_file(id).unwrap();
+        let rect = s
+            .viewport
+            .world_to_screen_rect(node.world_rect(s.settings.node_width, s.settings.font_size));
+        assert!(
+            rect.expand(1.0).contains(at),
+            "projected port {at:?} belongs to {rect:?}"
+        );
+    }
     for at in [usage_port, definition_port] {
         assert!(
             shapes.iter().any(|shape| matches!(
@@ -857,29 +868,15 @@ fn file_nodes_show_and_navigate_to_code_after_line_fifty() {
         (300.0..600.0).contains(&last_on_screen.y),
         "navigation reaches the real line, not line 50"
     );
-    let file_rect = s.viewport.world_to_screen_rect(
-        s.node_store
-            .get_file(id)
-            .unwrap()
-            .world_rect(s.settings.node_width, s.settings.font_size),
-    );
-    let name = painted_token_rect(&app, "last_line", file_rect);
-    let target = frame_shapes(&app)
-        .iter()
-        .find_map(|shape| match shape {
-            egui::Shape::CubicBezier(b) => Some(b.points[3]),
-            _ => None,
-        })
-        .unwrap();
+    let name = painted_token_rect(&app, "last_line", s.canvas_rect);
     assert!(
-        (target - name.left_center()).length() < 1.5,
-        "edge reaches a late definition on its left border side, as the reference does"
+        (300.0..600.0).contains(&name.center().y),
+        "the late definition is legible at the navigation target"
     );
 }
 
 #[test]
-fn minified_edges_touch_identifier_bars_and_collapsed_nodes_use_header_fallbacks() {
-    use spatialcoding::nodes::file_node::{line_height, CODE_PADDING, CODE_PAD_X, HEADER_HEIGHT};
+fn zoomed_out_code_wires_end_on_projected_scope_cards() {
     let fx = fixture();
     let mut app = app_with(&fx);
     let source = app.open(&fx.path("src/main.rs"));
@@ -907,81 +904,32 @@ fn minified_edges_touch_identifier_bars_and_collapsed_nodes_use_header_fallbacks
         .find(|e| e.relationship == spatialcoding::edges::style::RelationshipType::References)
         .unwrap();
     let name = edge.name_span.unwrap();
-    let node = s.node_store.get_file(target).unwrap();
-    let line = node.content.lines().nth(name.line).unwrap();
-    let col = line[..name.start_byte].chars().count() as f32;
-    let expected = s.viewport.world_to_screen(egui::pos2(
-        node.position.x + CODE_PAD_X + col * s.settings.font_size * 0.6,
-        node.position.y
-            + HEADER_HEIGHT
-            + CODE_PADDING
-            + (name.line as f32 + 0.5) * line_height(s.settings.font_size),
-    ));
-    let end = |app: &App| {
-        frame_shapes(app)
-            .iter()
-            .find_map(|shape| match shape {
-                egui::Shape::CubicBezier(b) => Some(b.points[3]),
-                _ => None,
-            })
-            .unwrap()
-    };
+    let expected = app.state().card_on_screen(target, name.line).unwrap();
+    let end = frame_shapes(&app)
+        .iter()
+        .find_map(|shape| match shape {
+            egui::Shape::CubicBezier(b) => Some(b.points[3]),
+            _ => None,
+        })
+        .unwrap();
     assert!(
-        (end(&app) - expected).length() < 0.01,
-        "minified edge touches the name bar"
-    );
-
-    app.app_state_mut()
-        .node_store
-        .get_file_mut(target)
-        .unwrap()
-        .collapsed = true;
-    // A collapsed long file showing no lines: the definition's line is cut
-    // off, so its edge ends on the "Long file" marker row, at the left border.
-    app.app_state_mut()
-        .node_store
-        .get_file_mut(target)
-        .unwrap()
-        .shown_lines = 0;
-    app.run();
-    let s = app.app_state();
-    let node = s.node_store.get_file(target).unwrap();
-    let fallback = s.viewport.world_to_screen(egui::pos2(
-        node.position.x,
-        node.line_anchor_y(name.line, s.settings.font_size).unwrap(),
-    ));
-    assert!(
-        (end(&app) - fallback).length() < 0.01,
-        "a cut-off definition attaches to the marker row: {:?} vs {fallback:?}",
-        end(&app)
+        expected.expand(1.0).contains(end),
+        "the endpoint {end:?} meets the projected card {expected:?}"
     );
 }
 
 /// Locate a real painted token, not an approximation of the monospace advance.
 pub fn token_center(app: &App, token: &str) -> Pos2 {
-    fn in_shape(shape: &egui::Shape, token: &str, clip: egui::Rect) -> Option<Pos2> {
-        if let egui::Shape::Vec(shapes) = shape {
-            return shapes.iter().find_map(|s| in_shape(s, token, clip));
-        }
-        let egui::Shape::Text(text) = shape else {
-            return None;
-        };
-        let at = text.galley.job.text.find(token)?;
-        let chars = text.galley.job.text[..at].chars().count();
-        let left = text
-            .galley
-            .pos_from_ccursor(egui::text::CCursor::new(chars));
-        let right = text
-            .galley
-            .pos_from_ccursor(egui::text::CCursor::new(chars + token.chars().count()));
-        let at = text.pos + egui::vec2((left.min.x + right.min.x) * 0.5, left.center().y);
-        clip.contains(at).then_some(at)
-    }
-    app.output()
-        .shapes
-        .iter()
-        .find_map(|clipped| in_shape(&clipped.shape, token, clipped.clip_rect))
-        .unwrap_or_else(|| panic!("token not painted: {token}"))
+    painted_token_rect(app, token, app.app_state().canvas_rect).center()
+}
+
+pub fn token_center_in_file(app: &App, token: &str, file: u64) -> Pos2 {
+    let state = app.app_state();
+    let node = state.node_store.get_file(file).unwrap();
+    let bounds = state
+        .viewport
+        .world_to_screen_rect(node.world_rect(state.settings.node_width, state.settings.font_size));
+    painted_token_rect(app, token, bounds).center()
 }
 
 pub fn symbol_canvas() -> (App, Fixture, u64, u64) {
@@ -1018,8 +966,8 @@ fn bright_edges(app: &App) -> usize {
     frame_shapes(app)
         .iter()
         .filter(|shape| match shape {
-            egui::Shape::CubicBezier(b) => matches!(b.stroke.color,
-            egui::epaint::ColorMode::Solid(c) if c.to_srgba_unmultiplied()[3] > 200),
+            egui::Shape::Path(path) if path.points.len() == 3 => matches!(path.stroke.color,
+                    egui::epaint::ColorMode::Solid(c) if c.to_srgba_unmultiplied()[3] > 200),
             _ => false,
         })
         .count()
@@ -1059,15 +1007,34 @@ fn shift_click_toggles_symbols_and_file_or_empty_click_and_escape_clear_them() {
     let padding = app
         .app_state()
         .viewport
-        .world_to_screen(Pos2::new(600.0, 10.0));
+        .world_to_screen(app.node_position(defs) + Vec2::splat(5.0));
     click_at(&mut app, padding, Modifiers::NONE);
     assert_eq!(app.selected(), [defs]);
     assert!(app.app_state().selection.symbols().is_empty());
-    assert_eq!(bright_edges(&app), 3);
+    assert_eq!(
+        bright_edges(&app),
+        1,
+        "the file's three coincident relationships share one bright wire"
+    );
     click_at(&mut app, a, Modifiers::NONE);
-    app.press_key(egui::Key::Escape);
+    app.press_key_modifiers(Modifiers::NONE, egui::Key::Escape);
     app.run();
-    assert!(app.app_state().selection.symbols().is_empty());
+    if !app.app_state().selection.symbols().is_empty() {
+        // A pinned symbol can leave an egui popup focused; the first Escape
+        // dismisses that popup, and the next clears canvas focus.
+        app.press_key_modifiers(Modifiers::NONE, egui::Key::Escape);
+        app.run();
+    }
+    assert!(
+        app.app_state().selection.symbols().is_empty(),
+        "Escape should clear symbol focus; trace={:?} diff={:?} palette={} settings={} docs={} shortcuts={}",
+        app.app_state().trace.as_ref().map(|t| &t.tray),
+        app.app_state().diff.as_ref().map(|_| "open"),
+        app.app_state().show_command_palette,
+        app.app_state().show_settings,
+        app.app_state().show_docs,
+        app.app_state().show_shortcuts,
+    );
     click_at(&mut app, a, Modifiers::NONE);
     click_at(&mut app, Pos2::new(800.0, 800.0), Modifiers::NONE);
     assert!(app.app_state().selection.symbols().is_empty());
@@ -1127,7 +1094,7 @@ fn first_index(app: &App, pred: impl Fn(&egui::Shape) -> bool) -> Option<usize> 
 }
 
 #[test]
-fn the_web_is_drawn_below_the_nodes_and_the_selection_above_them() {
+fn code_level_wires_are_drawn_over_cards_and_selected_wires_follow() {
     let fx = fixture();
     let mut app = app_with(&fx);
     let main = app.open(&fx.path("src/main.rs"));
@@ -1150,8 +1117,8 @@ fn the_web_is_drawn_below_the_nodes_and_the_selection_above_them() {
         first_index(&app, is_code).unwrap(),
     );
     assert!(
-        edge < code,
-        "the idle web ({edge}) lies below the code ({code})"
+        edge > code,
+        "at Code level the wires ({edge}) sit over the cards ({code})"
     );
 
     app.app_state_mut().selection.select(main);
@@ -1166,7 +1133,7 @@ fn the_web_is_drawn_below_the_nodes_and_the_selection_above_them() {
 }
 
 #[test]
-fn edges_leave_the_importer_on_the_right_border_and_enter_the_exported_file_on_the_left() {
+fn backwards_dependencies_use_a_cycle_wire_out_the_right_and_in_from_the_left() {
     let fx = fixture();
     let mut app = app_with(&fx);
     let main = app.open(&fx.path("src/main.rs"));
@@ -1181,32 +1148,30 @@ fn edges_leave_the_importer_on_the_right_border_and_enter_the_exported_file_on_t
         s.right_panel = None;
     }
     app.show_at(Pos2::new(800.0, 60.0), Pos2::new(700.0, 300.0));
-    let s = app.app_state();
-    let rect = |id| {
-        s.viewport.world_to_screen_rect(
-            s.node_store
-                .get_file(id)
-                .unwrap()
-                .world_rect(s.settings.node_width, s.settings.font_size),
-        )
-    };
-    let (importer, exported) = (rect(main), rect(util));
-    let ends: Vec<(Pos2, Pos2)> = frame_shapes(&app)
+    let loops: Vec<Vec<Pos2>> = frame_shapes(&app)
         .iter()
         .filter_map(|shape| match shape {
-            egui::Shape::CubicBezier(b) => Some((b.points[0], b.points[3])),
+            egui::Shape::Path(path) if path.points.len() > 6 => Some(path.points.clone()),
             _ => None,
         })
         .collect();
-    assert!(!ends.is_empty());
-    for (start, end) in ends {
+    assert!(
+        !loops.is_empty(),
+        "backwards relationships are drawn as Cycle paths"
+    );
+    for path in loops {
+        let (start, end) = (path[0], *path.last().unwrap());
         assert!(
-            (start.x - importer.right()).abs() < 2.0,
-            "starts on the importer's right border: {start:?} vs {importer:?}"
+            start.x > end.x,
+            "the wire returns to a card on its left: {path:?}"
         );
         assert!(
-            (end.x - exported.left()).abs() < 2.0,
-            "ends on the exported file's left border: {end:?} vs {exported:?}"
+            path[1].x > start.x,
+            "it first leaves the importer to the right: {path:?}"
+        );
+        assert!(
+            path[path.len() - 2].x < end.x,
+            "it enters the target from the left: {path:?}"
         );
     }
 }

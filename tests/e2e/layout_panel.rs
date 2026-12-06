@@ -160,10 +160,16 @@ fn apply_layout_uses_the_canvas_node_size_and_keeps_the_selected_file_still() {
     app.run();
 
     let s = app.app_state();
+    let card_width = s
+        .node_store
+        .get_file(main)
+        .unwrap()
+        .world_rect(s.settings.node_width, s.settings.font_size)
+        .width();
     assert_eq!(
         app.node_position(util).x - app.node_position(main).x,
-        900.0 + s.layout_settings.file_spacing,
-        "the columns are as wide as the nodes on the canvas, not the default node width"
+        card_width + s.layout_settings.file_spacing,
+        "the columns follow the measured card width, not the source width"
     );
     assert_close(s.viewport.world_to_screen(app.node_center(util)), before);
 }
@@ -523,12 +529,18 @@ fn panning_zooming_and_changing_level_inside_a_shape_never_move_a_node() {
         start,
         "the camera moved, the nodes did not"
     );
-    // The levels that draw the files as their source keep them where they are.
-    for level in [CanvasMode::Architecture, CanvasMode::Package] {
-        spatialcoding::workspace::set_detail_level(app.app_state_mut(), level, None);
-        app.run();
-        assert_eq!(positions(&app), start, "{level:?}");
-    }
+    // Starting in Code (cards), moving to Architecture changes shape and
+    // relayouts the source; Package shares that source layout.
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Architecture, None);
+    app.run();
+    let source = positions(&app);
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Package, None);
+    app.run();
+    assert_eq!(
+        positions(&app),
+        source,
+        "Architecture and Package share one layout"
+    );
     // Module and Code draw them as their cards: they are laid out at that
     // size, the same at both, and never over one another.
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Module, None);
@@ -552,6 +564,10 @@ fn panning_zooming_and_changing_level_inside_a_shape_never_move_a_node() {
     // Back to a source-shaped level: every file is where it was.
     spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Package, None);
     app.run();
-    assert_eq!(positions(&app), start, "Package");
+    assert_eq!(
+        positions(&app),
+        source,
+        "Package returns to its source layout"
+    );
     let _ = Pos2::ZERO;
 }
