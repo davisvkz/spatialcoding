@@ -116,6 +116,10 @@ impl SymbolKind {
     }
 }
 
+/// The V8 heap, in MB, typescript-language-server gives tsserver
+/// (`--max-old-space-size`). Node's default here is about 4 GB.
+pub const TSSERVER_MEMORY_MB: u32 = 8192;
+
 /// What a server is told besides the workspace folder.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ServerSettings {
@@ -220,7 +224,14 @@ impl ServerId {
                     "basedpyright": {"analysis": {"diagnosticMode": "openFilesOnly"}},
                 }),
             },
-            ServerId::TypeScript | ServerId::Go => ServerSettings::default(),
+            // tsserver runs out of V8 heap (Node's default, ~4 GB) answering
+            // references across a ~2,000-file repository with every file
+            // open, and aborts (TASK-145, decision-206).
+            ServerId::TypeScript => ServerSettings {
+                initialization_options: Some(json!({"maxTsServerMemory": TSSERVER_MEMORY_MB})),
+                configuration: serde_json::Value::Null,
+            },
+            ServerId::Go => ServerSettings::default(),
         }
     }
 
@@ -464,6 +475,15 @@ mod tests {
     }
 
     #[test]
+    fn tsserver_gets_more_heap_than_the_node_default() {
+        // TASK-145: tsserver aborted at Node's ~4 GB default on a big repository.
+        let settings = ServerId::TypeScript.settings(Path::new("/proj"));
+        assert_eq!(settings.initialization_options, Some(serde_json::json!({"maxTsServerMemory": 8192})));
+        assert_eq!(settings.configuration, serde_json::Value::Null);
+        assert_eq!(ServerId::Go.settings(Path::new("/proj")), ServerSettings::default());
+    }
+
+    #[test]
     fn a_root_with_its_own_manifest_is_left_to_rust_analyzer() {
         let workspace = tree(&["Cargo.toml", "crates/a/Cargo.toml"]);
         assert!(rust_linked_projects(workspace.path()).is_empty(), "its discovery finds the members");
@@ -483,13 +503,12 @@ mod tests {
     }
 
     #[test]
-    fn python_servers_check_open_files_only_and_the_others_need_nothing() {
+    fn python_servers_check_open_files_only_and_go_needs_nothing() {
         let settings = ServerId::Python.settings(Path::new("/p"));
         assert_eq!(settings.configuration["python"]["analysis"]["diagnosticMode"], "openFilesOnly");
         assert_eq!(settings.configuration["basedpyright"]["analysis"]["diagnosticMode"], "openFilesOnly");
         assert!(settings.initialization_options.is_none());
         assert_eq!(ServerId::Go.settings(Path::new("/p")), ServerSettings::default());
-        assert_eq!(ServerId::TypeScript.settings(Path::new("/p")), ServerSettings::default());
     }
 
     #[test]

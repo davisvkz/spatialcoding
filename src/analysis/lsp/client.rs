@@ -139,6 +139,12 @@ impl LspClient {
         self.hover_provider
     }
 
+    /// Whether the server has exited (or closed its output): every request
+    /// from now on fails, so the client must be replaced.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
     /// Connects and runs the `initialize` handshake for workspace `root`.
     pub fn start(conn: Connection, root: &Path, timeout: Duration) -> Result<Self, LspError> {
         Self::start_with(conn, root, timeout, &ServerSettings::default())
@@ -421,7 +427,8 @@ impl LspClient {
         match rx.recv_timeout(timeout) {
             Ok((_, Err(LspError::Closed(_)))) | Err(RecvTimeoutError::Disconnected) => {
                 let error = self.closed_error();
-                tracing::warn!(method, error = %error, "language server closed");
+                // Debug: the manager warns once per exit, with this error.
+                tracing::debug!(method, error = %error, "language server closed");
                 Err(error)
             }
             Ok((_, reply)) => reply,

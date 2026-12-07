@@ -20,6 +20,14 @@ use super::{Location, LspSymbol, Position, ServerId};
 /// until it has loaded the workspace.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long a worker waits before each start of a server that exited; one
+/// try per entry, then the server stays `Failed` until restarted by hand.
+const RESTART_DELAYS: [Duration; 3] = if cfg!(test) {
+    [Duration::from_millis(10); 3]
+} else {
+    [Duration::from_secs(1), Duration::from_secs(5), Duration::from_secs(15)]
+};
+
 pub type RequestId = u64;
 
 /// Starts a server for a workspace root and returns its pipes.
@@ -241,6 +249,8 @@ fn start_worker(
     let shared = Arc::new(Mutex::new(Shared::default()));
     let worker_shared = shared.clone();
     let root = root.to_path_buf();
+    // The worker logs where its creator does (a test's capture, say).
+    let dispatch = tracing::dispatcher::get_default(Clone::clone);
     let spawned = thread::Builder::new()
         .name(format!("lsp-{}", server.name().to_lowercase()))
         .spawn(move || {
@@ -250,29 +260,37 @@ fn start_worker(
                     ctx.request_repaint();
                 }
             };
+            let _log = tracing::dispatcher::set_default(&dispatch);
             let _server = tracing::info_span!("language server", server = server.name(), root = %root.display()).entered();
-            let start = std::time::Instant::now();
-            let started = launcher(server, &root)
-                .and_then(|conn| {
+            let connect = || {
+                launcher(server, &root).and_then(|conn| {
                     LspClient::start_with(conn, &root, REQUEST_TIMEOUT, &server.settings(&root)).map_err(|e| e.to_string())
-                });
-            let mut client = match started {
-                Ok(client) => client,
+                })
+            };
+            let start = std::time::Instant::now();
+            let mut client = match connect() {
+                Ok(client) => {
+                    tracing::info!(ms = crate::telemetry::ms(start.elapsed()), "language server started");
+                    worker_shared.lock().unwrap().progress = Some(client.progress());
+                    Some(client)
+                }
                 Err(err) => {
                     tracing::warn!(server = server.name(), error = %err, "language server failed");
-                    worker_shared.lock().unwrap().failed = Some(err.clone());
-                    for job in jobs_rx {
-                        reply(&job, failure(&job.request, err.clone()));
-                    }
-                    return;
+                    worker_shared.lock().unwrap().failed = Some(err);
+                    None
                 }
             };
-            tracing::info!(ms = crate::telemetry::ms(start.elapsed()), "language server started");
-            worker_shared.lock().unwrap().progress = Some(client.progress());
-            let (mut answered, mut failed) = (0u64, 0u64);
+            let (mut answered, mut failed, mut refused, mut restarts) = (0u64, 0u64, 0u64, 0usize);
             for job in jobs_rx {
+                let Some(running) = client.as_mut() else {
+                    // No server: fail at once, without a line per request.
+                    refused += 1;
+                    let err = worker_shared.lock().unwrap().failed.clone().unwrap_or_default();
+                    reply(&job, failure(&job.request, err));
+                    continue;
+                };
                 let asked = std::time::Instant::now();
-                let response = run(&mut client, &job.request);
+                let response = run(running, &job.request);
                 let took = asked.elapsed();
                 answered += 1;
                 let error = response.error();
@@ -286,9 +304,21 @@ fn start_worker(
                         "language server request"
                     );
                 }
+                if !running.is_closed() {
+                    reply(&job, response);
+                    continue;
+                }
+                // The server exited (tsserver out of memory, say). Starting
+                // before the reply: the indexer asks this file again once the
+                // new server is ready.
+                let why = error.map(str::to_owned).unwrap_or_else(|| "The language server exited.".to_owned());
+                tracing::warn!(server = server.name(), restarts, error = %why, "language server exited");
+                worker_shared.lock().unwrap().progress = None;
                 reply(&job, response);
+                drop(client.take()); // reaps the dead process
+                client = restart(&connect, &worker_shared, &mut restarts, why);
             }
-            tracing::info!(answered, failed, "language server stopped");
+            tracing::info!(answered, failed, refused, restarts, "language server stopped");
             // The manager is gone: dropping the client shuts the server down.
         });
     if let Err(e) = spawned {
@@ -299,6 +329,40 @@ fn start_worker(
         jobs: jobs_tx,
         shared,
     }
+}
+
+/// Starts the server of a worker again after it exited, waiting
+/// [`RESTART_DELAYS`] before each try. When the tries are used up the server
+/// is `Failed` with `why` (the last exit or start error), and `None` makes
+/// the worker fail every later request at once.
+fn restart(
+    connect: &dyn Fn() -> Result<LspClient, String>,
+    shared: &Mutex<Shared>,
+    restarts: &mut usize,
+    mut why: String,
+) -> Option<LspClient> {
+    while let Some(&delay) = RESTART_DELAYS.get(*restarts) {
+        thread::sleep(delay);
+        *restarts += 1;
+        let start = std::time::Instant::now();
+        match connect() {
+            Ok(client) => {
+                tracing::info!(restarts = *restarts, ms = crate::telemetry::ms(start.elapsed()), "language server restarted");
+                shared.lock().unwrap().progress = Some(client.progress());
+                return Some(client);
+            }
+            Err(err) => {
+                tracing::warn!(restarts = *restarts, error = %err, "language server failed to restart");
+                why = err;
+            }
+        }
+    }
+    tracing::warn!(restarts = *restarts, "language server gave up: it keeps exiting");
+    shared.lock().unwrap().failed = Some(format!(
+        "It exited {} times; restart it from the LSP panel. {why}",
+        *restarts + 1
+    ));
+    None
 }
 
 fn run(client: &mut LspClient, request: &LspRequest) -> LspResponse {
@@ -448,13 +512,27 @@ mod tests {
     /// A launcher whose servers answer `initialize`, return one symbol named
     /// after the file, and count how often they were started.
     fn counting_launcher(starts: Arc<Mutex<usize>>) -> Launcher {
+        exiting_launcher(starts, |_, _| false)
+    }
+
+    /// Like [`counting_launcher`], but the `n`th server started (from 1)
+    /// exits, closing its pipes, when it gets a request `exits(n, method)`
+    /// says it dies on.
+    fn exiting_launcher(starts: Arc<Mutex<usize>>, exits: impl Fn(usize, &str) -> bool + Send + Sync + Copy + 'static) -> Launcher {
         Arc::new(move |_server, _root| {
-            *starts.lock().unwrap() += 1;
+            let n = {
+                let mut starts = starts.lock().unwrap();
+                *starts += 1;
+                *starts
+            };
             let (client_reader, mut w) = std::io::pipe().unwrap();
             let (server_reader, client_writer) = std::io::pipe().unwrap();
             thread::spawn(move || {
                 let mut r = BufReader::new(server_reader);
                 while let Ok(Some(msg)) = read_message(&mut r) {
+                    if msg.get("id").is_some() && exits(n, msg["method"].as_str().unwrap_or_default()) {
+                        return; // drops both pipe ends: the process "exits"
+                    }
                     let result = match msg["method"].as_str() {
                         Some("textDocument/documentSymbol") => {
                             let uri = msg["params"]["textDocument"]["uri"].as_str().unwrap();
@@ -545,6 +623,202 @@ mod tests {
         assert_eq!(results[0].1, LspResponse::Symbols(Err(err.clone())));
         assert_eq!(results[1].1, LspResponse::References(Err(err.clone())));
         assert_eq!(manager.status(ServerId::Rust, root), Some(ServerStatus::Failed(err)));
+    }
+
+    fn references(path: &str) -> LspRequest {
+        LspRequest::References {
+            path: PathBuf::from(path),
+            language_id: "rust",
+            text: String::new(),
+            position: Position::default(),
+        }
+    }
+
+    /// Waits until `status` of the Rust server for `root` says `done`.
+    fn wait_status(manager: &LspManager, root: &Path, done: impl Fn(&Option<ServerStatus>) -> bool) -> Option<ServerStatus> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = manager.status(ServerId::Rust, root);
+            if done(&status) || Instant::now() > deadline {
+                return status;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    // TASK-145: tsserver aborted mid-session and the worker kept the dead
+    // client, failing ~15,000 queued requests one by one for 20 minutes.
+    #[test]
+    fn a_server_that_exits_is_started_again() {
+        let starts = Arc::new(Mutex::new(0));
+        // The first server dies on the first references request.
+        let launcher = exiting_launcher(starts.clone(), |n, method| n == 1 && method == "textDocument/references");
+        let mut manager = LspManager::with_launcher(launcher);
+        let root = Path::new("/proj");
+        let (results, log) = crate::telemetry::capture(|| {
+            manager.request(None, ServerId::Rust, root, references("/proj/a.rs"));
+            let mut results = wait_for(&mut manager, 1);
+            manager.request(None, ServerId::Rust, root, symbols("/proj/b.rs"));
+            results.extend(wait_for(&mut manager, 1));
+            results
+        });
+        assert!(
+            matches!(&results[0].1, LspResponse::References(Err(e)) if e.contains("exited")),
+            "{:?}",
+            results[0].1
+        );
+        assert!(
+            matches!(&results[1].1, LspResponse::Symbols(Ok(s)) if s[0].name == "b.rs"),
+            "the next request is answered by a new server: {:?}",
+            results[1].1
+        );
+        assert_eq!(*starts.lock().unwrap(), 2);
+        assert_eq!(wait_status(&manager, root, |s| *s == Some(ServerStatus::Ready)), Some(ServerStatus::Ready));
+        let warnings: Vec<&str> = log.lines().filter(|l| l.contains(r#""level":"WARN""#)).collect();
+        assert_eq!(warnings.len(), 1, "one warning per exit: {warnings:#?}");
+        assert!(warnings[0].contains("language server exited"), "{}", warnings[0]);
+        assert!(log.contains("language server restarted"), "{log}");
+    }
+
+    #[test]
+    fn the_server_reads_starting_while_it_is_started_again() {
+        // A worker answers the request that saw the exit only after it
+        // marked the server Starting: the indexer asks that file again
+        // once the new server is Ready (FileEntry::stale).
+        let starts = Arc::new(Mutex::new(0));
+        let inner = exiting_launcher(starts.clone(), |n, method| n == 1 && method == "textDocument/references");
+        // The second start waits for the test to let it go.
+        let (go, gate) = mpsc::channel::<()>();
+        let gate = Mutex::new(gate);
+        let counted = starts.clone();
+        let launcher: Launcher = Arc::new(move |server, root| {
+            if *counted.lock().unwrap() == 1 {
+                let _ = gate.lock().unwrap().recv();
+            }
+            inner(server, root)
+        });
+        let mut manager = LspManager::with_launcher(launcher);
+        let root = Path::new("/proj");
+        manager.request(None, ServerId::Rust, root, symbols("/proj/a.rs"));
+        wait_for(&mut manager, 1);
+        assert_eq!(manager.status(ServerId::Rust, root), Some(ServerStatus::Ready));
+        manager.request(None, ServerId::Rust, root, references("/proj/a.rs"));
+        assert!(wait_for(&mut manager, 1)[0].1.error().is_some());
+        assert_eq!(manager.status(ServerId::Rust, root), Some(ServerStatus::Starting), "when the failure arrives");
+        go.send(()).unwrap();
+        assert_eq!(wait_status(&manager, root, |s| *s == Some(ServerStatus::Ready)), Some(ServerStatus::Ready));
+    }
+
+    #[test]
+    fn a_server_that_keeps_exiting_fails_fast_after_the_last_restart() {
+        let starts = Arc::new(Mutex::new(0));
+        let launcher = exiting_launcher(starts.clone(), |_, method| method == "textDocument/references");
+        let mut manager = LspManager::with_launcher(launcher);
+        let root = Path::new("/proj");
+        let (status, log) = crate::telemetry::capture(|| {
+            for _ in 0..=RESTART_DELAYS.len() {
+                manager.request(None, ServerId::Rust, root, references("/proj/a.rs"));
+                wait_for(&mut manager, 1);
+            }
+            wait_status(&manager, root, |s| matches!(s, Some(ServerStatus::Failed(_))))
+        });
+        assert_eq!(*starts.lock().unwrap(), 1 + RESTART_DELAYS.len(), "started, then restarted each time");
+        let Some(ServerStatus::Failed(err)) = status else { panic!("{status:?}") };
+        assert!(err.contains("restart it from the LSP panel"), "{err}");
+        assert!(log.contains("language server gave up"), "{log}");
+
+        // Later requests fail at once, with no line each.
+        let (results, log) = crate::telemetry::capture(|| {
+            let started = Instant::now();
+            for _ in 0..100 {
+                manager.request(None, ServerId::Rust, root, symbols("/proj/a.rs"));
+            }
+            let results = wait_for(&mut manager, 100);
+            assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+            results
+        });
+        assert_eq!(results.len(), 100);
+        assert!(results.iter().all(|(_, r)| r.error() == Some(err.as_str())));
+        assert!(!log.contains("language server request"), "{log}");
+        assert_eq!(*starts.lock().unwrap(), 1 + RESTART_DELAYS.len(), "not started again");
+
+        // Restarting by hand starts it again.
+        manager.restart_servers();
+        manager.request(None, ServerId::Rust, root, symbols("/proj/a.rs"));
+        assert!(matches!(wait_for(&mut manager, 1)[0].1, LspResponse::Symbols(Ok(_))), "a new server answers");
+        assert_eq!(*starts.lock().unwrap(), 2 + RESTART_DELAYS.len());
+    }
+
+    /// Kills a real typescript-language-server (and its tsserver) mid-session:
+    /// `cargo test --lib -- --ignored real_typescript_server`.
+    #[test]
+    #[ignore = "needs the typescript server installed by the app and takes a few seconds"]
+    fn real_typescript_server_killed_mid_session_is_started_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let file = root.join("a.ts");
+        let text = "export function hello() {}\nhello();\n";
+        std::fs::write(&file, text).unwrap();
+        std::fs::write(root.join("tsconfig.json"), "{}").unwrap();
+        // The managed server, without the login shell's environment.
+        let launcher: Launcher = Arc::new(|server, root| {
+            let cmd = super::super::install::managed_command(server, &super::super::install::install_dir())
+                .ok_or("typescript server not installed")?;
+            let mut child = Command::new(&cmd[0])
+                .args(&cmd[1..])
+                .current_dir(root)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            Ok(Connection {
+                writer: Box::new(child.stdin.take().unwrap()),
+                reader: Box::new(child.stdout.take().unwrap()),
+                stderr: child.stderr.take().map(StderrTail::capture),
+                child: Some(child),
+            })
+        });
+        let ask = |manager: &mut LspManager| {
+            let request = LspRequest::Symbols { path: file.clone(), language_id: "typescript", text: text.into() };
+            manager.request(None, ServerId::TypeScript, &root, request);
+            let deadline = Instant::now() + Duration::from_secs(60);
+            loop {
+                if let Some((_, answer)) = manager.poll().pop() {
+                    return answer;
+                }
+                assert!(Instant::now() < deadline, "no answer");
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        // Every process working in the temporary folder: the server and its tsservers.
+        let pids = || -> Vec<String> {
+            std::fs::read_dir("/proc")
+                .unwrap()
+                .flatten()
+                .filter(|e| std::fs::read_link(e.path().join("cwd")).is_ok_and(|cwd| cwd == root))
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        };
+        // The worker logs where it was created: capture the whole session.
+        let ((), log) = crate::telemetry::capture(|| {
+            let mut manager = LspManager::with_launcher(launcher);
+            assert!(matches!(ask(&mut manager), LspResponse::Symbols(Ok(s)) if s.iter().any(|s| s.name == "hello")));
+            let before = pids();
+            assert!(!before.is_empty());
+            Command::new("kill").arg("-KILL").args(&before).status().unwrap();
+
+            let answer = ask(&mut manager);
+            assert!(answer.error().is_some(), "the request that meets the dead server fails: {answer:?}");
+            let again = ask(&mut manager);
+            assert!(matches!(&again, LspResponse::Symbols(Ok(s)) if s.iter().any(|s| s.name == "hello")), "{again:?}");
+            assert!(!pids().iter().any(|pid| before.contains(pid)), "the dead processes were reaped");
+            let status = manager.status(ServerId::TypeScript, &root);
+            assert!(matches!(status, Some(ServerStatus::Ready | ServerStatus::Indexing)), "{status:?}");
+        });
+        let exits = log.lines().filter(|l| l.contains(r#""message":"language server exited""#)).count();
+        assert_eq!(exits, 1, "{log}");
+        assert!(log.contains("language server restarted"), "{log}");
     }
 
     #[test]
