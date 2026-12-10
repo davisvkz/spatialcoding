@@ -485,3 +485,20 @@ fn focus_dependency_endpoint_opens_the_collapsed_folders_around_the_file_only() 
     assert_eq!(state.selection.primary, Some(id));
     assert_eq!(state.lsp.target, Some(LineHighlight { node_id: id, start_line: 2, end_line: 2 }));
 }
+
+#[test]
+fn the_folder_file_list_skips_ignored_folders_and_is_cached_and_the_unfiltered_list_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = write(dir.path(), "src/main.rs", "fn main() {}\n");
+    let app = write(dir.path(), "web/app.ts", "export {};\n");
+    let mut state = state_in(dir.path());
+    assert!(state.add_ignore_pattern("/web/".into()));
+
+    let listed = folder_text_files(&state);
+    assert_eq!(*listed, std::slice::from_ref(&main));
+    assert!(std::rc::Rc::ptr_eq(&listed, &folder_text_files(&state)), "read once, then cached");
+
+    let mut all = folder_text_files_unfiltered(&state);
+    all.sort();
+    assert_eq!(all, [main, app]);
+}
