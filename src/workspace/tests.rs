@@ -502,3 +502,126 @@ fn the_folder_file_list_skips_ignored_folders_and_is_cached_and_the_unfiltered_l
     all.sort();
     assert_eq!(all, [main, app]);
 }
+
+// -- Which event drops which derived state (TASK-157, decision-215) ----------
+//
+// Each derived state is dropped by the events that change its own input: the
+// Git comparison by the open texts, the top-level highlights per node, the
+// folder file list by the disk and the ignore list, the layout flag by
+// geometry. These tests pin both halves: what an event drops, and what it
+// keeps because its input did not change.
+
+/// What is still derived from before the event.
+#[derive(Debug, PartialEq, Eq)]
+struct Kept {
+    git_comparison: bool,
+    highlighted: Vec<u64>,
+    folder_list: bool,
+    layout_clean: bool,
+}
+
+/// Opens `a.rs` and `b.rs` (two lines each) and marks every derived state:
+/// a ready Git comparison, highlights on both files, the folder file list
+/// read, the layout clean. Returns the state, the two ids and the list.
+fn marked_state(dir: &Path) -> (AppState, u64, u64, std::rc::Rc<Vec<PathBuf>>) {
+    let a = write(dir, "a.rs", "fn a() {}\nfn a2() {}\n");
+    let b = write(dir, "b.rs", "fn b() {}\nfn b2() {}\n");
+    let mut state = state_in(dir);
+    let (a_id, b_id) = (open_file(&mut state, &a), open_file(&mut state, &b));
+    state.git_comparison.status = crate::git::comparison::ComparisonStatus::Ready;
+    state.git_comparison.requested_signature = Some(7);
+    state.top_level_highlights.insert(a_id, vec![(0, 0)]);
+    state.top_level_highlights.insert(b_id, vec![(0, 0)]);
+    let list = folder_text_files(&state);
+    state.layout_dirty = false;
+    (state, a_id, b_id, list)
+}
+
+fn kept(state: &AppState, list: &std::rc::Rc<Vec<PathBuf>>) -> Kept {
+    let mut highlighted: Vec<u64> = state.top_level_highlights.keys().copied().collect();
+    highlighted.sort();
+    Kept {
+        git_comparison: state.git_comparison.status == crate::git::comparison::ComparisonStatus::Ready
+            && state.git_comparison.requested_signature == Some(7),
+        highlighted,
+        folder_list: state.folder_files_cache.borrow().as_ref().is_some_and(|now| std::rc::Rc::ptr_eq(now, list)),
+        layout_clean: !state.layout_dirty,
+    }
+}
+
+#[test]
+fn closing_a_file_drops_the_comparison_its_highlights_and_the_layout_but_not_the_folder_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, a, b, list) = marked_state(dir.path());
+    remove_nodes(&mut state, &[a]);
+    assert_eq!(
+        kept(&state, &list),
+        Kept { git_comparison: false, highlighted: vec![b], folder_list: true, layout_clean: false }
+    );
+}
+
+#[test]
+fn clearing_the_canvas_drops_the_comparison_and_every_highlight_but_not_the_folder_list_or_the_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, _, list) = marked_state(dir.path());
+    clear_canvas(&mut state);
+    assert_eq!(
+        kept(&state, &list),
+        Kept { git_comparison: false, highlighted: vec![], folder_list: true, layout_clean: true }
+    );
+}
+
+#[test]
+fn rebuilding_the_edges_drops_the_comparison_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, a, b, list) = marked_state(dir.path());
+    rebuild_edges(&mut state);
+    let mut both = vec![a, b];
+    both.sort();
+    assert_eq!(
+        kept(&state, &list),
+        Kept { git_comparison: false, highlighted: both, folder_list: true, layout_clean: true }
+    );
+}
+
+#[test]
+fn a_file_saved_with_the_same_line_count_drops_the_comparison_its_highlights_and_the_folder_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, a, b, list) = marked_state(dir.path());
+    let path = write(dir.path(), "a.rs", "fn a() {}\nfn changed() {}\n");
+    let batch = crate::fs::watcher::WatchBatch { modified: vec![path], ..Default::default() };
+    apply_fs_changes(&mut state, &batch);
+    assert_eq!(
+        kept(&state, &list),
+        Kept { git_comparison: false, highlighted: vec![b], folder_list: false, layout_clean: true }
+    );
+    assert!(state.node_store.get_file(a).is_some(), "the file stays open");
+}
+
+#[test]
+fn a_file_saved_longer_also_drops_the_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, b, list) = marked_state(dir.path());
+    let path = write(dir.path(), "a.rs", "fn a() {}\nfn a2() {}\nfn a3() {}\n");
+    let batch = crate::fs::watcher::WatchBatch { modified: vec![path], ..Default::default() };
+    apply_fs_changes(&mut state, &batch);
+    assert_eq!(
+        kept(&state, &list),
+        Kept { git_comparison: false, highlighted: vec![b], folder_list: false, layout_clean: false }
+    );
+}
+
+#[test]
+fn a_new_file_in_the_folder_drops_the_folder_list_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, a, b, list) = marked_state(dir.path());
+    let path = write(dir.path(), "c.rs", "fn c() {}\n");
+    let batch = crate::fs::watcher::WatchBatch { created: vec![path], ..Default::default() };
+    apply_fs_changes(&mut state, &batch);
+    let mut both = vec![a, b];
+    both.sort();
+    assert_eq!(
+        kept(&state, &list),
+        Kept { git_comparison: true, highlighted: both, folder_list: false, layout_clean: true }
+    );
+}
