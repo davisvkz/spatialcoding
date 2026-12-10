@@ -245,12 +245,8 @@ impl SpatialCodingApp {
         drop(part);
         let part = crate::probe::scope("undo snapshot");
         // Undo history: one snapshot per quiet moment of the canvas.
-        let dragging = ctx.input(|i| i.pointer.any_down());
-        let mark = crate::undo::Snapshot::mark(&self.state);
-        let now = ctx.input(|i| i.time);
-        let mut history = std::mem::take(&mut self.state.history);
-        history.watch(mark, || crate::undo::Snapshot::capture(&self.state), dragging, now);
-        self.state.history = history;
+        let (dragging, now) = ctx.input(|i| (i.pointer.any_down(), i.time));
+        crate::undo::watch_canvas(&mut self.state, dragging, now);
         drop(part);
         if self.state.history.is_settling() {
             ctx.request_repaint_after(std::time::Duration::from_millis(350));

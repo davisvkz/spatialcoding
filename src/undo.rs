@@ -189,6 +189,17 @@ impl History {
     }
 }
 
+/// Watches the canvas of this frame for [`History`]: a change that has
+/// rested [`SETTLE_SECONDS`] becomes a step, and while `dragging` it waits.
+/// The canvas is only copied when its [`Snapshot::mark`] changed. Call once
+/// a frame with the app time `now`.
+pub fn watch_canvas(state: &mut AppState, dragging: bool, now: f64) {
+    let mark = Snapshot::mark(state);
+    let mut history = std::mem::take(&mut state.history);
+    history.watch(mark, || Snapshot::capture(state), dragging, now);
+    state.history = history;
+}
+
 /// `canvas:undo`: the canvas as it was before the last change.
 pub fn undo(state: &mut AppState) -> bool {
     let mut history = std::mem::take(&mut state.history);
@@ -307,6 +318,24 @@ mod tests {
         h.observe(snap(&[("a", 50)]), false, 1.1);
         h.observe(snap(&[("a", 50)]), false, 1.1 + SETTLE_SECONDS + 0.01);
         assert_eq!(h.undo, vec![snap(&[])], "one step back to the empty canvas");
+    }
+
+    /// The frame call of the app: a file opened on the canvas becomes an
+    /// undo step once it has rested and the pointer is up, and undo takes
+    /// it back.
+    #[test]
+    fn watching_the_canvas_each_frame_makes_a_settled_change_a_step() {
+        let mut state = AppState::default();
+        watch_canvas(&mut state, false, 0.0);
+        state.node_store.add_file("a.rs".into(), "fn a() {}\n".into(), egui::Pos2::ZERO);
+        watch_canvas(&mut state, false, 1.0);
+        assert!(state.history.is_settling() && !state.history.can_undo(), "not before it rests");
+        watch_canvas(&mut state, true, 1.0 + SETTLE_SECONDS + 0.01);
+        assert!(!state.history.can_undo(), "not while the pointer is down");
+        watch_canvas(&mut state, false, 2.0);
+        assert!(state.history.can_undo(), "the opened file is a step");
+        assert!(undo(&mut state));
+        assert!(state.node_store.file_nodes.is_empty());
     }
 
     #[test]
