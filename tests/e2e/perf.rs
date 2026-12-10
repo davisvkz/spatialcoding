@@ -966,7 +966,7 @@ fn file_nodes_panel_with_a_selection() {
     let ids = spatialcoding::workspace::open_files(harness.app_state_mut(), &sources);
     let selected = ids[sources
         .iter()
-        .position(|p| p.ends_with("src/workspace.rs"))
+        .position(|p| p.ends_with("src/state.rs"))
         .unwrap()];
     harness.app_state_mut().left_panel = None;
     for _ in 0..40 {
