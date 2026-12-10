@@ -222,6 +222,9 @@ pub struct Candidate {
     changes_highlight: bool,
     /// The source is to the right of the target, in the world.
     world_backwards: bool,
+    /// Both ends are in one file: whether it goes back is read from its two
+    /// cards when they are drawn, not from the file.
+    inner: bool,
     /// The collapsed folder each end is drawn on, when it is.
     src_proxy: Option<(u64, Rect)>,
     tgt_proxy: Option<(u64, Rect)>,
@@ -239,7 +242,9 @@ const END_SLACK_PX: f32 = 16.0;
 
 /// The edges a frame draws: shown by the style, between two files that are
 /// there and that no isolation leaves out, not inside one collapsed folder,
-/// and in a scope the settings include. In the order of the store.
+/// and in a scope the settings include. In the order of the store. With
+/// `cards` (Module and Code, where a file is its cards) the uses inside one
+/// file are drawn too, between its cards (decision-207).
 pub fn candidates(
     edges: &EdgeStore,
     nodes: &NodeStore,
@@ -247,10 +252,13 @@ pub fn candidates(
     selection: &Selection,
     (node_width, font_size): (f32, f32),
     visibility: &EdgeVisibility,
+    cards: bool,
 ) -> Vec<Candidate> {
     profiling::function_scope!();
     let mut out = Vec::with_capacity(edges.len());
-    for edge in edges.all_edges() {
+    let inner = edges.inner_edges().filter(|_| cards);
+    for edge in edges.all_edges().chain(inner) {
+        let inner = edge.source_node == edge.target_node;
         if !edge.is_visible(config) || visibility.shares_proxy(edge.source_node, edge.target_node) {
             continue;
         }
@@ -267,7 +275,7 @@ pub fn candidates(
         let is_connected = edge.is_selected(selection);
         let src_rect = visibility.endpoint_rect(src, node_width, font_size);
         let tgt_rect = visibility.endpoint_rect(tgt, node_width, font_size);
-        let world_backwards = geometry::is_backwards(src_rect, tgt_rect);
+        let world_backwards = !inner && geometry::is_backwards(src_rect, tgt_rect);
         if !visibility.includes(
             edge,
             config,
@@ -282,6 +290,7 @@ pub fn candidates(
             is_connected,
             changes_highlight: config.highlight_changes && edge.change.is_changed(),
             world_backwards,
+            inner,
             src_proxy: visibility.proxy(edge.source_node),
             tgt_proxy: visibility.proxy(edge.target_node),
             src_rect,
@@ -329,6 +338,7 @@ pub fn draw_edges(
                 tgt_proxy,
                 src_rect,
                 tgt_rect,
+                inner,
                 ..
             } = *candidate;
             if (is_connected || changes_highlight) != connected_pass {
@@ -505,7 +515,9 @@ pub fn draw_edges(
                     focused: context.focus.as_ref().is_some_and(ends),
                     traced: joins(&context.trace),
                     lit: joins(&context.lit),
-                    cycle: world_backwards || context.cycles.contains(&edge.id),
+                    // Inside a file: back when the used card's left side is
+                    // left of where the user's card is left.
+                    cycle: world_backwards || (inner && tgt_screen.x < src_screen.x) || context.cycles.contains(&edge.id),
                     override_color,
                     count: 1,
                     source_node: edge.source_node,

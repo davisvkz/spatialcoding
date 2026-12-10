@@ -612,6 +612,34 @@ mod tests {
     }
 
     #[test]
+    fn a_use_inside_one_file_is_a_relation_but_a_use_of_itself_is_not() {
+        let mut store = EdgeStore::default();
+        // In a.rs, other() (line 8) uses run(), declared on line 2; and
+        // run() (line 3) uses itself.
+        let mut inner = |line: usize| {
+            store.add_full(
+                1,
+                1,
+                Some("function".into()),
+                Some("function".into()),
+                Some(LineSpan { start: line, end: line }),
+                Some(LineSpan { start: 2, end: 5 }),
+                Some(NameSpan { line: 2, start_byte: 3, end_byte: 6 }),
+                Some(NameSpan { line, start_byte: 4, end_byte: 7 }),
+                EdgeKind::Direct,
+            )
+        };
+        let other_uses_run = inner(8);
+        inner(3);
+        assert_eq!(store.all_edges().count(), 0, "no edge between files");
+        let index = RelationIndex::build(store.relation_edges(), &files());
+        assert_eq!(index.len(), 1, "the use of run() by itself is no relation");
+        let callers: Vec<_> = index.inbound(&key("a.rs::run()")).iter().map(|relation| relation.source.clone()).collect();
+        assert_eq!(callers, [key("a.rs::other()")]);
+        assert_eq!(index.relations()[0].edges, [other_uses_run]);
+    }
+
+    #[test]
     fn several_uses_of_the_same_thing_are_one_relation_with_its_places() {
         let mut store = EdgeStore::default();
         uses_work(&mut store, 3, LinkEvidence::LanguageServer);
@@ -776,7 +804,7 @@ mod tests {
             )
         };
         let (a_to_b, b_to_a, top_to_leaf) = (call(1, 4), call(5, 0), call(11, 8));
-        let index = RelationIndex::build(store.all_edges(), &lookup);
+        let index = RelationIndex::build(store.relation_edges(), &lookup);
         assert_eq!(index.len(), 3);
         let cycle = index.cycle_edges();
         assert!(cycle.contains(&a_to_b) && cycle.contains(&b_to_a));

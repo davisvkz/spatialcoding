@@ -246,6 +246,11 @@ pub struct SpanHighlight {
 #[derive(Debug, Clone)]
 pub struct EdgeStore {
     edges: HashMap<u64, Edge>,
+    /// The edges inside one file (a construct using another of its file),
+    /// apart from `edges`: the file-level graph (layout, file and folder
+    /// wires, counts, ports) never sees them, only the relations between
+    /// constructs and the wires between cards do (decision-207).
+    inner: HashMap<u64, Edge>,
     next_id: u64,
     /// Counts every change to the set of edges or to what an edge says, so a
     /// cache built from the edges knows when it is out of date.
@@ -256,6 +261,7 @@ impl Default for EdgeStore {
     fn default() -> Self {
         Self {
             edges: HashMap::new(),
+            inner: HashMap::new(),
             next_id: 1,
             revision: 0,
         }
@@ -269,19 +275,19 @@ impl EdgeStore {
     }
 
     pub fn set_change(&mut self, id: u64, change: EdgeChange) {
-        if let Some(edge) = self.edges.get_mut(&id) {
+        if let Some(edge) = self.get_mut(id) {
             edge.change = change;
             self.revision += 1;
         }
     }
     pub fn set_relationship(&mut self, id: u64, relationship: RelationshipType) {
-        if let Some(edge) = self.edges.get_mut(&id) {
+        if let Some(edge) = self.get_mut(id) {
             edge.relationship = relationship;
             self.revision += 1;
         }
     }
     pub fn set_evidence(&mut self, id: u64, evidence: LinkEvidence) {
-        if let Some(edge) = self.edges.get_mut(&id) {
+        if let Some(edge) = self.get_mut(id) {
             edge.evidence = evidence;
             self.revision += 1;
         }
@@ -332,7 +338,9 @@ impl EdgeStore {
         let id = self.next_id;
         self.next_id += 1;
         self.revision += 1;
-        self.edges.insert(
+        // A use inside one file is kept apart from the edges between files.
+        let map = if source == target { &mut self.inner } else { &mut self.edges };
+        map.insert(
             id,
             Edge {
                 change: EdgeChange::Uncompared,
@@ -448,7 +456,7 @@ impl EdgeStore {
     }
 
     pub fn remove(&mut self, id: u64) {
-        if self.edges.remove(&id).is_some() {
+        if self.edges.remove(&id).or_else(|| self.inner.remove(&id)).is_some() {
             self.revision += 1;
         }
     }
@@ -461,9 +469,16 @@ impl EdgeStore {
             .collect()
     }
 
-    /// The edge that goes by `id`.
+    /// The edge that goes by `id`, between files or inside one.
     pub fn get(&self, id: u64) -> Option<&Edge> {
-        self.edges.get(&id)
+        self.edges.get(&id).or_else(|| self.inner.get(&id))
+    }
+
+    fn get_mut(&mut self, id: u64) -> Option<&mut Edge> {
+        match self.edges.get_mut(&id) {
+            Some(edge) => Some(edge),
+            None => self.inner.get_mut(&id),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -474,12 +489,27 @@ impl EdgeStore {
         self.edges.is_empty()
     }
 
+    /// The edges between two files. The uses inside one file are not among
+    /// them: see [`Self::inner_edges`].
     pub fn all_edges(&self) -> impl Iterator<Item = &Edge> {
         self.edges.values()
     }
 
+    /// The edges inside one file, for the relations between constructs and
+    /// the wires between the cards of a file.
+    pub fn inner_edges(&self) -> impl Iterator<Item = &Edge> {
+        self.inner.values()
+    }
+
+    /// Every edge a relation between constructs can come from: between files
+    /// and inside one.
+    pub fn relation_edges(&self) -> impl Iterator<Item = &Edge> {
+        self.edges.values().chain(self.inner.values())
+    }
+
     pub fn clear(&mut self) {
         self.edges.clear();
+        self.inner.clear();
         self.revision += 1;
     }
 }
@@ -487,6 +517,27 @@ impl EdgeStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_use_inside_one_file_is_kept_apart_from_the_edges_between_files() {
+        let mut store = EdgeStore::default();
+        let between = store.add(1, 2, Some("fn".into()));
+        let inside = store.add(3, 3, Some("fn".into()));
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.all_edges().map(|e| e.id).collect::<Vec<_>>(), [between]);
+        assert_eq!(store.inner_edges().map(|e| e.id).collect::<Vec<_>>(), [inside]);
+        assert_eq!(store.relation_edges().count(), 2);
+        assert!(store.edges_for_node(3).is_empty(), "the file graph does not see it");
+        let revision = store.revision();
+        store.set_relationship(inside, RelationshipType::Imports);
+        assert_eq!(store.get(inside).map(|e| e.relationship), Some(RelationshipType::Imports));
+        assert!(store.revision() > revision);
+        store.remove(inside);
+        assert!(store.get(inside).is_none());
+        store.add(3, 3, None);
+        store.clear();
+        assert_eq!(store.relation_edges().count(), 0);
+    }
 
     #[test]
     fn deleted_visibility_never_marks_old_ranges_in_current_code() {

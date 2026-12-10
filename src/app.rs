@@ -594,6 +594,7 @@ impl SpatialCodingApp {
             &self.state.selection,
             (self.state.settings.node_width, self.state.settings.font_size),
             &visibility,
+            matches!(self.state.canvas_mode(), CanvasMode::Module | CanvasMode::Code),
         );
         drop(part);
         let part = crate::probe::scope("canvas: draw_edges below");

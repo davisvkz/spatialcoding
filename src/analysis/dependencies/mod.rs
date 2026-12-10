@@ -269,7 +269,7 @@ pub fn usages(
     open: &OpenFiles,
     finder: &mut StatementFinder,
 ) -> Vec<(PathBuf, LineSpan)> {
-    usage_occurrences(target, locations, open, finder).into_iter()
+    usage_occurrences(target, locations, open, finder, Uses::OtherFiles).into_iter()
         .map(|usage| (usage.source, usage.span)).collect()
 }
 
@@ -279,6 +279,19 @@ pub(crate) struct UsageOccurrence {
     pub range: Range,
 }
 
+/// Which references of a symbol become usages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Uses {
+    /// Those in other files only: the dependencies between files.
+    OtherFiles,
+    /// Those in other files and, kept apart, those in the symbol's own file
+    /// outside its definition (these lines): a construct can use another of
+    /// its file, and the relations between constructs need that
+    /// (decision-207). A reference inside the definition is the declaration
+    /// itself or a recursive use, never a use by another construct.
+    WithOwnFile(LineSpan),
+}
+
 /// Keep the first exact LSP reference range for each linked statement instead
 /// of guessing where the referenced name occurs in that statement's text.
 pub(crate) fn usage_occurrences(
@@ -286,17 +299,21 @@ pub(crate) fn usage_occurrences(
     locations: &[Location],
     open: &OpenFiles,
     finder: &mut StatementFinder,
+    uses: Uses,
 ) -> Vec<UsageOccurrence> {
-    usage_occurrences_up_to(target, locations, open, finder, MAX_LINKS_PER_SYMBOL)
+    usage_occurrences_up_to(target, locations, open, finder, MAX_LINKS_PER_SYMBOL, uses)
 }
 
-/// [`usage_occurrences`] with the most of them to keep given.
+/// [`usage_occurrences`] with the most of them to keep given. With
+/// [`Uses::WithOwnFile`] the uses in `target` itself are counted apart, up to
+/// `most` of their own, so they never push a use in another file out.
 pub(crate) fn usage_occurrences_up_to(
     target: &Path,
     locations: &[Location],
     open: &OpenFiles,
     finder: &mut StatementFinder,
     most: usize,
+    uses: Uses,
 ) -> Vec<UsageOccurrence> {
     let mut sorted: Vec<&Location> = locations.iter().collect();
     sorted.sort();
@@ -307,7 +324,11 @@ pub(crate) fn usage_occurrences_up_to(
             continue;
         };
         if source == target {
-            continue;
+            match uses {
+                Uses::OtherFiles => continue,
+                Uses::WithOwnFile(definition) if (definition.start..=definition.end).contains(&loc.range.start.line) => continue,
+                Uses::WithOwnFile(_) => {}
+            }
         }
         let stmt = finder.at(source, content, loc.range.start.line, loc.range.start.character);
         if !found.iter().any(|(s, span, _, _)| *s == source && *span == stmt.span) {
@@ -315,10 +336,15 @@ pub(crate) fn usage_occurrences_up_to(
         }
     }
     let uses_outside_imports = |source: &Path| found.iter().any(|(s, _, imp, _)| *s == source && !imp);
-    found
-        .iter()
-        .filter(|(source, _, is_import, _)| !is_import || !uses_outside_imports(source))
-        .take(most)
+    let kept = |own: bool| {
+        found
+            .iter()
+            .filter(move |(source, _, _, _)| (*source == target) == own)
+            .filter(|(source, _, is_import, _)| !is_import || !uses_outside_imports(source))
+            .take(most)
+    };
+    kept(false)
+        .chain(kept(true))
         .map(|(source, span, _, range)| UsageOccurrence { source: source.to_path_buf(), span: *span, range: *range })
         .collect()
 }
@@ -428,5 +454,29 @@ mod tests {
             .collect();
         let found = usages(&lib, &locations, &open, &mut StatementFinder::default());
         assert_eq!(found.len(), MAX_LINKS_PER_SYMBOL);
+    }
+
+    #[test]
+    fn uses_in_the_own_file_are_kept_when_asked_and_capped_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let (lib, app) = (dir.path().join("lib.rs"), dir.path().join("app.rs"));
+        let calls = "    f();\n".repeat(30);
+        let lib_text = "pub fn f() {}\nfn g() {\n".to_string() + &calls + "}\n";
+        let app_text = "fn main() {\n".to_string() + &calls + "}\n";
+        let open = OpenFiles::new([(lib.as_path(), lib_text.as_str()), (app.as_path(), app_text.as_str())]);
+        // 30 uses in lib.rs itself (lines 2..=31), then 30 in app.rs: the
+        // own file's come first in the sorted order.
+        let mut locations: Vec<Location> = (2..=31).map(|line| Location { path: lib.clone(), range: range(line, 4) }).collect();
+        locations.extend((1..=30).map(|line| Location { path: app.clone(), range: range(line, 4) }));
+        let mut finder = StatementFinder::default();
+        let others = usage_occurrences(&lib, &locations, &open, &mut finder, Uses::OtherFiles);
+        assert!(others.iter().all(|usage| usage.source == app));
+        assert_eq!(others.len(), MAX_LINKS_PER_SYMBOL);
+        // f() is line 0: the reference there is its declaration.
+        locations.push(Location { path: lib.clone(), range: range(0, 7) });
+        let both = usage_occurrences(&lib, &locations, &open, &mut finder, Uses::WithOwnFile(LineSpan { start: 0, end: 0 }));
+        assert!(both.iter().all(|usage| usage.span.start != 0), "the declaration is no use");
+        let own = both.iter().filter(|usage| usage.source == lib).count();
+        assert_eq!((both.len() - own, own), (MAX_LINKS_PER_SYMBOL, MAX_LINKS_PER_SYMBOL), "the own file's uses never push app.rs out");
     }
 }

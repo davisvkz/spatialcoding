@@ -245,8 +245,9 @@ pub fn read(input: Input, mut kept: Kept) -> (Reading, Kept) {
         mentioned.extend([link.source.as_path(), link.target.as_path()]);
     }
     mentioned.extend(input.trail.iter().map(PathBuf::as_path));
+    // A closed file's uses of its own constructs count too (decision-207).
     let edges: Vec<Edge> = scratch
-        .all_edges()
+        .relation_edges()
         .cloned()
         .map(|mut edge| {
             edge.id |= DETACHED_BIT;

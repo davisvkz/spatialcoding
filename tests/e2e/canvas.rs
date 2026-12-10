@@ -1923,6 +1923,33 @@ fn semantic_wires_are_two_pixels_wide_on_the_screen_at_any_zoom() {
     }
 }
 
+/// TASK-146: a use between two constructs of one file is a wire between
+/// their cards at Module and Code, and nothing at Package, where the file is
+/// one card.
+#[test]
+fn a_use_inside_one_file_is_a_wire_between_its_cards_only_where_cards_are_drawn() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    std::fs::write(fx.path("src/one.rs"), "pub fn caller() {\n    callee();\n}\n\npub fn callee() {}\n").unwrap();
+    let mut app = app_with(&fx);
+    let one = app.open(&fx.path("src/one.rs"));
+    app.settle_edges();
+    assert_eq!(app.app_state().edge_store.all_edges().count(), 0, "no edge between files");
+    assert!(app.app_state().edge_store.inner_edges().any(|edge| edge.source_node == one));
+    for (level, wires) in [(CanvasMode::Package, false), (CanvasMode::Module, true), (CanvasMode::Code, true)] {
+        app.app_state_mut().settings.canvas_mode = level;
+        app.app_state_mut().right_panel = None;
+        app.run();
+        let center = app.app_state().node_store.get_file(one).unwrap().position;
+        app.show_at(center, Pos2::new(700.0, 300.0));
+        app.app_state_mut().viewport.zoom_to(0.6, Pos2::new(700.0, 300.0));
+        app.run();
+        let (curves, loops) = drawn_wires(&app);
+        assert_eq!(!curves.is_empty() || !loops.is_empty(), wires, "{level:?}: {} curves, {} loops", curves.len(), loops.len());
+    }
+}
+
 #[test]
 fn a_wire_that_goes_back_is_a_loop() {
     use spatialcoding::canvas::semantic::CanvasMode;

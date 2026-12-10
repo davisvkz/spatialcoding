@@ -38,5 +38,6 @@ checklist "17 · Bandeja de trace" \
   "Ir a Package e a Architecture com a bandeja aberta|os arquivos (ou pastas recolhidas) sem nada do trace ficam velados" \
   "Fechar a bandeja|fios, cartões e arquivos do canvas voltam ao normal no mesmo quadro" \
   "Logo ao abrir a bandeja num projeto grande (Code, ~250 arquivos)|o primeiro quadro pode ler os construtos; depois a bandeja não pesa no quadro" \
+  "Explorar os chamadores de uma função chamada por outra do mesmo arquivo (TASK-146)|o chamador do mesmo arquivo aparece na coluna, e em Module e Code um fio liga os dois cartões do arquivo; em Package e Architecture não há fio de um arquivo para ele mesmo" \
   "Abrir a bandeja sobre um construto sem relação|diz 'No callers in the N open files' e só mostra 0 depois de os servidores responderem; enquanto esperam, 'Loading…' e '…'"
 launch "$dir" --open-all --layout

@@ -442,7 +442,7 @@ pub fn refresh_relations(state: &mut AppState) {
     let span = tracing::debug_span!("refresh_relations", edges = state.edge_store.len(), relations = tracing::field::Empty).entered();
     let root = state.loaded_dir.clone();
     // The files the edges mention, read several at a time.
-    let mentioned: HashSet<u64> = state.edge_store.all_edges().flat_map(|e| [e.source_node, e.target_node]).collect();
+    let mentioned: HashSet<u64> = state.edge_store.relation_edges().flat_map(|e| [e.source_node, e.target_node]).collect();
     let jobs: Vec<crate::model::Job<'_>> = mentioned
         .iter()
         .filter_map(|&id| state.node_store.get_file(id))
@@ -452,7 +452,7 @@ pub fn refresh_relations(state: &mut AppState) {
     let files: HashMap<u64, _> = mentioned.iter().filter_map(|&id| state.constructs.read(id).map(|c| (id, c))).collect();
     let nodes = &state.node_store;
     state.constructs.retain(|id| nodes.get_file(id).is_some());
-    state.relations = crate::analysis::relations::RelationIndex::build(state.edge_store.all_edges(), &|id| files.get(&id).cloned());
+    state.relations = crate::analysis::relations::RelationIndex::build(state.edge_store.relation_edges(), &|id| files.get(&id).cloned());
     state.relations_stamp = Some(stamp);
     span.record("relations", state.relations.len());
 }
@@ -517,7 +517,7 @@ pub fn refresh_relations_in_background(state: &mut AppState, repaint: Option<egu
         return false;
     }
     let root = state.loaded_dir.clone();
-    let mentioned: HashSet<u64> = state.edge_store.all_edges().flat_map(|e| [e.source_node, e.target_node]).collect();
+    let mentioned: HashSet<u64> = state.edge_store.relation_edges().flat_map(|e| [e.source_node, e.target_node]).collect();
     let mut known = HashMap::new();
     let mut missing = Vec::new();
     for node in mentioned.iter().filter_map(|&id| state.node_store.get_file(id)) {
@@ -531,7 +531,7 @@ pub fn refresh_relations_in_background(state: &mut AppState, repaint: Option<egu
             }
         }
     }
-    let edges: Vec<crate::edges::edge_store::Edge> = state.edge_store.all_edges().cloned().collect();
+    let edges: Vec<crate::edges::edge_store::Edge> = state.edge_store.relation_edges().cloned().collect();
     let (sender, receiver) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new().name("relations".into()).spawn(move || {
         use rayon::prelude::*;

@@ -15,7 +15,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use super::local::{self, ImportIssues, LocalAnalysis};
-use super::{DependencyLink, LineSpan, OpenFilePaths, OpenFiles, StatementFinder, byte_offset, pick_symbols, usage_occurrences};
+use super::{DependencyLink, LineSpan, OpenFilePaths, OpenFiles, StatementFinder, Uses, byte_offset, pick_symbols, usage_occurrences};
 use crate::analysis::lsp::manager::{LspManager, LspRequest, LspResponse, RequestId, ServerStatus};
 use crate::analysis::lsp::{Location, LspSymbol, Position, ServerId, server_for};
 
@@ -677,7 +677,9 @@ impl DependencyIndexer {
         out
     }
 
-    /// Every link between the open files known so far.
+    /// Every link between the open files known so far, and the language
+    /// server's links inside one open file (`source == target`), which only
+    /// the relations between constructs read (decision-207).
     ///
     /// The language-server links of each symbol are worked out once and kept
     /// while the symbol's answer, its file's text and the open files are the
@@ -755,7 +757,7 @@ impl DependencyIndexer {
     fn symbol_links(target: &Path, text: &str, symbol: &SymbolEntry, open: &OpenFiles, finder: &mut StatementFinder) -> Vec<(DependencyLink, usize)> {
         let Some(references) = &symbol.references else { return Vec::new() };
         let name_span = Self::name_byte_span(text, symbol.position, symbol.name_end);
-        usage_occurrences(target, references, open, finder)
+        usage_occurrences(target, references, open, finder, Uses::WithOwnFile(symbol.definition))
             .into_iter()
             .map(|usage| {
                 let (relationship, source_name_span) = match open.get(&usage.source) {
@@ -872,7 +874,7 @@ pub fn links_beyond(
     let mut out = Vec::new();
     for symbol in uses {
         let Some((target, _)) = all.get(&symbol.target) else { continue };
-        for usage in super::usage_occurrences_up_to(target, &symbol.references, all, &mut finder, usize::MAX) {
+        for usage in super::usage_occurrences_up_to(target, &symbol.references, all, &mut finder, usize::MAX, Uses::WithOwnFile(symbol.definition)) {
             if is_open(&usage.source) && is_open(target) {
                 continue;
             }

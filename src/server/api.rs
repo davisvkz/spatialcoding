@@ -141,6 +141,7 @@ fn query(state: &AppState, what: &str) -> Result<Value, String> {
             "nodes": store.file_nodes.len(),
             "folders": store.folder_nodes.len(),
             "edges": state.edge_store.all_edges().count(),
+            "inner_edges": state.edge_store.inner_edges().count(),
             "selected": state.selection.count(),
             "zoom": state.viewport.zoom,
             "level": crate::nodes::lod::LodLevel::from_zoom(state.viewport.zoom).number(),
