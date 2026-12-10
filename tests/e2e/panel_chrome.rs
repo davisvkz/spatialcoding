@@ -158,3 +158,42 @@ fn panel_settings_survive_a_restart_when_persistence_is_on() {
     assert_eq!(second.app_state().layout_settings.folder_padding, 321.0);
     assert_eq!(second.app_state().settings.files.long_max_lines, 77);
 }
+
+#[test]
+fn settings_are_written_at_most_once_a_second_and_only_when_they_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let written = |path: &std::path::Path| {
+        spatialcoding::settings_store::load(path).map(|s| s.app.files.long_max_lines)
+    };
+    // Each frame is a quarter of a second of app time.
+    let mut app = app_stepping(0.25);
+    app.state_mut().enable_settings_persistence(path.clone());
+    for _ in 0..8 {
+        app.step();
+    }
+    assert!(!path.exists(), "unchanged settings are not written");
+
+    // The frames until `long_max_lines` reads `value` in the file.
+    let frames_until = |app: &mut App, value: usize| {
+        let frames = (1..=8).find(|_| {
+            app.step();
+            written(&path) == Some(value)
+        });
+        frames.unwrap_or_else(|| panic!("{value} never written"))
+    };
+    app.app_state_mut().settings.files.long_max_lines = 77;
+    let first = frames_until(&mut app, 77);
+    assert!(first <= 4, "a change is written within a second, not after {first} frames");
+
+    // Changed again right after the write: the next check is a second later.
+    app.app_state_mut().settings.files.long_max_lines = 78;
+    assert_eq!(frames_until(&mut app, 78), 4, "written on the first frame a second after the last check");
+
+    // What was written is not written again.
+    std::fs::remove_file(&path).unwrap();
+    for _ in 0..8 {
+        app.step();
+    }
+    assert!(!path.exists(), "settings equal to the saved ones are not rewritten");
+}

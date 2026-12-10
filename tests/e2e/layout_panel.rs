@@ -274,6 +274,20 @@ fn one_file_can_be_unpinned_without_forgetting_the_others() {
 }
 
 #[test]
+fn the_session_follows_the_canvas_even_when_settings_are_not_kept() {
+    let (mut app, _fx, _a, _b) = two_files(None);
+    for _ in 0..8 {
+        app.step();
+    }
+    let session = app.app_state().pins.session().cloned();
+    assert_eq!(
+        session.map(|s| s.open),
+        Some(vec!["src/main.rs".to_owned(), "src/util.rs".to_owned()]),
+        "the session is taken about once a second without settings persistence"
+    );
+}
+
+#[test]
 fn the_open_files_the_camera_and_the_level_come_back_with_the_project() {
     use spatialcoding::canvas::semantic::CanvasMode;
 
