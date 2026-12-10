@@ -588,9 +588,21 @@ pub fn log_environment(cc: &eframe::CreationContext<'_>) {
 
 /// Runs `work` with every event and closed span, at every level, written as
 /// JSON lines to the text returned beside its result (this thread only).
+///
+/// Tests run in parallel, and tracing caches for each log point whether any
+/// subscriber wants it, the first time any thread reaches it. While a single
+/// subscriber is registered, tracing-core works that out from the reaching
+/// thread's own subscriber only, so a test thread without one would cache
+/// "never" for a point this capture is about to log, and the capture would
+/// miss it (TASK-160). A second subscriber, kept registered for the whole
+/// run, makes tracing ask every registered subscriber instead; it records
+/// nothing.
 #[cfg(test)]
 pub(crate) fn capture<R>(work: impl FnOnce() -> R) -> (R, String) {
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    static ALWAYS_REGISTERED: OnceLock<tracing::Dispatch> = OnceLock::new();
+    ALWAYS_REGISTERED.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
 
     #[derive(Clone, Default)]
     struct Buffer(Arc<Mutex<Vec<u8>>>);
@@ -780,5 +792,30 @@ mod tests {
         if cfg!(target_os = "linux") {
             assert!(memory().is_some_and(|m| m.rss_kib > 0 && m.peak_kib >= m.rss_kib));
         }
+    }
+
+    /// One log point, reached here for the first time in the process.
+    fn first_reached_here() {
+        tracing::info!("first reached here");
+    }
+
+    #[test]
+    fn a_capture_sees_a_log_point_another_thread_reaches_first_while_it_runs() {
+        use std::sync::mpsc;
+        let (started, wait_started) = mpsc::channel();
+        let (reached, wait_reached) = mpsc::channel::<()>();
+        let other = std::thread::spawn(move || {
+            wait_started.recv().unwrap();
+            // A thread with no subscriber of its own reaches the point first.
+            first_reached_here();
+            reached.send(()).unwrap();
+        });
+        let ((), log) = capture(|| {
+            started.send(()).unwrap();
+            wait_reached.recv().unwrap();
+            first_reached_here();
+        });
+        other.join().unwrap();
+        assert!(log.contains("first reached here"), "the capture missed its own event: {log:?}");
     }
 }
