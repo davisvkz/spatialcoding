@@ -25,7 +25,12 @@ pub fn progress_line(p: &ServerProgress) -> (String, bool) {
     let counts = format!("{}/{} files", p.done, p.files);
     let text = match p.status {
         Some(ServerStatus::Starting) | None => format!("{name}: starting\u{2026} {counts}"),
-        Some(ServerStatus::Indexing) => format!("{name}: indexing\u{2026} {counts}"),
+        // What it says it does: rust-analyzer runs `cargo check` or builds
+        // build scripts for minutes after every file answered (TASK-149).
+        Some(ServerStatus::Indexing) => match &p.activity {
+            Some(doing) => format!("{name}: indexing\u{2026} {counts} \u{b7} {doing}"),
+            None => format!("{name}: indexing\u{2026} {counts}"),
+        },
         Some(ServerStatus::Failed(ref err)) => return (format!("{name}: {err}"), true),
         Some(ServerStatus::Ready) if p.done == p.files => {
             format!("{name}: {} files analyzed", p.files)
@@ -359,6 +364,7 @@ mod tests {
             status,
             error: error.map(str::to_string),
             held: false,
+            activity: None,
         }
     }
 
@@ -404,6 +410,16 @@ mod tests {
                 format!("{name}: indexing\u{2026} 1/3 files \u{b7} edges when done"),
                 false
             )
+        );
+        // While every file answered, the server is still busy, and says with what.
+        let busy = ServerProgress {
+            held: true,
+            activity: Some("Building build scripts \u{b7} 12/140".into()),
+            ..progress(3, Some(ServerStatus::Indexing), None)
+        };
+        assert_eq!(
+            progress_line(&busy).0,
+            format!("{name}: indexing\u{2026} 3/3 files \u{b7} Building build scripts \u{b7} 12/140 \u{b7} edges when done")
         );
         let failed = ServerProgress {
             held: true,

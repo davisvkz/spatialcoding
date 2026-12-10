@@ -114,6 +114,9 @@ pub struct ServerProgress {
     pub error: Option<String>,
     /// Its edges are held until it finishes indexing (see `set_hold_until_ready`).
     pub held: bool,
+    /// What the server says it is doing while it is busy: the title and
+    /// message of its work-done progress (TASK-149).
+    pub activity: Option<String>,
 }
 
 /// An exact definition or reference name from LSP, with UTF-16 converted to
@@ -480,8 +483,10 @@ impl DependencyIndexer {
     }
 
     /// Holds a server's edges off the canvas until it has finished indexing:
-    /// Ready for [`READY_SETTLE`] without a break, or every one of its files
-    /// answered (`hold_until_ready`, the Wait for indexing setting). Answers
+    /// Ready, and then Ready for [`READY_SETTLE`] without a break or every
+    /// one of its files answered (`hold_until_ready`, the Wait for indexing
+    /// setting). Files answering while it still works do not release it
+    /// (decision-210). Answers
     /// given while it indexes may be incomplete. Edges found by reading the
     /// syntax are never held, and a released server is not held again.
     pub fn set_hold_until_ready(&mut self, on: bool) {
@@ -834,6 +839,7 @@ impl DependencyIndexer {
                 Some(i) => i,
                 None => {
                     let status = self.root.as_deref().and_then(|r| manager.status(entry.server, r));
+                    let activity = self.root.as_deref().and_then(|r| manager.activity(entry.server, r));
                     out.push(ServerProgress {
                         server: entry.server,
                         files: 0,
@@ -841,6 +847,7 @@ impl DependencyIndexer {
                         status,
                         error: None,
                         held: !self.shows(entry.server),
+                        activity,
                     });
                     out.len() - 1
                 }

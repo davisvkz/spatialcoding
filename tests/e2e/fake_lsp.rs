@@ -7,11 +7,15 @@
 //!   `.rs` and `.ts` file under the workspace root.
 //!
 //! Plug it in with `state.lsp.manager.set_launcher(fake_lsp::launcher())`.
+//! [`busy_launcher`] starts one that reports work in progress until the
+//! test calls [`Busy::finish`], and answers no references meanwhile, as a
+//! server still loading the workspace does.
 
 use std::collections::HashMap;
 use std::io::{BufReader, PipeWriter};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use regex::Regex;
@@ -23,13 +27,55 @@ use spatialcoding::analysis::lsp::protocol::{
 };
 
 pub fn launcher() -> Launcher {
-    Arc::new(|_server, root| Ok(start(root.to_path_buf())))
+    Arc::new(|_server, root| Ok(start(root.to_path_buf(), None)))
 }
 
-fn start(root: PathBuf) -> Connection {
+/// Work a busy fake server reports with `$/progress` from its start until
+/// [`Busy::finish`].
+pub struct Busy {
+    pub title: &'static str,
+    pub message: &'static str,
+    done: AtomicBool,
+}
+
+impl Busy {
+    pub fn new(title: &'static str, message: &'static str) -> Arc<Self> {
+        Arc::new(Self { title, message, done: AtomicBool::new(false) })
+    }
+
+    /// Ends the work: the server reports its progress done and answers
+    /// references from now on.
+    pub fn finish(&self) {
+        self.done.store(true, Ordering::SeqCst);
+    }
+
+    fn working(&self) -> bool {
+        !self.done.load(Ordering::SeqCst)
+    }
+}
+
+/// A fake server that is busy with `busy` until the test finishes it.
+pub fn busy_launcher(busy: Arc<Busy>) -> Launcher {
+    Arc::new(move |_server, root| Ok(start(root.to_path_buf(), Some(busy.clone()))))
+}
+
+fn start(root: PathBuf, busy: Option<Arc<Busy>>) -> Connection {
     let (client_reader, server_writer) = std::io::pipe().unwrap();
     let (server_reader, client_writer) = std::io::pipe().unwrap();
-    thread::spawn(move || serve(root, BufReader::new(server_reader), server_writer));
+    let writer = Arc::new(Mutex::new(server_writer));
+    if let Some(busy) = busy.clone() {
+        // Ends the progress when the test finishes the work, whether or not
+        // the client asks anything then.
+        let writer = writer.clone();
+        thread::spawn(move || {
+            while busy.working() {
+                thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let end = json!({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": "fake/busy", "value": {"kind": "end"}}});
+            let _ = write_message(&mut *writer.lock().unwrap(), &end);
+        });
+    }
+    thread::spawn(move || serve(root, BufReader::new(server_reader), writer, busy));
     Connection {
         reader: Box::new(client_reader),
         writer: Box::new(client_writer),
@@ -60,7 +106,7 @@ fn check_declared_capabilities(params: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn serve(root: PathBuf, mut reader: BufReader<std::io::PipeReader>, mut writer: PipeWriter) {
+fn serve(root: PathBuf, mut reader: BufReader<std::io::PipeReader>, writer: Arc<Mutex<PipeWriter>>, busy: Option<Arc<Busy>>) {
     let mut open: HashMap<PathBuf, String> = HashMap::new();
     while let Ok(Some(msg)) = read_message(&mut reader) {
         let params = &msg["params"];
@@ -76,8 +122,14 @@ fn serve(root: PathBuf, mut reader: BufReader<std::io::PipeReader>, mut writer: 
                 // test that starts this server, with the reason as the error.
                 if let Err(missing) = check_declared_capabilities(params) {
                     let error = json!({"code": -32600, "message": format!("initialize: {missing}")});
-                    let _ = write_message(&mut writer, &json!({"jsonrpc": "2.0", "id": msg["id"], "error": error}));
+                    let _ = write_message(&mut *writer.lock().unwrap(), &json!({"jsonrpc": "2.0", "id": msg["id"], "error": error}));
                     continue;
+                }
+                // Busy from the start: the progress begins before the answer.
+                if let Some(busy) = &busy {
+                    let begin = json!({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": "fake/busy",
+                        "value": {"kind": "begin", "title": busy.title, "message": busy.message}}});
+                    let _ = write_message(&mut *writer.lock().unwrap(), &begin);
                 }
                 json!({"capabilities": {
                     "documentSymbolProvider": true, "referencesProvider": true, "definitionProvider": true,
@@ -99,6 +151,8 @@ fn serve(root: PathBuf, mut reader: BufReader<std::io::PipeReader>, mut writer: 
                 continue;
             }
             Some("textDocument/documentSymbol") => symbols(&text_of(&open, &doc_path.unwrap())),
+            // Still loading the workspace: no use is known yet.
+            Some("textDocument/references") if busy.as_ref().is_some_and(|busy| busy.working()) => json!([]),
             Some("textDocument/references") => {
                 let path = doc_path.unwrap();
                 let line = params["position"]["line"].as_u64().unwrap() as usize;
@@ -143,7 +197,7 @@ fn serve(root: PathBuf, mut reader: BufReader<std::io::PipeReader>, mut writer: 
             _ => continue,
         };
         let reply = json!({"jsonrpc": "2.0", "id": msg["id"], "result": result});
-        if write_message(&mut writer, &reply).is_err() {
+        if write_message(&mut *writer.lock().unwrap(), &reply).is_err() {
             break;
         }
     }

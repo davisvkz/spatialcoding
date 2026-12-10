@@ -6,7 +6,7 @@
 //! capability registration) so they don't stall, and tracks `$/progress` so
 //! the UI can say a server is still indexing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -112,10 +112,76 @@ type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
 /// Active `$/progress` tokens; non-empty while the server is indexing.
 /// rust-analyzer's `experimental/serverStatus` adds [`NOT_QUIESCENT`] while it
 /// loads or indexes the workspace, even between progress reports.
-pub type ProgressTokens = Arc<Mutex<HashSet<String>>>;
+pub type ProgressTokens = Arc<Mutex<Progress>>;
+
+/// The work a server reports, in the order it began: each token with the
+/// title of its work-done progress and its latest message, which say what
+/// the server is doing ("Building build scripts", "12/140: tikv-jemalloc-sys").
+#[derive(Debug, Default)]
+pub struct Progress {
+    active: Vec<Work>,
+}
+
+#[derive(Debug)]
+struct Work {
+    token: String,
+    title: Option<String>,
+    message: Option<String>,
+}
+
+impl Progress {
+    pub fn is_empty(&self) -> bool {
+        self.active.is_empty()
+    }
+
+    pub fn contains(&self, token: &str) -> bool {
+        self.active.iter().any(|work| work.token == token)
+    }
+
+    pub fn clear(&mut self) {
+        self.active.clear();
+    }
+
+    /// Starts `token`, or starts it again with a new title and message.
+    pub fn begin(&mut self, token: String, title: Option<&str>, message: Option<&str>) {
+        self.end(&token);
+        self.active.push(Work { token, title: text(title), message: text(message) });
+    }
+
+    /// A new message for `token`, which keeps its title.
+    pub fn report(&mut self, token: &str, message: Option<&str>) {
+        if let Some(work) = self.active.iter_mut().find(|work| work.token == token)
+            && let Some(message) = text(message)
+        {
+            work.message = Some(message);
+        }
+    }
+
+    pub fn end(&mut self, token: &str) {
+        self.active.retain(|work| work.token != token);
+    }
+
+    /// What the server says it is doing now: the title and message of the
+    /// work begun last, else the workspace loading rust-analyzer reports
+    /// with `serverStatus`.
+    pub fn doing(&self) -> Option<String> {
+        let said = |work: &&Work| work.title.is_some() || work.message.is_some();
+        let work = self.active.iter().rev().filter(said).find(|work| work.token != NOT_QUIESCENT).or_else(|| self.active.iter().rev().find(said))?;
+        Some(match (&work.title, &work.message) {
+            (Some(title), Some(message)) => format!("{title} \u{b7} {message}"),
+            (Some(said), None) | (None, Some(said)) => said.clone(),
+            (None, None) => unreachable!("filtered out"),
+        })
+    }
+}
 
 /// Pseudo progress token held while a server reports `quiescent: false`.
 pub const NOT_QUIESCENT: &str = "$serverStatus";
+
+/// A title or message worth showing: trimmed, not empty.
+fn text(said: Option<&str>) -> Option<String> {
+    said.map(str::trim).filter(|said| !said.is_empty()).map(str::to_owned)
+}
 
 pub struct LspClient {
     writer: SharedWriter,
@@ -676,9 +742,10 @@ fn dispatch(msg: &Value, writer: &SharedWriter, pending: &Pending, progress: &Pr
         (Some("experimental/serverStatus"), None) => {
             let mut tokens = progress.lock().unwrap();
             if msg["params"]["quiescent"].as_bool() == Some(false) {
-                tokens.insert(NOT_QUIESCENT.to_string());
+                let message = msg["params"]["message"].as_str().unwrap_or("loading the workspace");
+                tokens.begin(NOT_QUIESCENT.to_string(), None, Some(message));
             } else {
-                tokens.remove(NOT_QUIESCENT);
+                tokens.end(NOT_QUIESCENT);
             }
         }
         (Some("$/progress"), None) => {
@@ -687,12 +754,12 @@ fn dispatch(msg: &Value, writer: &SharedWriter, pending: &Pending, progress: &Pr
                 other => other.to_string(),
             };
             let mut tokens = progress.lock().unwrap();
-            match msg["params"]["value"]["kind"].as_str() {
-                Some("begin") => {
-                    tokens.insert(token);
-                }
+            let value = &msg["params"]["value"];
+            match value["kind"].as_str() {
+                Some("begin") => tokens.begin(token, value["title"].as_str(), value["message"].as_str()),
+                Some("report") => tokens.report(&token, value["message"].as_str()),
                 Some("end") => {
-                    tokens.remove(&token);
+                    tokens.end(&token);
                 }
                 _ => {}
             }
@@ -805,6 +872,7 @@ mod tests {
         assert_eq!(answer["id"], "cfg-1");
         assert_eq!(answer["result"], json!([null, null]));
         assert!(client.is_indexing());
+        assert_eq!(client.progress().lock().unwrap().doing().as_deref(), Some("Indexing"), "the title says what it does");
 
         // A progress end clears it.
         let tokens = client.progress();
@@ -1125,6 +1193,28 @@ mod tests {
     }
 
     #[test]
+    fn the_work_begun_last_says_what_the_server_does_and_a_report_keeps_its_title() {
+        let writer: SharedWriter = Arc::new(Mutex::new(Box::new(std::io::sink())));
+        let (pending, progress): (Pending, ProgressTokens) = Default::default();
+        let send = |kind: &str, token: &str, title: Option<&str>, message: Option<&str>| {
+            let msg = json!({"jsonrpc": "2.0", "method": "$/progress",
+                "params": {"token": token, "value": {"kind": kind, "title": title, "message": message}}});
+            dispatch(&msg, &writer, &pending, &progress, &Value::Null);
+        };
+        let status = json!({"jsonrpc": "2.0", "method": "experimental/serverStatus", "params": {"quiescent": false}});
+        dispatch(&status, &writer, &pending, &progress, &Value::Null);
+        send("begin", "rustAnalyzer/Fetching", Some("Fetching"), None);
+        send("begin", "rustAnalyzer/Building", Some("Building build scripts"), Some("0/140"));
+        assert_eq!(progress.lock().unwrap().doing().as_deref(), Some("Building build scripts \u{b7} 0/140"));
+        send("report", "rustAnalyzer/Building", None, Some("12/140: tikv-jemalloc-sys"));
+        assert_eq!(progress.lock().unwrap().doing().as_deref(), Some("Building build scripts \u{b7} 12/140: tikv-jemalloc-sys"));
+        send("end", "rustAnalyzer/Building", None, None);
+        assert_eq!(progress.lock().unwrap().doing().as_deref(), Some("Fetching"), "the work still going on");
+        send("end", "rustAnalyzer/Fetching", None, None);
+        assert_eq!(progress.lock().unwrap().doing().as_deref(), Some("loading the workspace"), "then what serverStatus says");
+    }
+
+    #[test]
     fn rust_analyzer_server_status_counts_as_progress() {
         let writer: SharedWriter = Arc::new(Mutex::new(Box::new(std::io::sink())));
         let (pending, progress): (Pending, ProgressTokens) = Default::default();
@@ -1134,6 +1224,7 @@ mod tests {
         };
         dispatch(&status(false), &writer, &pending, &progress, &Value::Null);
         assert!(progress.lock().unwrap().contains(NOT_QUIESCENT));
+        assert_eq!(progress.lock().unwrap().doing().as_deref(), Some("loading the workspace"));
         dispatch(&status(true), &writer, &pending, &progress, &Value::Null);
         assert!(progress.lock().unwrap().is_empty());
     }

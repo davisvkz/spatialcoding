@@ -567,3 +567,55 @@ fn language_server_edges_wait_until_the_server_has_answered_every_open_file() {
         Some(Toggled::True)
     );
 }
+
+/// TASK-149: a server still at work after every open file answered (as
+/// rust-analyzer running `cargo check` or building build scripts) says what
+/// it does, holds its edges, and asks its files again once done, so the uses
+/// it could not see yet are drawn.
+#[test]
+fn a_busy_server_says_what_it_does_holds_its_edges_and_asks_again_when_done() {
+    let fx = fixture();
+    std::fs::write(fx.path("src/provider.rs"), "pub fn provided_thing() {}\n").unwrap();
+    std::fs::write(fx.path("src/consumer.rs"), "fn consume() {\n    provided_thing();\n}\n").unwrap();
+    let busy = crate::fake_lsp::Busy::new("Building build scripts", "12/140");
+    let mut app = app();
+    app.app_state_mut().lsp.manager.set_launcher(crate::fake_lsp::busy_launcher(busy.clone()));
+    app.state_mut().open_folder(fx.root.clone());
+    app.run_steps(4);
+    // Not `open`, which waits for the edges: they wait for the server here.
+    let provider = spatialcoding::workspace::open_file(app.app_state_mut(), &fx.path("src/provider.rs"));
+    let consumer = spatialcoding::workspace::open_file(app.app_state_mut(), &fx.path("src/consumer.rs"));
+    let line = |app: &App| {
+        let state = app.app_state();
+        let rust = state.deps.progress(&state.lsp.manager).into_iter().find(|p| p.server == spatialcoding::analysis::lsp::ServerId::Rust);
+        rust.map(|p| (p.done, p.files, spatialcoding::ui::edges_panel::progress_line(&p).0))
+    };
+    // Every file answers while the server is busy.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while line(&app).is_none_or(|(done, files, _)| done < files) {
+        assert!(std::time::Instant::now() < deadline, "the files answer: {:?}", line(&app));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.step();
+    }
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.step();
+    }
+    let (done, files, text) = line(&app).unwrap();
+    assert_eq!(done, files);
+    assert!(text.contains("Building build scripts \u{b7} 12/140"), "says what it does: {text}");
+    assert!(text.ends_with("edges when done"), "and that the edges wait: {text}");
+    let joined = |app: &App| app.app_state().edge_store.all_edges().any(|e| e.source_node == consumer && e.target_node == provider);
+    assert!(!joined(&app), "no edge while it is busy");
+
+    // Done: the files answered while it was busy are asked again.
+    busy.finish();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !joined(&app) {
+        assert!(std::time::Instant::now() < deadline, "the use is drawn once the server is done: {:?}", line(&app));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.step();
+    }
+    let (_, _, text) = line(&app).unwrap();
+    assert!(!text.contains("Building"), "{text}");
+}

@@ -209,9 +209,19 @@ impl LspManager {
     /// The activity line for servers that are not ready yet ("TypeScript
     /// language server loading…"), if any is starting or indexing for `root`.
     pub fn loading_message(&self, root: &Path) -> Option<String> {
-        let statuses: Vec<(ServerId, Option<ServerStatus>)> =
-            ServerId::ALL.iter().map(|&s| (s, self.status(s, root))).collect();
+        let statuses: Vec<(ServerId, Option<ServerStatus>, Option<String>)> =
+            ServerId::ALL.iter().map(|&s| (s, self.status(s, root), self.activity(s, root))).collect();
         loading_text(&statuses)
+    }
+
+    /// What the server for `root` says it is doing while it is busy: the
+    /// title and message of its work-done progress ("Building build scripts
+    /// · 12/140"), or rust-analyzer's `serverStatus` message (TASK-149).
+    pub fn activity(&self, server: ServerId, root: &Path) -> Option<String> {
+        let handle = self.servers.get(&(server, root.to_path_buf()))?;
+        let shared = handle.shared.lock().unwrap();
+        let tokens = shared.progress.as_ref()?;
+        tokens.lock().unwrap().doing()
     }
 
     /// State of the server for `root`; `None` if it was never asked anything.
@@ -475,12 +485,15 @@ pub fn spawn_server(server: ServerId, root: &Path) -> Result<Connection, String>
 
 /// "TypeScript language server loading…" (or "indexing…") for the servers in
 /// `statuses` that are not ready, joined when several are.
-pub fn loading_text(statuses: &[(ServerId, Option<ServerStatus>)]) -> Option<String> {
+pub fn loading_text(statuses: &[(ServerId, Option<ServerStatus>, Option<String>)]) -> Option<String> {
     let parts: Vec<String> = statuses
         .iter()
-        .filter_map(|(server, status)| match status {
+        .filter_map(|(server, status, doing)| match status {
             Some(ServerStatus::Starting) => Some(format!("{} language server loading", server.name())),
-            Some(ServerStatus::Indexing) => Some(format!("{} language server indexing", server.name())),
+            Some(ServerStatus::Indexing) => Some(match doing {
+                Some(doing) => format!("{} language server: {doing}", server.name()),
+                None => format!("{} language server indexing", server.name()),
+            }),
             _ => None,
         })
         .collect();
@@ -493,13 +506,18 @@ mod tests {
     fn the_loading_line_names_the_servers_that_are_not_ready() {
         use super::{loading_text, ServerId::*, ServerStatus::*};
         assert_eq!(loading_text(&[]), None);
-        assert_eq!(loading_text(&[(Rust, Some(Ready)), (Go, None)]), None, "ready or never started: nothing");
-        assert_eq!(loading_text(&[(TypeScript, Some(Starting))]).as_deref(), Some("TypeScript language server loading\u{2026}"));
-        assert_eq!(loading_text(&[(Rust, Some(Indexing))]).as_deref(), Some("Rust language server indexing\u{2026}"));
+        assert_eq!(loading_text(&[(Rust, Some(Ready), None), (Go, None, None)]), None, "ready or never started: nothing");
+        assert_eq!(loading_text(&[(TypeScript, Some(Starting), None)]).as_deref(), Some("TypeScript language server loading\u{2026}"));
+        assert_eq!(loading_text(&[(Rust, Some(Indexing), None)]).as_deref(), Some("Rust language server indexing\u{2026}"));
         assert_eq!(
-            loading_text(&[(Rust, Some(Indexing)), (Python, Some(Failed("x".into()))), (Go, Some(Starting))]).as_deref(),
+            loading_text(&[(Rust, Some(Indexing), None), (Python, Some(Failed("x".into())), None), (Go, Some(Starting), None)]).as_deref(),
             Some("Rust language server indexing, Go language server loading\u{2026}"),
             "a failed server is not loading"
+        );
+        assert_eq!(
+            loading_text(&[(Rust, Some(Indexing), Some("Building build scripts \u{b7} 12/140".into()))]).as_deref(),
+            Some("Rust language server: Building build scripts \u{b7} 12/140\u{2026}"),
+            "what the server says it does"
         );
     }
 

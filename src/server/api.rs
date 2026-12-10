@@ -309,6 +309,10 @@ fn lsp_servers(state: &AppState, action: &str) -> Result<Value, String> {
                         "done": p.done,
                         "status": p.status.as_ref().map(|s| format!("{s:?}")),
                         "error": p.error,
+                        // What a busy server says it is doing, and whether its
+                        // edges wait for it to finish (TASK-149).
+                        "activity": p.activity,
+                        "held": p.held,
                     }))
                     .collect(),
             )
