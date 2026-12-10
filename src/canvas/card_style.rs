@@ -249,6 +249,23 @@ pub fn directory_band(rect: Rect, zoom: f32) -> Option<Rect> {
         .then(|| Rect::from_min_size(rect.min, egui::vec2(rect.width(), height)))
 }
 
+/// `band` moved down until it covers none of the bands `taken` already, and
+/// `None` when it would then leave `within`, the box it titles. At the zoom
+/// of a whole project a band is taller on screen than the room the layout
+/// keeps for it, so the band of a directory nested at the top of another
+/// would fall on the outer one's (decision-208).
+pub fn band_clear_of(band: Rect, taken: &[Rect], within: Rect) -> Option<Rect> {
+    let mut band = band;
+    // Each step moves below one band; there are never more steps than bands.
+    for _ in 0..=taken.len() {
+        let Some(below) = taken.iter().filter(|t| t.intersects(band) && t.bottom() > band.top()).map(|t| t.bottom()).reduce(f32::max) else {
+            return (band.bottom() <= within.bottom()).then_some(band);
+        };
+        band = band.translate(egui::vec2(0.0, below - band.top()));
+    }
+    None
+}
+
 /// The title of a directory, in its band: the folder icon, the name ending
 /// in `/`, the word `directory` and, for a collapsed one, a note with its
 /// file count. The band is the fill of the directory recipe, lighter than
@@ -333,6 +350,22 @@ pub fn paint_file_fold(painter: &Painter, rect: Rect, zoom: f32, fold: Color32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_band_moves_below_the_bands_it_would_cover_and_gives_up_out_of_its_box() {
+        let r = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+        let outer = r(0.0, 0.0, 200.0, 12.0);
+        let card = r(10.0, 4.0, 80.0, 100.0);
+        // Under the outer band, at the top of what is left.
+        assert_eq!(band_clear_of(r(10.0, 4.0, 80.0, 12.0), &[outer], card), Some(r(10.0, 12.0, 80.0, 12.0)));
+        // Below two stacked bands.
+        let middle = r(5.0, 12.0, 100.0, 12.0);
+        assert_eq!(band_clear_of(r(10.0, 4.0, 80.0, 12.0), &[outer, middle], card), Some(r(10.0, 24.0, 80.0, 12.0)));
+        // Beside a band it does not touch, it stays.
+        assert_eq!(band_clear_of(r(300.0, 4.0, 50.0, 12.0), &[outer], r(300.0, 4.0, 50.0, 100.0)), Some(r(300.0, 4.0, 50.0, 12.0)));
+        // No room left in its box: no title.
+        assert_eq!(band_clear_of(r(10.0, 4.0, 80.0, 12.0), &[outer], r(10.0, 4.0, 80.0, 14.0)), None);
+    }
 
     fn construct(kind: ConstructKind, name: &str, access: Access) -> Construct {
         let mut found = crate::analysis::scopes::extract(std::path::Path::new("lib.rs"), "pub struct S;\n")

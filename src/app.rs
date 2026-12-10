@@ -756,12 +756,9 @@ impl SpatialCodingApp {
         match mode {
             CanvasMode::Architecture => {
                 store.view.revealed_files.clear();
-                let root = state.loaded_dir.as_deref();
-                store.folder_nodes.values().filter(|folder| {
-                    let parent = store.folder_parent(folder.id).and_then(|id| store.get_folder(id));
-                    root != Some(folder.path.as_path())
-                        && parent.is_none_or(|p| root == Some(p.path.as_path()))
-                }).map(|f| f.id).collect()
+                // The first level that holds more than one thing: wires end on
+                // these cards (decision-208).
+                crate::folder_actions::architecture_cards(store, state.loaded_dir.as_deref())
             }
             _ => Default::default(),
         }
@@ -1137,6 +1134,9 @@ impl SpatialCodingApp {
         let mode = self.state.canvas_mode();
         // Names are painted after every frame, so a nested frame never covers one.
         let mut titles: Vec<DirectoryTitle> = Vec::new();
+        // The title bands given out so far, outer folders first: a nested
+        // band moves below them (decision-208).
+        let mut taken: Vec<egui::Rect> = Vec::new();
         // The files under each folder drawn as a card, found once per frame
         // by walking up from each file, not by asking every file per card.
         let cards: std::collections::HashSet<u64> = ids
@@ -1190,7 +1190,7 @@ impl SpatialCodingApp {
             };
             if store.layout_collapsed(id) {
                 if let Some(card) = folder.collapsed_rect() {
-                    self.draw_folder_card(painter, folder, card, files_of(id), nested_of(id), changed, diff_color, fog);
+                    self.draw_folder_card(painter, folder, card, files_of(id), nested_of(id), changed, diff_color, fog, &mut taken);
                     veil(card, id);
                 }
                 continue;
@@ -1200,7 +1200,7 @@ impl SpatialCodingApp {
                 continue;
             }
             if store.view.zoom_collapsed.contains(&id) {
-                self.draw_folder_card(painter, folder, folder.bounds, files_of(id), nested_of(id), changed, diff_color, fog);
+                self.draw_folder_card(painter, folder, folder.bounds, files_of(id), nested_of(id), changed, diff_color, fog, &mut taken);
                 veil(folder.bounds, id);
                 continue;
             }
@@ -1221,7 +1221,10 @@ impl SpatialCodingApp {
             let namespace = (settings.namespace_view != crate::namespaces::NamespaceView::Folders)
                 .then(|| crate::namespaces::folder_namespace(store, id))
                 .flatten();
-            let Some(band) = card_style::directory_band(screen_rect, zoom) else { continue };
+            let Some(band) = card_style::directory_band(screen_rect, zoom).and_then(|band| card_style::band_clear_of(band, &taken, screen_rect)) else {
+                continue;
+            };
+            taken.push(band);
             let Some(text) = crate::namespaces::folder_text(settings.namespace_view, &directory_path(&parts), namespace.as_deref()) else {
                 continue;
             };
@@ -1253,6 +1256,7 @@ impl SpatialCodingApp {
         changed: bool,
         diff_color: egui::Color32,
         fog: f32,
+        taken: &mut Vec<egui::Rect>,
     ) {
         let look = self.state.look();
         let zoom = self.state.viewport.zoom;
@@ -1266,23 +1270,37 @@ impl SpatialCodingApp {
         let collapsed = self.state.node_store.layout_collapsed(folder.id);
         let count = if files.len() == 1 { "1 file".to_owned() } else { format!("{} files", files.len()) };
         let note = if collapsed { format!("{count} · collapsed") } else { count };
-        if let Some(band) = card_style::directory_band(screen_rect, zoom) {
-            card_style::paint_directory_header(painter, band, zoom, &format!("{}/", folder.label), Some(&note), fog);
-        }
+        // The band is given out first, so what is inside goes below it, and
+        // painted last, so nothing inside covers it.
+        let band = card_style::directory_band(screen_rect, zoom).and_then(|band| card_style::band_clear_of(band, taken, screen_rect));
+        taken.extend(band);
+        let title = |painter: &egui::Painter| {
+            if let Some(band) = band {
+                card_style::paint_directory_header(painter, band, zoom, &format!("{}/", folder.label), Some(&note), fog);
+            }
+        };
         if self.state.canvas_mode() != CanvasMode::Architecture {
+            title(painter);
             return;
         }
         // Architecture: the directories inside the card, at their own boxes.
+        // Their titles are painted after every box, so a box nested at the
+        // top of another never covers the outer one's title.
         let inside = painter.with_clip_rect(screen_rect.intersect(painter.clip_rect()));
+        let mut nested_titles: Vec<(egui::Rect, &str)> = Vec::new();
         for dir in nested.iter().filter(|dir| dir.bounds.is_positive()) {
             let rect = self.state.viewport.world_to_screen_rect(dir.bounds);
             if rect.width() < 2.0 || rect.height() < 2.0 || !inside.clip_rect().intersects(rect) {
                 continue;
             }
             paint_directory_box(&inside, rect, zoom, None, None, fog.max(0.5));
-            if let Some(band) = card_style::directory_band(rect, zoom) {
-                card_style::paint_directory_header(&inside, band, zoom, &format!("{}/", dir.label), None, fog);
+            if let Some(band) = card_style::directory_band(rect, zoom).and_then(|band| card_style::band_clear_of(band, taken, rect)) {
+                taken.push(band);
+                nested_titles.push((band, dir.label.as_str()));
             }
+        }
+        for (band, label) in nested_titles {
+            card_style::paint_directory_header(&inside, band, zoom, &format!("{label}/"), None, fog);
         }
         // A ghost for each file, where the file is, all of one height.
         let (width, font) = (self.state.settings.node_width, self.state.settings.font_size);
@@ -1312,6 +1330,7 @@ impl SpatialCodingApp {
                 );
             }
         }
+        title(painter);
     }
 
     fn update_folder_bounds(&mut self) {

@@ -402,6 +402,31 @@ pub fn folder_view(state: &AppState) -> FolderView {
     }
 }
 
+/// The folders Architecture draws as cards, where its wires end
+/// (decision-208): the first level of the project that holds more than one
+/// thing. It starts at what the project root holds, its folders and the files
+/// directly in it, and while that is one folder and no file, steps into that
+/// folder. A project whose code is all under `src/` or `crates/` shows the
+/// parts inside it, not one box; the files beside the cards stay files.
+pub fn architecture_cards(store: &crate::nodes::node_store::NodeStore, root: Option<&std::path::Path>) -> std::collections::HashSet<u64> {
+    // The root's own folder node, when the project root has one, holds the top.
+    let root_folder = root.and_then(|root| store.folder_nodes.values().find(|folder| folder.path == root)).map(|folder| folder.id);
+    let mut holder = root_folder;
+    loop {
+        let folders: Vec<u64> = store
+            .folder_nodes
+            .values()
+            .filter(|folder| Some(folder.id) != root_folder && store.folder_parent(folder.id) == holder)
+            .map(|folder| folder.id)
+            .collect();
+        let has_files = store.file_nodes.keys().any(|&id| store.file_folder(id) == holder);
+        match folders.as_slice() {
+            [only] if !has_files => holder = Some(*only),
+            _ => return folders.into_iter().collect(),
+        }
+    }
+}
+
 /// Screen width under which "Auto-Collapse on Zoom" turns a folder into a
 /// solid block.
 pub const AUTO_COLLAPSE_PX: f32 = 160.0;
@@ -646,6 +671,51 @@ mod tests {
         assert_eq!(view.revealed_files, HashSet::from([one, file(&state, "d/four.rs")]));
         assert_eq!(view.revealed_folders, HashSet::from([folder(&state, "d")]));
         assert!(view.edges_only);
+    }
+
+    /// Folders and files under a temp root, every file open.
+    fn project(files: &[&str]) -> (tempfile::TempDir, AppState) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        for rel in files {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x\n").unwrap();
+        }
+        let mut state = AppState { loaded_dir: Some(root.clone()), ..Default::default() };
+        state.lsp.manager.set_launcher(std::sync::Arc::new(|_, _| Err("no servers in unit tests".into())));
+        state.settings.folders.open_collapsed_by_default = false;
+        crate::workspace::open_all_files(&mut state);
+        (dir, state)
+    }
+
+    fn cards(state: &AppState) -> Vec<String> {
+        let root = state.loaded_dir.clone().unwrap();
+        let mut out: Vec<String> = architecture_cards(&state.node_store, Some(&root))
+            .into_iter()
+            .map(|id| state.node_store.get_folder(id).unwrap().path.strip_prefix(&root).unwrap().display().to_string())
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn architecture_cards_are_the_first_level_that_holds_more_than_one_thing() {
+        // Several top folders: they are the cards, as before.
+        let (_dir, state) = state();
+        assert_eq!(cards(&state), ["a", "d"]);
+        // fd: everything under src/, which holds files and folders.
+        let (_dir, state) = project(&["src/main.rs", "src/walk.rs", "src/exec/mod.rs", "src/fmt/mod.rs"]);
+        assert_eq!(cards(&state), ["src/exec", "src/fmt"]);
+        // ripgrep: crates/ holds two crates, each only a src/.
+        let (_dir, state) = project(&["crates/matcher/src/lib.rs", "crates/searcher/src/lib.rs", "crates/searcher/src/sink.rs"]);
+        assert_eq!(cards(&state), ["crates/matcher", "crates/searcher"]);
+        // A file beside the only folder stops the descent at the top.
+        let (_dir, state) = project(&["build.rs", "src/main.rs", "src/x/a.rs"]);
+        assert_eq!(cards(&state), ["src"]);
+        // Only files at the end of the chain: no card, the files are the ends.
+        let (_dir, state) = project(&["src/main.rs", "src/lib.rs"]);
+        assert!(cards(&state).is_empty());
     }
 
     #[test]

@@ -55,29 +55,33 @@ fn semantic_canvas_level_buttons_zoom_around_the_canvas_center() {
     app.get_by_label("Architecture").click();
     app.settle_relations();
     app.run();
-    // Architecture: the folder is a card and the file is a ghost with its name.
+    // Architecture: the only folder holds only a file, so it is no card
+    // (decision-208): it stays an open box titled inside, and the file is
+    // drawn with its name.
     assert!(
         texts(&app).iter().any(|s| s == "scopes.ts"),
-        "the file's ghost is labelled"
+        "the file is labelled"
     );
-    // The folder is titled inside its box: its name, what it is and its file count.
     let architecture = texts(&app);
     assert!(
         architecture.iter().any(|s| s == "directory"),
         "{architecture:?}"
     );
     assert!(
-        architecture.iter().any(|s| s == "1 file"),
-        "{architecture:?}"
+        !architecture.iter().any(|s| s == "1 file"),
+        "no card counts the file: {architecture:?}"
     );
     assert!(!texts(&app).iter().any(|s| s.contains("Counter")));
+    // The file kept its place on screen when the level changed shape (it is
+    // in no card): put it at the center the buttons zoom around.
+    app.show_at(app.node_position(id), center);
     app.get_by_label("Package").click();
     app.settle_relations();
     app.run();
     // Package: the file is a card titled with its name and the word `file`,
     // and its constructs are ghosts with no text.
     let package = texts(&app);
-    assert!(package.iter().any(|s| s == "scopes.ts"));
+    assert!(package.iter().any(|s| s == "scopes.ts"), "{package:?}");
     assert!(
         package.iter().any(|s| s == "file"),
         "the file card says what it is: {package:?}"
@@ -1923,6 +1927,37 @@ fn semantic_wires_are_two_pixels_wide_on_the_screen_at_any_zoom() {
     }
 }
 
+/// TASK-147: with all the code under one folder, Architecture shows the
+/// directories inside it as cards, and a use between them is a wire.
+#[test]
+fn architecture_under_one_top_folder_draws_its_directories_as_cards_with_wires() {
+    use spatialcoding::canvas::semantic::CanvasMode;
+
+    let fx = fixture();
+    std::fs::create_dir_all(fx.path("src/core")).unwrap();
+    std::fs::create_dir_all(fx.path("src/cli")).unwrap();
+    std::fs::write(fx.path("src/core/engine.rs"), "pub fn engine_run() {}\n").unwrap();
+    std::fs::write(fx.path("src/cli/main.rs"), "fn main() {\n    engine_run();\n}\n").unwrap();
+    let mut app = app_with(&fx);
+    app.app_state_mut().left_panel = None;
+    app.open(&fx.path("src/core/engine.rs"));
+    app.open(&fx.path("src/cli/main.rs"));
+    app.settle_edges();
+    assert_eq!(app.app_state().edge_store.all_edges().count(), 1, "main.rs uses engine.rs");
+    spatialcoding::workspace::set_detail_level(app.app_state_mut(), CanvasMode::Architecture, None);
+    app.settle_relations();
+    app.run();
+    let state = app.app_state();
+    let card_of = |rel: &str| state.node_store.folder_nodes.values().find(|f| f.path == fx.path(rel)).unwrap().id;
+    let cards = &state.node_store.view.zoom_collapsed;
+    assert!(cards.contains(&card_of("src/core")) && cards.contains(&card_of("src/cli")), "the directories inside src/ are the cards");
+    assert!(!cards.contains(&card_of("src")), "src/ is no card");
+    let center = state.node_store.get_folder(card_of("src")).unwrap().bounds.center();
+    app.show_at(center, Pos2::new(700.0, 450.0));
+    let (curves, loops) = drawn_wires(&app);
+    assert!(!curves.is_empty() || !loops.is_empty(), "a wire joins cli/ and core/");
+}
+
 /// TASK-146: a use between two constructs of one file is a wire between
 /// their cards at Module and Code, and nothing at Package, where the file is
 /// one card.
@@ -2996,12 +3031,17 @@ fn architecture_shows_nested_directories_and_uniform_file_ghosts() {
     std::fs::write(fx.path("nested/deep/inner/leaf.rs"), body(40)).unwrap();
     std::fs::write(fx.path("nested/deep/long.rs"), body(400)).unwrap();
     std::fs::write(fx.path("nested/top.rs"), body(12)).unwrap();
+    // A second top folder: with one, Architecture would show what is inside
+    // it as the cards (decision-208).
+    std::fs::create_dir_all(fx.path("other")).unwrap();
+    std::fs::write(fx.path("other/side.rs"), body(4)).unwrap();
     let mut app = app_with(&fx);
     app.app_state_mut().left_panel = None;
     for rel in [
         "nested/deep/inner/leaf.rs",
         "nested/deep/long.rs",
         "nested/top.rs",
+        "other/side.rs",
     ] {
         app.open(&fx.path(rel));
     }
@@ -3064,7 +3104,7 @@ fn architecture_shows_nested_directories_and_uniform_file_ghosts() {
     let ghosts: Vec<egui::Rect> = shapes
         .iter()
         .filter_map(|shape| match shape {
-            egui::Shape::Rect(r) if r.fill == file.bg => Some(r.rect),
+            egui::Shape::Rect(r) if r.fill == file.bg && outer.contains_rect(r.rect) => Some(r.rect),
             _ => None,
         })
         .collect();
