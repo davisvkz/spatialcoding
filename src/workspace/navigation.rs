@@ -105,17 +105,7 @@ pub fn focus_dependency_endpoint(state: &mut AppState, id: u64, line: Option<usi
     if line.is_some_and(|line| line >= node.code_lines()) {
         expand_file(state, id);
     }
-    let mut folders = Vec::new();
-    let mut parent = state.node_store.file_folder(id);
-    while let Some(folder) = parent {
-        if state.node_store.get_folder(folder).is_some_and(|node| node.collapsed) {
-            folders.push(folder);
-        }
-        parent = state.node_store.folder_parent(folder);
-    }
-    if !folders.is_empty() {
-        crate::folder_actions::set_many(state, &folders, false);
-    }
+    unfold_folders_around(state, id);
     focus_open_file(state, id, line);
 }
 
@@ -130,6 +120,18 @@ pub fn pan_to_line(state: &mut AppState, id: u64, line: usize) {
     if line >= node.code_lines() {
         expand_file(state, id);
     }
+    unfold_folders_around(state, id);
+    state.lsp.target = Some(LineHighlight { node_id: id, start_line: line, end_line: line });
+    let Some(node) = state.node_store.get_file(id) else { return };
+    let font_size = state.settings.font_size;
+    let rect = node.world_rect(state.settings.node_width, font_size);
+    let shown = line.min(node.visible_lines().saturating_sub(1));
+    let y = node.line_anchor_y(shown, font_size).unwrap_or(rect.center().y);
+    center_on_world_point(state, egui::pos2(rect.center().x, y));
+}
+
+/// Expands the collapsed folders that contain file node `id`, at every depth.
+fn unfold_folders_around(state: &mut AppState, id: u64) {
     let mut folders = Vec::new();
     let mut parent = state.node_store.file_folder(id);
     while let Some(folder) = parent {
@@ -141,13 +143,6 @@ pub fn pan_to_line(state: &mut AppState, id: u64, line: usize) {
     if !folders.is_empty() {
         crate::folder_actions::set_many(state, &folders, false);
     }
-    state.lsp.target = Some(LineHighlight { node_id: id, start_line: line, end_line: line });
-    let Some(node) = state.node_store.get_file(id) else { return };
-    let font_size = state.settings.font_size;
-    let rect = node.world_rect(state.settings.node_width, font_size);
-    let shown = line.min(node.visible_lines().saturating_sub(1));
-    let y = node.line_anchor_y(shown, font_size).unwrap_or(rect.center().y);
-    center_on_world_point(state, egui::pos2(rect.center().x, y));
 }
 
 fn focus_open_file(state: &mut AppState, id: u64, line: Option<usize>) {
