@@ -1,14 +1,16 @@
 //! The desktop app: one [`SpatialCodingApp`] holds the state and draws a
-//! frame of it. This file keeps the struct, its public API, the settings it
-//! persists and the frame loop; the child modules hold the rest by concern:
+//! frame of it. This file keeps the struct, its public API and the frame
+//! loop; the child modules hold the rest by concern:
 //!
 //! - `project`: opening and closing a folder, following disk, Git and GitHub.
+//! - `autosave`: writing the settings and the pins when they change.
 //! - `level`: laying the files out and keeping the view when the level changes.
 //! - `canvas`: the canvas of a frame, its input and what floats over it.
 //! - `picking`: what is under the pointer: symbols, tokens, cards.
 //! - `folders`, `files`, `edges`: painting the folders, the file nodes and the wires.
 //! - `welcome`: the screen shown while no folder is open.
 
+mod autosave;
 mod canvas;
 mod edges;
 mod files;
@@ -43,14 +45,8 @@ pub struct SpatialCodingApp {
     file_tree: Option<TreeNode>,
     highlighter: Highlighter,
     minimap: Minimap,
-    /// Where the panel settings are kept, when persistence is on (binary only).
-    settings_path: Option<PathBuf>,
-    /// The JSON last written to `settings_path`, to skip unchanged writes.
-    saved_settings: String,
-    /// When the settings were last compared with `saved_settings`.
-    settings_checked_at: f64,
-    /// When the pins were last written (they are written about once a second).
-    pins_checked_at: f64,
+    /// Writes the settings and the pins when they change.
+    autosave: autosave::Autosave,
     /// `--layout` was asked: lay out again once the language servers have
     /// answered, since the dependency edges arrive in the background.
     layout_when_indexed: bool,
@@ -94,10 +90,7 @@ impl SpatialCodingApp {
             file_tree: None,
             highlighter: Highlighter::new(),
             minimap: Minimap::default(),
-            settings_path: None,
-            saved_settings: String::new(),
-            settings_checked_at: 0.0,
-            pins_checked_at: 0.0,
+            autosave: autosave::Autosave::default(),
             layout_when_indexed: false,
             watcher: None,
             git_watcher: None,
@@ -176,53 +169,7 @@ impl SpatialCodingApp {
     /// back there whenever they change. Off unless called: tests never touch
     /// the user's settings.
     pub fn enable_settings_persistence(&mut self, path: PathBuf) {
-        if let Some(saved) = crate::settings_store::load(&path) {
-            saved.apply(&mut self.state);
-        }
-        self.saved_settings = crate::settings_store::to_json(
-            &crate::settings_store::PersistedSettings::capture(&self.state),
-        );
-        self.settings_path = Some(path);
-    }
-
-    /// The directory the pins files go in, next to the settings; `None` when
-    /// the settings are not kept.
-    fn layouts_dir(&self) -> Option<PathBuf> {
-        Some(self.settings_path.as_ref()?.parent()?.join("layouts"))
-    }
-
-    /// Writes the pins when they changed, at most about once a second.
-    fn save_pins_if_changed(&mut self, now: f64) {
-        if now - self.pins_checked_at < 1.0 {
-            return;
-        }
-        self.pins_checked_at = now;
-        // What is on the canvas is remembered with the pins.
-        if self.state.settings.restore_session && self.state.pins.root() == self.state.loaded_dir.as_deref() {
-            let session = workspace::capture_session(&self.state);
-            self.state.pins.set_session(session);
-        }
-        self.state.pins.save_if_changed();
-    }
-
-    /// Writes the settings when they changed, at most about once a second.
-    fn save_settings_if_changed(&mut self, now: f64) {
-        let Some(path) = &self.settings_path else {
-            return;
-        };
-        if now - self.settings_checked_at < 1.0 {
-            return;
-        }
-        self.settings_checked_at = now;
-        let json = crate::settings_store::to_json(
-            &crate::settings_store::PersistedSettings::capture(&self.state),
-        );
-        if json != self.saved_settings {
-            if let Err(e) = crate::settings_store::save(path, &json) {
-                tracing::warn!(path = %path.display(), error = %e, "could not save settings");
-            }
-            self.saved_settings = json;
-        }
+        self.autosave.enable(path, &mut self.state);
     }
 
     pub fn file_tree(&self) -> Option<&TreeNode> {
@@ -448,8 +395,7 @@ impl SpatialCodingApp {
         drop(part);
         let _part = crate::probe::scope("save settings and pins");
         let now = ctx.input(|i| i.time);
-        self.save_settings_if_changed(now);
-        self.save_pins_if_changed(now);
+        self.autosave.save_if_changed(&mut self.state, now);
         profiling::finish_frame!();
     }
 }

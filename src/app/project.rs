@@ -30,7 +30,7 @@ impl SpatialCodingApp {
         recents.insert(0, dir.clone());
         recents.truncate(MAX_RECENT_FOLDERS);
         // The positions the user gave in this project come back with it.
-        let layouts = self.layouts_dir();
+        let layouts = self.autosave.layouts_dir();
         self.state.pins = crate::layout::pins::PinStore::for_root(&dir, layouts);
         self.state.pins.set_shape(self.layout_mode.shape());
         self.state.loaded_dir = Some(dir);
