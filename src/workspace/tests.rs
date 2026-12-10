@@ -625,3 +625,92 @@ fn a_new_file_in_the_folder_drops_the_folder_list_only() {
         Kept { git_comparison: true, highlighted: both, folder_list: false, layout_clean: true }
     );
 }
+
+// -- The order of the per-frame poll (TASK-158) ------------------------------
+
+/// Polls until `done` holds, failing after five seconds.
+fn poll_until(state: &mut AppState, what: &str, mut done: impl FnMut(&AppState) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !done(state) {
+        assert!(std::time::Instant::now() < deadline, "{what} never happened");
+        poll_lsp(state);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// Opens `a.rs` in a folder that is not a Git repository and asks for the
+/// comparison, which answers Unavailable from a worker.
+fn comparison_asked(dir: &Path) -> (AppState, u64) {
+    let a = write(dir, "a.rs", "fn a() {}\n");
+    let mut state = state_in(dir);
+    let id = open_file(&mut state, &a);
+    refresh_git_comparison(&mut state);
+    assert!(state.git_comparison.is_loading());
+    (state, id)
+}
+
+#[test]
+fn a_comparison_answer_for_the_texts_it_was_asked_about_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _) = comparison_asked(dir.path());
+    poll_until(&mut state, "the comparison answer", |s| !s.git_comparison.is_loading());
+    assert!(matches!(state.git_comparison.status, crate::git::comparison::ComparisonStatus::Unavailable(_)));
+}
+
+#[test]
+fn a_comparison_answer_for_texts_changed_since_it_was_asked_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, id) = comparison_asked(dir.path());
+    // Changed in memory, without a rebuild that would invalidate the request.
+    state.node_store.replace_content(id, "fn changed() {}\n".into());
+    poll_until(&mut state, "the comparison answer", |s| !s.git_comparison.is_loading());
+    assert_eq!(state.git_comparison.status, crate::git::comparison::ComparisonStatus::Idle);
+    assert_eq!(state.git_comparison.requested_signature, None);
+}
+
+#[test]
+fn a_poll_publishes_the_edges_once_when_the_indexer_and_the_comparison_both_have_news() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _) = comparison_asked(dir.path());
+    // In step with the setting, so that each flip below is news.
+    state.deps.set_hold_until_ready(state.settings.lsp.wait_for_indexing);
+    state.deps.take_changed();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while state.git_comparison.is_loading() {
+        assert!(std::time::Instant::now() < deadline, "the comparison never answered");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        // The indexer has news on every poll: the setting it follows flips.
+        state.settings.lsp.wait_for_indexing = !state.settings.lsp.wait_for_indexing;
+        let before = state.edge_store.revision();
+        poll_lsp(&mut state);
+        // With one file and no links, a publication only clears the store.
+        assert_eq!(state.edge_store.revision() - before, 1, "one publication per poll with news");
+    }
+    let before = state.edge_store.revision();
+    poll_lsp(&mut state);
+    assert_eq!(state.edge_store.revision(), before, "a poll without news publishes nothing");
+}
+
+#[test]
+fn an_open_diff_is_asked_again_in_the_poll_where_the_git_status_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = write(dir.path(), "a.rs", "fn a() {}\n");
+    let mut state = state_in(dir.path());
+    open_file(&mut state, &a);
+    open_diff(&mut state, a);
+    poll_until(&mut state, "the first diff", |s| !s.diff.as_ref().unwrap().loader.is_loading());
+
+    refresh_working_tree_changes(&mut state, 0.0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        assert!(std::time::Instant::now() < deadline, "the Git status never arrived");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let waiting = state.changes.is_loading();
+        poll_lsp(&mut state);
+        if waiting && !state.changes.is_loading() {
+            break;
+        }
+        assert!(!state.diff.as_ref().unwrap().loader.is_loading(), "not asked again before the status arrives");
+    }
+    assert!(state.diff.as_ref().unwrap().loader.is_loading(), "asked again in the poll where it arrived");
+}
