@@ -432,3 +432,56 @@ fn open_all_files_opens_text_files_of_the_loaded_folder() {
 
     assert!(open_all_files(&mut state).is_empty(), "second run opens nothing new");
 }
+
+/// Opens `src/analysis/lsp/client.rs` and `docs/notes.md`, collapses every
+/// folder except `src/analysis`, and returns the state, the deep file's id
+/// and the folder ids by path relative to `dir`.
+fn deep_file_in_collapsed_folders(dir: &Path) -> (AppState, u64, std::collections::HashMap<String, u64>) {
+    let deep = write(dir, "src/analysis/lsp/client.rs", "fn c() {}\n\nfn d() {}\n");
+    let other = write(dir, "docs/notes.md", "# notes\n");
+    let mut state = state_in(dir);
+    let deep_id = open_file(&mut state, &deep);
+    open_file(&mut state, &other);
+    let folders: std::collections::HashMap<String, u64> = state
+        .node_store
+        .folder_nodes
+        .values()
+        .map(|f| (f.path.strip_prefix(dir).unwrap().to_string_lossy().into_owned(), f.id))
+        .collect();
+    let collapse: Vec<u64> = ["src", "src/analysis/lsp", "docs"].iter().map(|p| folders[*p]).collect();
+    crate::folder_actions::set_many(&mut state, &collapse, true);
+    (state, deep_id, folders)
+}
+
+fn collapsed_folders(state: &AppState, folders: &std::collections::HashMap<String, u64>) -> Vec<String> {
+    let mut out: Vec<String> = folders
+        .iter()
+        .filter(|(_, id)| state.node_store.get_folder(**id).is_some_and(|f| f.collapsed))
+        .map(|(path, _)| path.clone())
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn pan_to_line_opens_the_collapsed_folders_around_the_file_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, id, folders) = deep_file_in_collapsed_folders(dir.path());
+    assert_eq!(collapsed_folders(&state, &folders), ["docs", "src", "src/analysis/lsp"]);
+
+    pan_to_line(&mut state, id, 2);
+    assert_eq!(collapsed_folders(&state, &folders), ["docs"]);
+    assert_eq!(state.lsp.target, Some(LineHighlight { node_id: id, start_line: 2, end_line: 2 }));
+}
+
+#[test]
+fn focus_dependency_endpoint_opens_the_collapsed_folders_around_the_file_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, id, folders) = deep_file_in_collapsed_folders(dir.path());
+    assert_eq!(collapsed_folders(&state, &folders), ["docs", "src", "src/analysis/lsp"]);
+
+    focus_dependency_endpoint(&mut state, id, Some(2));
+    assert_eq!(collapsed_folders(&state, &folders), ["docs"]);
+    assert_eq!(state.selection.primary, Some(id));
+    assert_eq!(state.lsp.target, Some(LineHighlight { node_id: id, start_line: 2, end_line: 2 }));
+}
