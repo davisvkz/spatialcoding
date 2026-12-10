@@ -160,8 +160,8 @@ pub struct Role {
 pub fn roles(language: CstLanguage) -> &'static [Role] {
     static TABLES: OnceLock<Vec<Vec<Role>>> = OnceLock::new();
     let tables = TABLES.get_or_init(|| CstLanguage::ALL.iter().map(|language| build_roles(*language)).collect());
-    let at = CstLanguage::ALL.iter().position(|known| *known == language).unwrap_or(0);
-    &tables[at]
+    // ALL is in declaration order (a test in cst.rs checks it).
+    &tables[language as usize]
 }
 
 fn build_roles(language: CstLanguage) -> Vec<Role> {

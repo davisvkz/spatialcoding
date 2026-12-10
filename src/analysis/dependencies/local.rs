@@ -43,7 +43,8 @@ pub(crate) fn config_paths<'a>(
                 }
                 CstLanguage::Go => vec!["go.mod"],
                 CstLanguage::Rust => vec!["Cargo.toml"],
-                _ => return None,
+                // Python and Java imports are not resolved through a config.
+                CstLanguage::Python | CstLanguage::Java => return None,
             };
             let found: Vec<PathBuf> = ancestors(root, p)
                 .flat_map(|dir| names.iter().map(|name| dir.join(name)).collect::<Vec<_>>())
@@ -1202,6 +1203,13 @@ mod ambiguous;
             ],
             "every folder from the file up to the root: go.mod for Go, the compiler and Vite configs for JS and TS"
         );
+    }
+
+    #[test]
+    fn config_paths_name_the_cargo_toml_above_a_rust_file_and_nothing_for_python_or_java() {
+        let paths = config_paths(Path::new("/p"), [Path::new("/p/src/lib.rs"), Path::new("/p/a/b.py"), Path::new("/p/A.java"), Path::new("/p/a.pyi")]);
+        let names: Vec<&str> = paths.iter().map(|p| p.to_str().unwrap()).collect();
+        assert_eq!(names, ["/p/Cargo.toml", "/p/src/Cargo.toml"]);
     }
 
     // ---- why an import gave no link (TASK-92) ----

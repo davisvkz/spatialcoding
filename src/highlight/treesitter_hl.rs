@@ -45,31 +45,10 @@ impl Class {
     }
 }
 
-/// Highlight query texts to try for a language, best first. TypeScript's query
-/// only adds to JavaScript's, so the pair is tried before TypeScript alone.
+/// Highlight query texts to try for a language, best first (see
+/// [`crate::analysis::cst::LanguageSpec::highlights`]).
 fn query_sources(lang: CstLanguage) -> Vec<String> {
-    match lang {
-        CstLanguage::Rust => vec![tree_sitter_rust::HIGHLIGHTS_QUERY.to_owned()],
-        CstLanguage::Python => vec![tree_sitter_python::HIGHLIGHTS_QUERY.to_owned()],
-        CstLanguage::Go => vec![tree_sitter_go::HIGHLIGHTS_QUERY.to_owned()],
-        CstLanguage::Java => vec![tree_sitter_java::HIGHLIGHTS_QUERY.to_owned()],
-        CstLanguage::JavaScript => vec![
-            format!(
-                "{}\n{}",
-                tree_sitter_javascript::HIGHLIGHT_QUERY,
-                tree_sitter_javascript::JSX_HIGHLIGHT_QUERY
-            ),
-            tree_sitter_javascript::HIGHLIGHT_QUERY.to_owned(),
-        ],
-        CstLanguage::TypeScript | CstLanguage::Tsx => vec![
-            format!(
-                "{}\n{}",
-                tree_sitter_javascript::HIGHLIGHT_QUERY,
-                tree_sitter_typescript::HIGHLIGHTS_QUERY
-            ),
-            tree_sitter_typescript::HIGHLIGHTS_QUERY.to_owned(),
-        ],
-    }
+    lang.spec().highlights.iter().map(|parts| parts.join("\n")).collect()
 }
 
 fn compile(lang: CstLanguage) -> Option<Query> {
@@ -226,6 +205,7 @@ mod tests {
             ("a.js", "const a = 1"),
             ("a.py", "def a():\n    pass"),
             ("a.go", "package a\nfunc A() {}"),
+            ("A.java", "class A { int a = 1; }"),
         ];
         for (path, src) in samples {
             let lines = highlight(path, src).unwrap_or_else(|| panic!("{path} not highlighted"));
@@ -233,6 +213,29 @@ mod tests {
                 lines.iter().flatten().any(|(paint, _)| *paint != Paint::Class(Class::Text)),
                 "{path} has no classed span"
             );
+        }
+    }
+
+    /// JavaScript is tried with its JSX query and TypeScript on top of
+    /// JavaScript's, each alone after; the first that compiles is used.
+    #[test]
+    fn each_language_tries_its_queries_best_first() {
+        let js = tree_sitter_javascript::HIGHLIGHT_QUERY;
+        let jsx = tree_sitter_javascript::JSX_HIGHLIGHT_QUERY;
+        let ts = tree_sitter_typescript::HIGHLIGHTS_QUERY;
+        let cases: [(CstLanguage, Vec<String>); 7] = [
+            (CstLanguage::Rust, vec![tree_sitter_rust::HIGHLIGHTS_QUERY.into()]),
+            (CstLanguage::TypeScript, vec![format!("{js}\n{ts}"), ts.into()]),
+            (CstLanguage::Tsx, vec![format!("{js}\n{ts}"), ts.into()]),
+            (CstLanguage::JavaScript, vec![format!("{js}\n{jsx}"), js.into()]),
+            (CstLanguage::Python, vec![tree_sitter_python::HIGHLIGHTS_QUERY.into()]),
+            (CstLanguage::Go, vec![tree_sitter_go::HIGHLIGHTS_QUERY.into()]),
+            (CstLanguage::Java, vec![tree_sitter_java::HIGHLIGHTS_QUERY.into()]),
+        ];
+        for (language, sources) in cases {
+            assert_eq!(query_sources(language), sources, "{}", language.name());
+            // The best query compiles, so it is the one in use.
+            assert!(Query::new(&language.grammar(), &sources[0]).is_ok(), "{}", language.name());
         }
     }
 

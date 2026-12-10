@@ -446,6 +446,20 @@ mod tests {
         assert_eq!(at("a.go", go, "store").span, span(3, 3));
     }
 
+    /// Pinned before TASK-154: Java is read with the Go family, whose blocks
+    /// Java does not have, so a statement grows to the whole class (or the
+    /// file); only the import flag is right.
+    #[test]
+    fn java_statements_are_read_with_the_go_family() {
+        let java = "import a.B;\n\nclass A {\n    int x =\n        B.f();\n    void m() {\n        B.g(\n            1);\n    }\n}\n";
+        let field = at("A.java", java, "B.f");
+        let call = at("A.java", java, "B.g");
+        let import = at("A.java", java, "a.B");
+        assert_eq!((field.span, field.is_import), (span(0, 5), false), "field");
+        assert_eq!((call.span, call.is_import), (span(0, 9), false), "call");
+        assert_eq!((import.span, import.is_import), (span(0, 9), true), "import");
+    }
+
     #[test]
     fn imports_are_flagged_per_language() {
         assert!(at("a.ts", "import { a } from './a';\n", "a }").is_import);

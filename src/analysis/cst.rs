@@ -27,7 +27,82 @@ pub enum CstLanguage {
     Java,
 }
 
+/// What a language's grammar crate gives the app. Each language is one
+/// `const` below, picked by [`CstLanguage::spec`]. What a subsystem does with
+/// a language (its constructs, statements, imports, server) stays in that
+/// subsystem, as an exhaustive `match` on [`CstLanguage`].
+pub struct LanguageSpec {
+    pub name: &'static str,
+    /// File extensions, without the dot. Case-sensitive, like the rest of the
+    /// app; no extension belongs to two languages.
+    pub extensions: &'static [&'static str],
+    grammar: fn() -> tree_sitter::Language,
+    /// Highlight queries to try, best first; each is its parts joined by
+    /// newlines (TypeScript's query only adds to JavaScript's).
+    pub highlights: &'static [&'static [&'static str]],
+}
+
+const RUST: LanguageSpec = LanguageSpec {
+    name: "Rust",
+    extensions: &["rs"],
+    grammar: || tree_sitter_rust::LANGUAGE.into(),
+    highlights: &[&[tree_sitter_rust::HIGHLIGHTS_QUERY]],
+};
+
+/// TypeScript and TSX share their queries.
+const TYPESCRIPT_HIGHLIGHTS: &[&[&str]] = &[
+    &[tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_typescript::HIGHLIGHTS_QUERY],
+    &[tree_sitter_typescript::HIGHLIGHTS_QUERY],
+];
+
+const TYPESCRIPT: LanguageSpec = LanguageSpec {
+    name: "TypeScript",
+    extensions: &["ts", "mts", "cts"],
+    grammar: || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+    highlights: TYPESCRIPT_HIGHLIGHTS,
+};
+
+const TSX: LanguageSpec = LanguageSpec {
+    name: "TSX",
+    extensions: &["tsx"],
+    grammar: || tree_sitter_typescript::LANGUAGE_TSX.into(),
+    highlights: TYPESCRIPT_HIGHLIGHTS,
+};
+
+const JAVASCRIPT: LanguageSpec = LanguageSpec {
+    name: "JavaScript",
+    extensions: &["js", "jsx", "mjs", "cjs"],
+    grammar: || tree_sitter_javascript::LANGUAGE.into(),
+    highlights: &[
+        &[tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_javascript::JSX_HIGHLIGHT_QUERY],
+        &[tree_sitter_javascript::HIGHLIGHT_QUERY],
+    ],
+};
+
+const PYTHON: LanguageSpec = LanguageSpec {
+    name: "Python",
+    extensions: &["py", "pyi"],
+    grammar: || tree_sitter_python::LANGUAGE.into(),
+    highlights: &[&[tree_sitter_python::HIGHLIGHTS_QUERY]],
+};
+
+const GO: LanguageSpec = LanguageSpec {
+    name: "Go",
+    extensions: &["go"],
+    grammar: || tree_sitter_go::LANGUAGE.into(),
+    highlights: &[&[tree_sitter_go::HIGHLIGHTS_QUERY]],
+};
+
+const JAVA: LanguageSpec = LanguageSpec {
+    name: "Java",
+    extensions: &["java"],
+    grammar: || tree_sitter_java::LANGUAGE.into(),
+    highlights: &[&[tree_sitter_java::HIGHLIGHTS_QUERY]],
+};
+
 impl CstLanguage {
+    /// Every language, in declaration order (`language as usize` is its
+    /// index here).
     pub const ALL: [CstLanguage; 7] = [
         CstLanguage::Rust,
         CstLanguage::TypeScript,
@@ -38,44 +113,32 @@ impl CstLanguage {
         CstLanguage::Java,
     ];
 
+    /// The description of this language.
+    pub fn spec(self) -> &'static LanguageSpec {
+        match self {
+            CstLanguage::Rust => &RUST,
+            CstLanguage::TypeScript => &TYPESCRIPT,
+            CstLanguage::Tsx => &TSX,
+            CstLanguage::JavaScript => &JAVASCRIPT,
+            CstLanguage::Python => &PYTHON,
+            CstLanguage::Go => &GO,
+            CstLanguage::Java => &JAVA,
+        }
+    }
+
     /// The grammar for a file, chosen by its extension (case-sensitive, like
     /// the rest of the app).
     pub fn from_path(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?;
-        match ext {
-            "rs" => Some(CstLanguage::Rust),
-            "ts" | "mts" | "cts" => Some(CstLanguage::TypeScript),
-            "tsx" => Some(CstLanguage::Tsx),
-            "js" | "jsx" | "mjs" | "cjs" => Some(CstLanguage::JavaScript),
-            "py" | "pyi" => Some(CstLanguage::Python),
-            "go" => Some(CstLanguage::Go),
-            "java" => Some(CstLanguage::Java),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|language| language.spec().extensions.contains(&ext))
     }
 
     pub fn name(self) -> &'static str {
-        match self {
-            CstLanguage::Rust => "Rust",
-            CstLanguage::TypeScript => "TypeScript",
-            CstLanguage::Tsx => "TSX",
-            CstLanguage::JavaScript => "JavaScript",
-            CstLanguage::Python => "Python",
-            CstLanguage::Go => "Go",
-            CstLanguage::Java => "Java",
-        }
+        self.spec().name
     }
 
     pub(crate) fn grammar(self) -> tree_sitter::Language {
-        match self {
-            CstLanguage::Rust => tree_sitter_rust::LANGUAGE.into(),
-            CstLanguage::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-            CstLanguage::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
-            CstLanguage::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
-            CstLanguage::Python => tree_sitter_python::LANGUAGE.into(),
-            CstLanguage::Go => tree_sitter_go::LANGUAGE.into(),
-            CstLanguage::Java => tree_sitter_java::LANGUAGE.into(),
-        }
+        (self.spec().grammar)()
     }
 
     /// A parser ready for this language. Fails only if the grammar's ABI is
@@ -278,6 +341,62 @@ mod tests {
             assert_eq!(named_kinds(&tree.root), [first], "{path}");
             assert!(!tree.truncated);
         }
+    }
+
+    #[test]
+    fn all_lists_every_language_once_in_declaration_order() {
+        for (at, language) in CstLanguage::ALL.into_iter().enumerate() {
+            assert_eq!(language as usize, at, "{}", language.name());
+        }
+        // A language added to the enum fails to compile here until it is
+        // added below and to ALL.
+        let last = |language: CstLanguage| match language {
+            CstLanguage::Rust
+            | CstLanguage::TypeScript
+            | CstLanguage::Tsx
+            | CstLanguage::JavaScript
+            | CstLanguage::Python
+            | CstLanguage::Go
+            | CstLanguage::Java => CstLanguage::Java,
+        };
+        assert_eq!(CstLanguage::ALL.len(), last(CstLanguage::Rust) as usize + 1);
+        // No extension belongs to two languages.
+        let mut seen = std::collections::HashSet::new();
+        for language in CstLanguage::ALL {
+            for ext in language.spec().extensions {
+                assert!(seen.insert(*ext), "{ext} is in two languages");
+            }
+        }
+    }
+
+    #[test]
+    fn every_extension_names_its_language() {
+        use CstLanguage::*;
+        let cases = [
+            ("rs", Rust, "Rust"),
+            ("ts", TypeScript, "TypeScript"),
+            ("mts", TypeScript, "TypeScript"),
+            ("cts", TypeScript, "TypeScript"),
+            ("tsx", Tsx, "TSX"),
+            ("js", JavaScript, "JavaScript"),
+            ("jsx", JavaScript, "JavaScript"),
+            ("mjs", JavaScript, "JavaScript"),
+            ("cjs", JavaScript, "JavaScript"),
+            ("py", Python, "Python"),
+            ("pyi", Python, "Python"),
+            ("go", Go, "Go"),
+            ("java", Java, "Java"),
+        ];
+        for (ext, language, name) in cases {
+            assert_eq!(CstLanguage::from_path(Path::new(&format!("dir/a.{ext}"))), Some(language), "{ext}");
+            assert_eq!(language.name(), name);
+        }
+        for path in ["a.RS", "a.Ts", "a", ".rs", "a.rs.bak", "a.kt", "a.c"] {
+            assert_eq!(CstLanguage::from_path(Path::new(path)), None, "{path}");
+        }
+        // Java parses with its own grammar.
+        let tree = parse("A.java", "class A {}\n");
+        assert_eq!((tree.root.kind.as_str(), named_kinds(&tree.root)), ("program", vec!["class_declaration"]));
     }
 
     #[test]
