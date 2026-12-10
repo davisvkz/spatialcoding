@@ -23,13 +23,7 @@ pub fn folder_text_files(state: &AppState) -> std::rc::Rc<Vec<PathBuf>> {
     if let Some(cached) = state.folder_files_cache.borrow().as_ref() {
         return cached.clone();
     }
-    let mut paths = Vec::new();
-    if let Some(dir) = state.loaded_dir.as_deref()
-        && let Ok(tree) = load_directory_filtered(dir, dir, state.settings.show_dot_folders, &state.ignore_set())
-    {
-        collect_files(&tree, &mut paths);
-    }
-    let paths = std::rc::Rc::new(paths);
+    let paths = std::rc::Rc::new(folder_files(state, &state.ignore_set()));
     *state.folder_files_cache.borrow_mut() = Some(paths.clone());
     paths
 }
@@ -51,9 +45,15 @@ pub fn workspace_index(state: &AppState) -> std::sync::Arc<crate::analysis::depe
 /// The files of the loaded folder with the ignore list not applied (the Search
 /// panel's `Ignored` filter); read each time, never cached.
 pub fn folder_text_files_unfiltered(state: &AppState) -> Vec<PathBuf> {
+    folder_files(state, &crate::fs::ignore::IgnoreSet::default())
+}
+
+/// The files of the loaded folder that `ignore` lets through, as the file
+/// tree lists them; none when no folder is loaded or it cannot be read.
+fn folder_files(state: &AppState, ignore: &crate::fs::ignore::IgnoreSet) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if let Some(dir) = state.loaded_dir.as_deref()
-        && let Ok(tree) = load_directory_filtered(dir, dir, state.settings.show_dot_folders, &crate::fs::ignore::IgnoreSet::default())
+        && let Ok(tree) = load_directory_filtered(dir, dir, state.settings.show_dot_folders, ignore)
     {
         collect_files(&tree, &mut paths);
     }
