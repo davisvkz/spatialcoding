@@ -294,9 +294,22 @@ impl CstPanelState {
         node_id: u64,
         settings: &CstSettings,
     ) -> &[TintItem] {
+        self.refresh_tint(store, node_id, settings);
+        self.tint(node_id)
+    }
+
+    /// The tint of file `node_id` as of the last [`Self::refresh_tint`]:
+    /// what [`Self::tint_items`] answers, read without asking again.
+    pub fn tint(&self, node_id: u64) -> &[TintItem] {
+        self.tints.get(&node_id).map_or(&[], |c| c.items.as_slice())
+    }
+
+    /// The first half of [`Self::tint_items`]: forgets the tint of a file
+    /// that is gone, and asks the worker for one that is out of date.
+    pub fn refresh_tint(&mut self, store: &NodeStore, node_id: u64, settings: &CstSettings) {
         let Some(node) = store.get_file(node_id) else {
             self.tints.remove(&node_id);
-            return &[];
+            return;
         };
         let source_hash = source_hash(node);
         let mut hasher = DefaultHasher::new();
@@ -315,7 +328,6 @@ impl CstPanelState {
                 self.ask(node, Some((settings_hash, (settings.limit_depth, settings.max_depth))));
             }
         }
-        self.tints.get(&node_id).map_or(&[], |c| c.items.as_slice())
     }
 
     /// The name of the symbol the tinted region `item` of `node` stands for

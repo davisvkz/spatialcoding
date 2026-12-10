@@ -7,7 +7,7 @@ use std::path::Path;
 use egui::{Color32, Pos2, Rect};
 
 use crate::analysis::lsp::graph::Role;
-use crate::app::clamp_or_mid;
+use crate::canvas::code_text::clamp_or_mid;
 use crate::canvas::semantic::CodeRows;
 use crate::ui::symbol_pins::Pin;
 
