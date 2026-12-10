@@ -24,6 +24,7 @@ enum Family {
     Ts,
     Python,
     Go,
+    Java,
 }
 
 impl Family {
@@ -32,8 +33,8 @@ impl Family {
             CstLanguage::Rust => Family::Rust,
             CstLanguage::TypeScript | CstLanguage::Tsx | CstLanguage::JavaScript => Family::Ts,
             CstLanguage::Python => Family::Python,
-            // Java's blocks and statements are named as the C family's are.
-            CstLanguage::Go | CstLanguage::Java => Family::Go,
+            CstLanguage::Go => Family::Go,
+            CstLanguage::Java => Family::Java,
         }
     }
 
@@ -63,6 +64,18 @@ impl Family {
             ),
             Family::Python => matches!(kind, "module" | "block"),
             Family::Go => matches!(kind, "source_file" | "statement_list"),
+            Family::Java => matches!(
+                kind,
+                "program"
+                    | "block"
+                    | "class_body"
+                    | "interface_body"
+                    | "enum_body"
+                    | "enum_body_declarations"
+                    | "annotation_type_body"
+                    | "constructor_body"
+                    | "switch_block_statement_group"
+            ),
         }
     }
 
@@ -83,7 +96,7 @@ impl Family {
                 kind,
                 "import_statement" | "import_from_statement" | "future_import_statement"
             ),
-            Family::Go => kind == "import_declaration",
+            Family::Go | Family::Java => kind == "import_declaration",
         }
     }
 }
@@ -446,18 +459,24 @@ mod tests {
         assert_eq!(at("a.go", go, "store").span, span(3, 3));
     }
 
-    /// Pinned before TASK-154: Java is read with the Go family, whose blocks
-    /// Java does not have, so a statement grows to the whole class (or the
-    /// file); only the import flag is right.
+    /// Java was read with the Go family, whose blocks Java does not have, so
+    /// a statement grew to the whole class or file (TASK-154).
     #[test]
-    fn java_statements_are_read_with_the_go_family() {
+    fn java_statements_end_at_their_own_blocks() {
         let java = "import a.B;\n\nclass A {\n    int x =\n        B.f();\n    void m() {\n        B.g(\n            1);\n    }\n}\n";
         let field = at("A.java", java, "B.f");
         let call = at("A.java", java, "B.g");
         let import = at("A.java", java, "a.B");
-        assert_eq!((field.span, field.is_import), (span(0, 5), false), "field");
-        assert_eq!((call.span, call.is_import), (span(0, 9), false), "call");
-        assert_eq!((import.span, import.is_import), (span(0, 9), true), "import");
+        assert_eq!((field.span, field.is_import), (span(3, 4), false), "field");
+        assert_eq!((call.span, call.is_import), (span(6, 7), false), "call");
+        assert_eq!((import.span, import.is_import), (span(0, 0), true), "import");
+        // A header stops before its body.
+        let header = "class C\n    extends B {\n    void m(\n        B b) {\n        b.run();\n    }\n}\n";
+        assert_eq!(at("C.java", header, "B {").span, span(0, 1), "class header");
+        assert_eq!(at("C.java", header, "B b").span, span(2, 3), "method header");
+        assert_eq!(at("C.java", header, "run").span, span(4, 4), "statement");
+        let switch = "class S {\n    int f(int k) {\n        switch (k) {\n            case 1:\n                return B.one();\n        }\n        return 0;\n    }\n}\n";
+        assert_eq!(at("S.java", switch, "B.one").span, span(4, 4), "switch case");
     }
 
     #[test]
