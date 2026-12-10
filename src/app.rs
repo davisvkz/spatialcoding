@@ -72,10 +72,10 @@ pub struct SpatialCodingApp {
     /// The cards that changed in the comparison of the Changes panel, by
     /// file node and first line; read once a frame.
     changed_cards: HashMap<u64, HashMap<usize, crate::git::structural::ChangeState>>,
-    /// The socket MCP agents reach this app through (binary only).
     /// Logs the frames over the slow-frame threshold and a summary of the
     /// frame times; only when `FrameWatch::enabled` (the binary).
     frames: crate::telemetry::FrameWatch,
+    /// The socket MCP agents reach this app through (binary only).
     #[cfg(unix)]
     bridge: Option<crate::server::bridge::Bridge>,
 }
