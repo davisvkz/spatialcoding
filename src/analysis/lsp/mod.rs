@@ -186,6 +186,110 @@ pub enum ServerId {
     Go,
 }
 
+/// Everything the app knows about one language server. Each server is one
+/// `const` below, picked by [`ServerId::spec`]; how it is installed is its
+/// [`install::Install`] kind.
+pub struct ServerSpec {
+    /// Shown in the UI and in messages.
+    pub name: &'static str,
+    /// The language's key in `.codecanvas/settings.json` `languageServers`
+    /// and the folder the managed copy is installed into.
+    pub key: &'static str,
+    /// Environment variable that overrides the server command, e.g.
+    /// `SPATIALCODING_LSP_RUST="rust-analyzer"`.
+    pub env_var: &'static str,
+    /// Default commands, in order of preference.
+    pub candidates: &'static [&'static [&'static str]],
+    /// What to tell this server for a workspace root.
+    pub settings: fn(&Path) -> ServerSettings,
+    pub install: install::Install,
+}
+
+const RUST: ServerSpec = ServerSpec {
+    name: "Rust",
+    key: "rust",
+    env_var: "SPATIALCODING_LSP_RUST",
+    candidates: &[&["rust-analyzer"]],
+    settings: rust_settings,
+    install: install::Install::RustAnalyzerRelease,
+};
+
+const TYPESCRIPT: ServerSpec = ServerSpec {
+    name: "TypeScript",
+    key: "typescript",
+    env_var: "SPATIALCODING_LSP_TYPESCRIPT",
+    candidates: &[&["typescript-language-server", "--stdio"]],
+    settings: typescript_settings,
+    install: install::Install::Npm {
+        packages: &[
+            ("typescript-language-server", install::TSLS_VERSION),
+            ("typescript", install::TYPESCRIPT_VERSION),
+        ],
+        entry: "typescript-language-server/lib/cli.mjs",
+        min_node: install::TSLS_MIN_NODE,
+    },
+};
+
+const PYTHON: ServerSpec = ServerSpec {
+    name: "Python",
+    key: "python",
+    env_var: "SPATIALCODING_LSP_PYTHON",
+    candidates: &[
+        &["pyright-langserver", "--stdio"],
+        &["basedpyright-langserver", "--stdio"],
+        &["pylsp"],
+    ],
+    settings: python_settings,
+    install: install::Install::Npm {
+        packages: &[("pyright", "latest")],
+        entry: "pyright/langserver.index.js",
+        min_node: install::PYRIGHT_MIN_NODE,
+    },
+};
+
+const GO: ServerSpec = ServerSpec {
+    name: "Go",
+    key: "go",
+    env_var: "SPATIALCODING_LSP_GO",
+    candidates: &[&["gopls"]],
+    settings: no_settings,
+    install: install::Install::GoInstall { module: "golang.org/x/tools/gopls@latest", binary: "gopls" },
+};
+
+fn rust_settings(root: &Path) -> ServerSettings {
+    let projects = rust_linked_projects(root);
+    ServerSettings {
+        initialization_options: (!projects.is_empty()).then(|| serde_json::json!({"linkedProjects": projects})),
+        configuration: serde_json::Value::Null,
+    }
+}
+
+// Check the files that are open, not the whole workspace: the canvas shows a
+// few files of a big repository. Other Python servers ignore these sections.
+fn python_settings(_root: &Path) -> ServerSettings {
+    ServerSettings {
+        initialization_options: None,
+        configuration: serde_json::json!({
+            "python": {"analysis": {"diagnosticMode": "openFilesOnly"}},
+            "basedpyright": {"analysis": {"diagnosticMode": "openFilesOnly"}},
+        }),
+    }
+}
+
+// tsserver runs out of V8 heap (Node's default, ~4 GB) answering references
+// across a ~2,000-file repository with every file open, and aborts (TASK-145,
+// decision-206).
+fn typescript_settings(_root: &Path) -> ServerSettings {
+    ServerSettings {
+        initialization_options: Some(serde_json::json!({"maxTsServerMemory": TSSERVER_MEMORY_MB})),
+        configuration: serde_json::Value::Null,
+    }
+}
+
+fn no_settings(_root: &Path) -> ServerSettings {
+    ServerSettings::default()
+}
+
 impl ServerId {
     pub const ALL: [ServerId; 4] = [
         ServerId::Rust,
@@ -194,70 +298,34 @@ impl ServerId {
         ServerId::Go,
     ];
 
-    pub fn name(self) -> &'static str {
+    /// The description of this server.
+    pub fn spec(self) -> &'static ServerSpec {
         match self {
-            ServerId::Rust => "Rust",
-            ServerId::TypeScript => "TypeScript",
-            ServerId::Python => "Python",
-            ServerId::Go => "Go",
+            ServerId::Rust => &RUST,
+            ServerId::TypeScript => &TYPESCRIPT,
+            ServerId::Python => &PYTHON,
+            ServerId::Go => &GO,
         }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.spec().name
     }
 
     /// What to tell this server for the workspace `root`.
     pub fn settings(self, root: &Path) -> ServerSettings {
-        use serde_json::json;
-        match self {
-            ServerId::Rust => {
-                let projects = rust_linked_projects(root);
-                ServerSettings {
-                    initialization_options: (!projects.is_empty()).then(|| json!({"linkedProjects": projects})),
-                    configuration: serde_json::Value::Null,
-                }
-            }
-            // Check the files that are open, not the whole workspace: the canvas
-            // shows a few files of a big repository. Other Python servers ignore
-            // these sections.
-            ServerId::Python => ServerSettings {
-                initialization_options: None,
-                configuration: json!({
-                    "python": {"analysis": {"diagnosticMode": "openFilesOnly"}},
-                    "basedpyright": {"analysis": {"diagnosticMode": "openFilesOnly"}},
-                }),
-            },
-            // tsserver runs out of V8 heap (Node's default, ~4 GB) answering
-            // references across a ~2,000-file repository with every file
-            // open, and aborts (TASK-145, decision-206).
-            ServerId::TypeScript => ServerSettings {
-                initialization_options: Some(json!({"maxTsServerMemory": TSSERVER_MEMORY_MB})),
-                configuration: serde_json::Value::Null,
-            },
-            ServerId::Go => ServerSettings::default(),
-        }
+        (self.spec().settings)(root)
     }
 
     /// Environment variable that overrides the server command, e.g.
     /// `SPATIALCODING_LSP_RUST="rust-analyzer"`.
     pub fn env_var(self) -> &'static str {
-        match self {
-            ServerId::Rust => "SPATIALCODING_LSP_RUST",
-            ServerId::TypeScript => "SPATIALCODING_LSP_TYPESCRIPT",
-            ServerId::Python => "SPATIALCODING_LSP_PYTHON",
-            ServerId::Go => "SPATIALCODING_LSP_GO",
-        }
+        self.spec().env_var
     }
 
     /// Default commands, in order of preference.
     pub fn candidates(self) -> &'static [&'static [&'static str]] {
-        match self {
-            ServerId::Rust => &[&["rust-analyzer"]],
-            ServerId::TypeScript => &[&["typescript-language-server", "--stdio"]],
-            ServerId::Python => &[
-                &["pyright-langserver", "--stdio"],
-                &["basedpyright-langserver", "--stdio"],
-                &["pylsp"],
-            ],
-            ServerId::Go => &[&["gopls"]],
-        }
+        self.spec().candidates
     }
 
     /// The command to start this server: the env override, else the first
@@ -406,6 +474,37 @@ mod tests {
         ];
         for (path, expected) in cases {
             assert_eq!(server_for(Path::new(path)), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn every_server_keeps_its_name_key_env_var_and_commands() {
+        /// Server, name, key, env var, default commands.
+        type Case = (ServerId, &'static str, &'static str, &'static str, &'static [&'static [&'static str]]);
+        let cases: [Case; 4] = [
+            (ServerId::Rust, "Rust", "rust", "SPATIALCODING_LSP_RUST", &[&["rust-analyzer"]]),
+            (
+                ServerId::TypeScript,
+                "TypeScript",
+                "typescript",
+                "SPATIALCODING_LSP_TYPESCRIPT",
+                &[&["typescript-language-server", "--stdio"]],
+            ),
+            (
+                ServerId::Python,
+                "Python",
+                "python",
+                "SPATIALCODING_LSP_PYTHON",
+                &[&["pyright-langserver", "--stdio"], &["basedpyright-langserver", "--stdio"], &["pylsp"]],
+            ),
+            (ServerId::Go, "Go", "go", "SPATIALCODING_LSP_GO", &[&["gopls"]]),
+        ];
+        assert_eq!(ServerId::ALL, cases.map(|c| c.0));
+        for (server, name, key, env_var, candidates) in cases {
+            assert_eq!(server.name(), name);
+            assert_eq!(project_config::language_key(server), key, "{name}");
+            assert_eq!(server.env_var(), env_var, "{name}");
+            assert_eq!(server.candidates(), candidates, "{name}");
         }
     }
 

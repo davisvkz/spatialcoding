@@ -26,12 +26,7 @@ use super::ServerId;
 
 /// The key of a language in `languageServers`.
 pub fn language_key(server: ServerId) -> &'static str {
-    match server {
-        ServerId::Rust => "rust",
-        ServerId::TypeScript => "typescript",
-        ServerId::Python => "python",
-        ServerId::Go => "go",
-    }
+    server.spec().key
 }
 
 /// The largest `.codecanvas/settings.json` that is read.

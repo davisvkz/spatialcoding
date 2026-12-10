@@ -24,11 +24,11 @@ use super::ServerId;
 
 /// Newest `typescript-language-server` and `typescript` known to work
 /// together (typescript 7 is the native port and has no `tsserver.js`).
-const TSLS_VERSION: &str = "6.1.0";
-const TYPESCRIPT_VERSION: &str = "6.0.3";
+pub(super) const TSLS_VERSION: &str = "6.1.0";
+pub(super) const TYPESCRIPT_VERSION: &str = "6.0.3";
 /// Oldest Node.js each npm-based server runs on.
-const TSLS_MIN_NODE: (u32, u32, u32) = (22, 22, 2);
-const PYRIGHT_MIN_NODE: (u32, u32, u32) = (14, 0, 0);
+pub(super) const TSLS_MIN_NODE: (u32, u32, u32) = (22, 22, 2);
+pub(super) const PYRIGHT_MIN_NODE: (u32, u32, u32) = (14, 0, 0);
 
 const RA_RELEASE_API: &str = "https://api.github.com/repos/rust-lang/rust-analyzer/releases/latest";
 const RA_LATEST_DOWNLOAD: &str = "https://github.com/rust-lang/rust-analyzer/releases/latest/download";
@@ -59,30 +59,36 @@ fn install_dir_from(env: impl Fn(&str) -> Option<PathBuf>) -> PathBuf {
     data.join("spatialcoding").join("lsp")
 }
 
-fn slug(server: ServerId) -> &'static str {
-    match server {
-        ServerId::Rust => "rust",
-        ServerId::TypeScript => "typescript",
-        ServerId::Python => "python",
-        ServerId::Go => "go",
-    }
+/// How a server is installed into its folder (see [`super::ServerSpec`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Install {
+    /// rust-analyzer's latest GitHub release: one gzipped binary per platform.
+    RustAnalyzerRelease,
+    /// npm packages, installed in order into `node_modules`; the first one's
+    /// version is the one recorded. The server starts as
+    /// `node node_modules/<entry> --stdio`.
+    Npm {
+        packages: &'static [(&'static str, &'static str)],
+        entry: &'static str,
+        min_node: (u32, u32, u32),
+    },
+    /// `go install <module>` with `GOBIN` set to the folder, which leaves
+    /// `binary` there.
+    GoInstall { module: &'static str, binary: &'static str },
 }
 
 /// The command that starts the copy of `server` installed in `dir`, if any.
 pub fn managed_command(server: ServerId, dir: &Path) -> Option<Vec<String>> {
-    let root = dir.join(slug(server));
-    let node = |entry: PathBuf| {
-        entry.is_file().then(|| {
-            vec!["node".to_string(), entry.to_string_lossy().into_owned(), "--stdio".to_string()]
-        })
-    };
-    match server {
-        ServerId::Rust => single_binary(root.join(binary_name("rust-analyzer"))),
-        ServerId::Go => single_binary(root.join(binary_name("gopls"))),
-        ServerId::TypeScript => {
-            node(root.join("node_modules/typescript-language-server/lib/cli.mjs"))
+    let root = dir.join(server.spec().key);
+    match server.spec().install {
+        Install::RustAnalyzerRelease => single_binary(root.join(binary_name("rust-analyzer"))),
+        Install::GoInstall { binary, .. } => single_binary(root.join(binary_name(binary))),
+        Install::Npm { entry, .. } => {
+            let entry = root.join("node_modules").join(entry);
+            entry.is_file().then(|| {
+                vec!["node".to_string(), entry.to_string_lossy().into_owned(), "--stdio".to_string()]
+            })
         }
-        ServerId::Python => node(root.join("node_modules/pyright/langserver.index.js")),
     }
 }
 
@@ -168,14 +174,13 @@ pub fn blocker(server: ServerId, platform: &Platform) -> Option<String> {
         )),
         Some(_) => None,
     };
-    match server {
-        ServerId::Rust => rust_asset_name(&platform.os, &platform.arch, platform.musl)
+    match server.spec().install {
+        Install::RustAnalyzerRelease => rust_asset_name(&platform.os, &platform.arch, platform.musl)
             .is_none()
             .then(|| format!("No prebuilt rust-analyzer for {}-{}.", platform.os, platform.arch)),
-        ServerId::TypeScript => needs_node(TSLS_MIN_NODE),
-        ServerId::Python => needs_node(PYRIGHT_MIN_NODE),
-        ServerId::Go => (!platform.has_go)
-            .then(|| "Needs the go toolchain on PATH (gopls is built with `go install`).".into()),
+        Install::Npm { min_node, .. } => needs_node(min_node),
+        Install::GoInstall { binary, .. } => (!platform.has_go)
+            .then(|| format!("Needs the go toolchain on PATH ({binary} is built with `go install`).")),
     }
 }
 
@@ -452,10 +457,20 @@ fn install_npm(job: &Job, tmp: &Path, name: &str, version: &str) -> Result<Strin
     Ok(meta["version"].as_str().unwrap_or(version).to_string())
 }
 
-fn install_go(job: &Job, tmp: &Path) -> Result<String, String> {
+/// Installs `packages` in order; the version of the first one is returned.
+fn install_npm_packages(job: &Job, tmp: &Path, packages: &[(&str, &str)]) -> Result<String, String> {
+    let mut first = None;
+    for (name, version) in packages {
+        let installed = install_npm(job, tmp, name, version)?;
+        first.get_or_insert(installed);
+    }
+    first.ok_or_else(|| "No npm package to install.".to_string())
+}
+
+fn install_go(job: &Job, tmp: &Path, module: &str, binary: &str) -> Result<String, String> {
     (job.report)(InstallState::Building);
     let output = std::process::Command::new("go")
-        .args(["install", "golang.org/x/tools/gopls@latest"])
+        .args(["install", module])
         .env("GOBIN", tmp)
         .current_dir(tmp)
         .output()
@@ -464,7 +479,7 @@ fn install_go(job: &Job, tmp: &Path) -> Result<String, String> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let tail: Vec<&str> = stderr.lines().rev().take(4).collect();
         let tail: Vec<&str> = tail.into_iter().rev().collect();
-        return Err(format!("`go install gopls` failed: {}", tail.join(" ")));
+        return Err(format!("`go install {binary}` failed: {}", tail.join(" ")));
     }
     Ok("latest".into())
 }
@@ -483,21 +498,20 @@ fn run_install(
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let dir = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
-    let tmp = dir.join(format!(".tmp-{}", slug(server)));
+    let key = server.spec().key;
+    let tmp = dir.join(format!(".tmp-{key}"));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
 
     let job = Job { downloader, platform, report };
-    let built = match server {
-        ServerId::Rust => install_rust(&job, &tmp),
-        ServerId::TypeScript => install_npm(&job, &tmp, "typescript-language-server", TSLS_VERSION)
-            .and_then(|version| install_npm(&job, &tmp, "typescript", TYPESCRIPT_VERSION).map(|_| version)),
-        ServerId::Python => install_npm(&job, &tmp, "pyright", "latest"),
-        ServerId::Go => install_go(&job, &tmp),
+    let built = match server.spec().install {
+        Install::RustAnalyzerRelease => install_rust(&job, &tmp),
+        Install::Npm { packages, .. } => install_npm_packages(&job, &tmp, packages),
+        Install::GoInstall { module, binary } => install_go(&job, &tmp, module, binary),
     };
     let committed = built.and_then(|version| {
         let meta = serde_json::json!({
-            "server": slug(server),
+            "server": key,
             "version": version,
             "installed_at": std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -506,7 +520,7 @@ fn run_install(
         });
         std::fs::write(tmp.join("install.json"), meta.to_string())
             .map_err(|e| format!("install.json: {e}"))?;
-        let dest = dir.join(slug(server));
+        let dest = dir.join(key);
         let _ = std::fs::remove_dir_all(&dest);
         std::fs::rename(&tmp, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
         if managed_command(server, &dir).is_none() {
@@ -619,7 +633,7 @@ impl Installer {
         let (states, finished) = (self.states.clone(), self.finished.clone());
         set_state(&states, server, Some(InstallState::Downloading { received: 0, total: None }));
         let spawned = std::thread::Builder::new()
-            .name(format!("lsp-install-{}", slug(server)))
+            .name(format!("lsp-install-{}", server.spec().key))
             .spawn({
                 let (states, finished) = (states.clone(), finished.clone());
                 move || {
@@ -671,7 +685,7 @@ impl Installer {
     /// Deletes the managed copy of `server` (never touches `PATH`).
     pub fn remove(&mut self, server: ServerId) -> Result<(), String> {
         set_state(&self.states, server, None);
-        let target = self.dir.join(slug(server));
+        let target = self.dir.join(server.spec().key);
         if !target.exists() {
             return Ok(());
         }
@@ -765,6 +779,33 @@ mod tests {
     }
 
     fn quiet(_: InstallState) {}
+
+    #[test]
+    fn managed_commands_point_at_each_servers_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        for server in ServerId::ALL {
+            assert_eq!(managed_command(server, dir.path()), None, "{}", server.name());
+        }
+        let entries = [
+            (ServerId::Rust, binary_name("rust/rust-analyzer")),
+            (ServerId::Go, binary_name("go/gopls")),
+            (ServerId::TypeScript, "typescript/node_modules/typescript-language-server/lib/cli.mjs".to_string()),
+            (ServerId::Python, "python/node_modules/pyright/langserver.index.js".to_string()),
+        ];
+        for (_, entry) in &entries {
+            let path = dir.path().join(entry);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+        }
+        let at = |entry: &str| dir.path().join(entry).to_string_lossy().into_owned();
+        for (server, entry) in &entries {
+            let expected = match server {
+                ServerId::Rust | ServerId::Go => vec![at(entry)],
+                ServerId::TypeScript | ServerId::Python => vec!["node".into(), at(entry), "--stdio".into()],
+            };
+            assert_eq!(managed_command(*server, dir.path()), Some(expected), "{}", server.name());
+        }
+    }
 
     #[test]
     fn install_dir_prefers_the_override_then_xdg_then_home() {
