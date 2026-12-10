@@ -3,8 +3,9 @@
 //! Folders are laid out as nested, non-overlapping clusters. Inside every
 //! folder (and at the top level) its items, files and nested folders, are
 //! placed in columns by dependency rank: an item that uses another sits to
-//! its left. Cycles are broken by dropping DFS back edges, so every member
-//! of a cycle still gets its own column.
+//! its left. Cycles are broken at their lightest uses, counted in
+//! references (decision-209), so every member of a cycle still gets its own
+//! column and as few wires as possible run right to left.
 //!
 //! Items that only use each other, or nothing at all, are islands: they are
 //! ranked on their own and sit in columns after the ones that connect to the
@@ -14,7 +15,7 @@
 //!
 //! Rank Breaking splits the tallest column of a folder in two, where no edge
 //! crosses the cut, until the folder is no taller than the level times the
-//! columns' width; H Align places narrower items inside their column, and V
+//! columns' width and no more than twice as tall as it is wide; H Align places narrower items inside their column, and V
 //! Align places each column (Fill spreads its items over the tallest
 //! column's height).
 
@@ -35,7 +36,14 @@ const VERTICAL_GAP_RATIO: f32 = 0.5;
 /// folders roughly square, stacking sibling folders instead of chaining them.
 const MAX_GROUP_ASPECT: f32 = 1.6;
 
-/// How many times Rank Breaking cuts a folder's columns at most.
+/// A group taller than this many times its width is "too tall": Rank
+/// Breaking keeps cutting its tallest column while it is (decision-209).
+/// The level's own test compares a column with the widest item, so one wide
+/// file (a file drawn as its cards is often thousands of pixels wide) let a
+/// column of every other file run many times taller than the map was wide.
+const MAX_GROUP_TALL: f32 = 2.0;
+
+/// How many times Rank Breaking cuts a folder's columns at most for its level.
 const MAX_RANK_BREAKS: usize = 10;
 
 /// Gap between a collapsed folder's card and the revealed files under it.
@@ -109,6 +117,9 @@ struct Context<'a> {
     revealed: &'a HashMap<u64, Vec<u64>>,
     connectivity: &'a Connectivity,
     order: &'a Order,
+    /// How many edges each item edge stands for, in every group: what a
+    /// cycle costs to break there (decision-209).
+    weights: &'a HashMap<(Item, Item), u32>,
 }
 
 /// What the edges say about the items of one folder tree.
@@ -225,6 +236,7 @@ fn lay_out(nodes: &mut NodeStore, edges: &EdgeStore, settings: &LayoutSettings) 
     // Each file edge becomes one item edge in the group where the two
     // files' chains part: the deepest group holding both.
     let mut group_edges: HashMap<Group, HashSet<(Item, Item)>> = HashMap::new();
+    let mut weights: HashMap<(Item, Item), u32> = HashMap::new();
     let mut chains: HashMap<u64, Vec<Item>> = HashMap::new();
     let mut connectivity = Connectivity::default();
     let mut counted: HashSet<(u64, u64)> = HashSet::new();
@@ -242,6 +254,7 @@ fn lay_out(nodes: &mut NodeStore, edges: &EdgeStore, settings: &LayoutSettings) 
         let (Some(&a), Some(&b)) = (cs.get(k), ct.get(k)) else { continue };
         let group = if k == 0 { None } else { Some(cs[k - 1].id()) };
         group_edges.entry(group).or_default().insert((a, b));
+        *weights.entry((a, b)).or_default() += 1;
         // Degrees: every item from the one where the chains part down to the
         // file has this edge once. Below the meeting group the other end is
         // outside the item's own group, which leaves it open.
@@ -286,7 +299,7 @@ fn lay_out(nodes: &mut NodeStore, edges: &EdgeStore, settings: &LayoutSettings) 
     for group in groups {
         let items = &children[&group];
         let item_edges = group_edges.get(&group).unwrap_or(&empty);
-        layout_group(group, items, item_edges, Context { nodes, settings, revealed: &revealed, connectivity: &connectivity, order: &order }, &mut placement);
+        layout_group(group, items, item_edges, Context { nodes, settings, revealed: &revealed, connectivity: &connectivity, order: &order, weights: &weights }, &mut placement);
     }
 
     // Top-down: absolute positions.
@@ -335,7 +348,7 @@ fn layout_group(
     cx: Context<'_>,
     placement: &mut Placement,
 ) {
-    let Context { nodes, settings, revealed, connectivity, order } = cx;
+    let Context { nodes, settings, revealed, connectivity, order, weights } = cx;
     if items.is_empty() {
         placement.sizes.insert(group, Vec2::ZERO);
         return;
@@ -380,7 +393,7 @@ fn layout_group(
     let islands = islands(items, item_edges, &connectivity.open);
     let arrange = |stack_folders: bool, max_columns: usize| -> Vec<Vec<Item>> {
         let edges = item_edges;
-        let ranks = rank_items(items, edges, stack_folders, order);
+        let ranks = rank_items(items, edges, weights, stack_folders, order);
         let last = max_columns - 1;
         // Islands come after the columns of what connects to the project.
         let first_island = items
@@ -404,7 +417,7 @@ fn layout_group(
         if settings.barycenter {
             order_by_barycenter(&mut columns, edges);
         }
-        break_ranks(columns, &item_size, v_gap, settings.rank_breaking, edges)
+        break_ranks(columns, &item_size, v_gap, settings, edges)
     };
     let mut columns = arrange(false, usize::MAX);
 
@@ -527,24 +540,28 @@ fn column_height(sizes: &[Vec2], v_gap: f32) -> f32 {
 
 /// Rank Breaking. While the tallest column of a group is more than `level`
 /// times as tall as all the columns are wide together (at most
-/// [`MAX_RANK_BREAKS`] times), the tallest column that has a legal cut is cut
-/// in two, near the middle of its height, and the second half becomes the
-/// column next to it. A cut is legal when no edge between two items of the
-/// column crosses it. `0` (Off) keeps one column per rank.
+/// [`MAX_RANK_BREAKS`] times), or the group is more than [`MAX_GROUP_TALL`]
+/// times as tall as it is wide with its gaps, the tallest column that has a
+/// legal cut is cut in two, near the middle of its height, and the second
+/// half becomes the column next to it. A cut is legal when no edge between
+/// two items of the column crosses it. `0` (Off) keeps one column per rank.
 fn break_ranks(
     mut columns: Vec<Vec<Item>>,
     size: &HashMap<Item, Vec2>,
     v_gap: f32,
-    level: u32,
+    settings: &LayoutSettings,
     item_edges: &HashSet<(Item, Item)>,
 ) -> Vec<Vec<Item>> {
+    let level = settings.rank_breaking;
     if level == 0 {
         return columns;
     }
+    // Each cut makes one more column: never more than one per item.
+    let items: usize = columns.iter().map(Vec::len).sum();
     let heights = |columns: &[Vec<Item>]| -> Vec<f32> {
         columns.iter().map(|c| column_height(&c.iter().map(|it| size[it]).collect::<Vec<_>>(), v_gap)).collect()
     };
-    for _ in 0..MAX_RANK_BREAKS {
+    for breaks in 0..items {
         let used = columns.iter().filter(|c| !c.is_empty()).count();
         let width = columns
             .iter()
@@ -554,7 +571,10 @@ fn break_ranks(
             .max(1.0);
         let column_heights = heights(&columns);
         let tallest = column_heights.iter().copied().fold(0.0, f32::max);
-        if tallest <= level as f32 * used as f32 * width {
+        let by_level = breaks < MAX_RANK_BREAKS && tallest > level as f32 * used as f32 * width;
+        let extent = columns_extent(&columns, size, settings, v_gap);
+        let by_shape = extent.y > MAX_GROUP_TALL * extent.x;
+        if !by_level && !by_shape {
             break;
         }
         let mut by_height: Vec<usize> = (0..columns.len()).filter(|&c| columns[c].len() >= 2).collect();
@@ -640,48 +660,22 @@ fn islands(items: &[Item], item_edges: &HashSet<(Item, Item)>, open: &HashSet<It
 /// source's column instead of the next one, and an edge from a folder to a
 /// file does not rank the file at all, so what a folder merely uses stays
 /// beside the files that use the folders (v2's compact look).
-fn rank_items(items: &[Item], item_edges: &HashSet<(Item, Item)>, stack_folders: bool, order: &Order) -> HashMap<Item, usize> {
-    let mut ordered: Vec<Item> = items.to_vec();
-    ordered.sort_by_key(|&item| order.of(item));
-    let mut out: HashMap<Item, Vec<Item>> = HashMap::new();
-    for &(a, b) in item_edges {
-        out.entry(a).or_default().push(b);
-    }
-    for targets in out.values_mut() {
-        targets.sort_by_key(|&item| order.of(item));
-        targets.dedup();
-    }
-
-    // Iterative DFS: 0 = unseen, 1 = on stack, 2 = done.
-    let mut state: HashMap<Item, u8> = HashMap::new();
-    let mut dag: Vec<(Item, Item)> = Vec::new();
-    let mut finish: Vec<Item> = Vec::new();
-    for &start in &ordered {
-        if state.get(&start).copied().unwrap_or(0) != 0 {
-            continue;
-        }
-        state.insert(start, 1);
-        let mut stack: Vec<(Item, usize)> = vec![(start, 0)];
-        while let Some(&mut (node, ref mut next)) = stack.last_mut() {
-            let targets = out.get(&node).map(Vec::as_slice).unwrap_or(&[]);
-            if let Some(&t) = targets.get(*next) {
-                *next += 1;
-                match state.get(&t).copied().unwrap_or(0) {
-                    0 => {
-                        dag.push((node, t));
-                        state.insert(t, 1);
-                        stack.push((t, 0));
-                    }
-                    1 => {} // back edge: dropped to break the cycle
-                    _ => dag.push((node, t)),
-                }
-            } else {
-                state.insert(node, 2);
-                finish.push(node);
-                stack.pop();
-            }
-        }
-    }
+fn rank_items(
+    items: &[Item],
+    item_edges: &HashSet<(Item, Item)>,
+    weights: &HashMap<(Item, Item), u32>,
+    stack_folders: bool,
+    order: &Order,
+) -> HashMap<Item, usize> {
+    let finish = break_cycles(items, item_edges, weights, order);
+    // The edges that go forward in that order are the DAG; the others close
+    // a cycle and are dropped.
+    let place: HashMap<Item, usize> = finish.iter().rev().enumerate().map(|(at, &item)| (item, at)).collect();
+    let dag: Vec<(Item, Item)> = item_edges
+        .iter()
+        .copied()
+        .filter(|(a, b)| a != b && matches!((place.get(a), place.get(b)), (Some(p), Some(q)) if p < q))
+        .collect();
 
     // Reverse finish order is a topological order of the remaining DAG.
     let mut preds: HashMap<Item, Vec<Item>> = HashMap::new();
@@ -704,6 +698,60 @@ fn rank_items(items: &[Item], item_edges: &HashSet<(Item, Item)>, stack_folders:
         rank.insert(item, r);
     }
     rank
+}
+
+/// The items in an order in which as few edges as possible, counted by
+/// `weights`, go back (decision-209), returned last first as a DFS finish
+/// order is. The greedy order of Eades, Lin and Smyth: an item that uses
+/// nothing left goes to the end, one that nothing left uses to the start,
+/// and otherwise the one whose uses outweigh its users most goes next. Ties
+/// go to the item first by path, so the same files always give the same
+/// order. Without a cycle every edge goes forward, as with any topological
+/// order; in a cycle the lightest uses are the ones that go back.
+fn break_cycles(items: &[Item], item_edges: &HashSet<(Item, Item)>, weights: &HashMap<(Item, Item), u32>, order: &Order) -> Vec<Item> {
+    let mut left: Vec<Item> = items.to_vec();
+    left.sort_by_key(|&item| order.of(item));
+    let weight = |edge: &(Item, Item)| weights.get(edge).copied().unwrap_or(1) as i64;
+    let mut out: HashMap<Item, Vec<(Item, i64)>> = HashMap::new();
+    let mut inc: HashMap<Item, Vec<(Item, i64)>> = HashMap::new();
+    for edge @ &(a, b) in item_edges {
+        if a != b {
+            out.entry(a).or_default().push((b, weight(edge)));
+            inc.entry(b).or_default().push((a, weight(edge)));
+        }
+    }
+    let mut gone: HashSet<Item> = HashSet::new();
+    let mut start: Vec<Item> = Vec::new();
+    let mut end: Vec<Item> = Vec::new();
+    let live = |of: &HashMap<Item, Vec<(Item, i64)>>, item: Item, gone: &HashSet<Item>| -> i64 {
+        of.get(&item).map_or(0, |next| next.iter().filter(|(other, _)| !gone.contains(other)).map(|(_, w)| w).sum())
+    };
+    let has = |of: &HashMap<Item, Vec<(Item, i64)>>, item: Item, gone: &HashSet<Item>| -> bool {
+        of.get(&item).is_some_and(|next| next.iter().any(|(other, _)| !gone.contains(other)))
+    };
+    while !left.is_empty() {
+        let pick = if let Some(at) = left.iter().position(|&item| !has(&out, item, &gone)) {
+            end.push(left[at]);
+            at
+        } else if let Some(at) = left.iter().position(|&item| !has(&inc, item, &gone)) {
+            start.push(left[at]);
+            at
+        } else {
+            // `max_by_key` keeps the last of equals: reversed, the first by path.
+            let at = left
+                .iter()
+                .enumerate()
+                .rev()
+                .max_by_key(|&(_, &item)| live(&out, item, &gone) - live(&inc, item, &gone))
+                .map(|(at, _)| at)
+                .unwrap_or(0);
+            start.push(left[at]);
+            at
+        };
+        gone.insert(left.remove(pick));
+    }
+    // Last first: the end in the order it was taken, then the start backwards.
+    end.into_iter().chain(start.into_iter().rev()).collect()
 }
 
 /// Orders a column by a key `(score, order)`: how connected an item is, and
@@ -1150,7 +1198,8 @@ mod tests {
 
     #[test]
     fn rank_breaking_cuts_near_the_middle_and_at_most_ten_times() {
-        let (mut nodes, ids) = tall_store(4, 120);
+        // Short enough that two columns are no longer too tall for their width.
+        let (mut nodes, ids) = tall_store(4, 60);
         let mut s = settings(SortMode::Asc, VAlign::Top);
         s.rank_breaking = 4;
         apply_layout(&mut nodes, &EdgeStore::default(), &s);
@@ -1159,10 +1208,53 @@ mod tests {
         let counts: Vec<usize> = xs.iter().map(|&x| ids.iter().filter(|&&id| pos(&nodes, id).x == x).count()).collect();
         assert_eq!(counts, vec![2, 2], "the cut is in the middle of four equal files");
 
-        let (mut nodes, ids) = tall_store(40, 200);
+        // Files short enough that eleven columns are not too tall for the
+        // shape rule, so only the level's cap stops the cutting.
+        let (mut nodes, ids) = tall_store(40, 150);
         s.rank_breaking = 1;
         apply_layout(&mut nodes, &EdgeStore::default(), &s);
         assert_eq!(columns_of(&nodes, &ids).len(), 11, "ten cuts of one column make eleven");
+    }
+
+    #[test]
+    fn a_group_much_taller_than_wide_is_cut_even_when_one_wide_item_satisfies_the_level() {
+        let item = |i: u64| Item::File(i);
+        // A wide file alone in the first column, twelve narrow tall ones in the second.
+        let wide = item(0);
+        let tall: Vec<Item> = (1..=12).map(item).collect();
+        let mut size: HashMap<Item, Vec2> = tall.iter().map(|&it| (it, Vec2::new(700.0, 1200.0))).collect();
+        size.insert(wide, Vec2::new(5000.0, 100.0));
+        let s = LayoutSettings { rank_breaking: 8, ..settings(SortMode::Asc, VAlign::Top) };
+        let v_gap = s.file_spacing * VERTICAL_GAP_RATIO;
+        let none = HashSet::new();
+        // The level alone: 8 x 2 columns x 5,000 px is taller than the column.
+        let columns = break_ranks(vec![vec![wide], tall.clone()], &size, v_gap, &s, &none);
+        let extent = columns_extent(&columns, &size, &s, v_gap);
+        assert!(columns.len() > 2, "the 15,000 px column is cut: {columns:?}");
+        assert!(extent.y <= MAX_GROUP_TALL * extent.x, "no longer too tall: {extent:?}");
+        assert_eq!(columns.iter().map(Vec::len).sum::<usize>(), 13, "nothing lost");
+        // Off still keeps one column per rank.
+        let off = LayoutSettings { rank_breaking: 0, ..s };
+        assert_eq!(break_ranks(vec![vec![wide], tall], &size, v_gap, &off, &none).len(), 2);
+    }
+
+    #[test]
+    fn a_cycle_is_broken_at_its_lightest_use() {
+        // a -> b -> c -> a: a uses b once, b uses c and c uses a five times.
+        // A DFS in path order starts at a and drops c -> a, five uses.
+        let (mut nodes, ids) = tree(&["r/a.rs", "r/b.rs", "r/c.rs"]);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        let mut edges = EdgeStore::default();
+        edges.add(a, b, None);
+        // Each use is an edge of its own.
+        for _ in 0..5 {
+            edges.add(b, c, None);
+            edges.add(c, a, None);
+        }
+        apply_layout(&mut nodes, &edges, &LayoutSettings::default());
+        let (xa, xb, xc) = (pos(&nodes, a).x, pos(&nodes, b).x, pos(&nodes, c).x);
+        // Only a -> b (one use) goes back: b, then c, then a.
+        assert!(xb < xc && xc < xa, "b {xb} c {xc} a {xa}");
     }
 
     #[test]

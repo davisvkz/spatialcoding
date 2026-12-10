@@ -241,6 +241,11 @@ const LANE_INSET: f32 = 10.0;
 const LANE_PAD_ROWS: f32 = 0.75;
 /// Rows between the column of loose things and a lane, and between lanes.
 const LANE_GAP_ROWS: f32 = 1.0;
+/// The most characters of one line a card is made wide enough for. A longer
+/// line, such as a long string or table, is cut at its card's edge; counting
+/// it whole made one card, and its file, many times wider than the rest
+/// (fd's `main.rs`: one line of 2,950 characters, 24,000 px).
+const MAX_LINE_CHARS: usize = 120;
 /// World pixels between two columns of a lane: room for the wires.
 const COLUMN_GAP: f32 = 56.0;
 /// World pixels a character of a title's name and of its small print take.
@@ -270,8 +275,12 @@ impl CardLayout {
         let n = node.code_lines();
         let lines: Vec<_> = node.content.lines().take(n).collect();
         let children = scope_children(blocks, n);
+        // A line counts at most `MAX_LINE_CHARS` toward a card's width; the
+        // rest is cut by its row (decision-209).
         let widths: Vec<f32> = (0..n)
-            .map(|i| lines.get(i).map_or(0.0, |s| s.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>() as f32 * char_width))
+            .map(|i| {
+                lines.get(i).map_or(0.0, |s| s.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>().min(MAX_LINE_CHARS) as f32 * char_width)
+            })
             .collect();
         let natural = natural_widths(blocks, &children, &widths);
         let packing = Packing {
@@ -1355,7 +1364,7 @@ fn paint_card(
 
 #[cfg(test)]
 mod tests {
-    use super::{Block, BlockKind, CanvasMode, CardLayout, ConstructKind, FileBlocks, SemanticCache, TITLE_ROWS, WELL_PAD_ROWS, link_blocks};
+    use super::{Block, BlockKind, CanvasMode, CardLayout, ConstructKind, FileBlocks, SemanticCache, CARD_INSET, MAX_LINE_CHARS, TITLE_ROWS, WELL_PAD_ROWS, link_blocks};
     use crate::ui::tokens::MIN_SCOPE_WIDTH;
     use std::path::Path;
 
@@ -1714,7 +1723,7 @@ mod tests {
 
     #[test]
     fn the_cards_inside_a_container_are_stacked_inside_it() {
-        let wide = "x".repeat(300);
+        let wide = "x".repeat(90);
         let source = format!("impl S {{\n    fn f(&self) {{\n        let a = \"{wide}\";\n    }}\n\n    fn g(&self) {{}}\n}}\n");
         let node = rust_node(&source);
         let blocks = FileBlocks::parse(&node.path, &node.content);
@@ -1728,7 +1737,20 @@ mod tests {
         }
         // `f` is as wide as its long line; `g` goes under it at its own width.
         assert!(g.top() >= f.bottom() && g.width() < f.width() && g.left() == f.left());
-        assert!(layout.width * f.width() > 300.0 * 7.0, "a card is as wide as its code");
+        assert!(layout.width * f.width() > 90.0 * 7.0, "a card is as wide as its code");
+    }
+
+    #[test]
+    fn a_very_long_line_counts_only_up_to_the_cap_and_is_cut_by_its_row() {
+        // fd's main.rs: a table of colours on one line of 2,950 characters.
+        let long = "x".repeat(3000);
+        let source = format!("const COLORS: &str = \"\n{long}\n\";\n\nfn main() {{\n    run();\n}}\n\nfn run() {{}}\n");
+        let (cache, _) = prepared(&source);
+        let layout = &cache.0[&1].layout;
+        let cap = MAX_LINE_CHARS as f32 * 7.0;
+        assert!(layout.width < cap * 2.0, "the file is not as wide as the line: {}", layout.width);
+        let row = layout.rows[1];
+        assert!(row.width() * layout.width <= cap + CARD_INSET * 6.0, "the long line's row is as wide as the cap allows: {}", row.width() * layout.width);
     }
 
     #[test]
