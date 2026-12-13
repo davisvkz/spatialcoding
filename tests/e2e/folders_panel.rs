@@ -35,11 +35,7 @@ fn folder(app: &App, fx: &Fixture, rel: &str) -> u64 {
 fn painted_wires(app: &App) -> usize {
     frame_shapes(app)
         .iter()
-        .filter(|s| match s {
-            egui::Shape::CubicBezier(_) => true,
-            egui::Shape::Path(path) => path.points.len() > 6,
-            _ => false,
-        })
+        .filter(|s| matches!(s, egui::Shape::CubicBezier(_)))
         .count()
 }
 

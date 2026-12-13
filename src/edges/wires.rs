@@ -1,15 +1,16 @@
 //! The wires of the semantic levels.
 //!
-//! At Architecture, Package, Module and Code a wire is one of three kinds, as
-//! in the Etchpad's map:
+//! The canvas has one system of wires: the uses between files and
+//! constructs, and the links of a pinned symbol to its tokens, are all painted
+//! by the same code. A wire is one of two kinds:
 //!
-//! - **direct**: a cubic curve from the right side of the source to the left
-//!   side of the target, with handles of a fixed length in screen pixels;
+//! - **direct**: a cubic curve from the side of the source that it leaves by
+//!   to the side of the target that it enters by, with handles of a fixed
+//!   length in screen pixels. A use that goes back (the target is to the left
+//!   of the source) is a direct wire too: it leaves to the right and comes
+//!   into the target from the left, in an S;
 //! - **bridge**: a wire that is long, or would cross a third node; only its
-//!   two ends are drawn, a stub of each, so it does not cut the map in two;
-//! - **cycle**: a wire that goes back (the target is to the left of the
-//!   source) or sits on a cycle of constructs: it leaves to the right, goes
-//!   round and comes into the target from the left.
+//!   two ends are drawn, a stub of each, so it does not cut the map in two.
 //!
 //! The stroke is 2 px on the screen whatever the zoom, and thicker for a wire
 //! that stands for several: the edges that join the same two ends are one
@@ -23,12 +24,6 @@ use crate::edges::geometry::cubic;
 
 /// Length of the handles of a direct wire, in screen pixels.
 pub const HANDLE_PX: f32 = 64.0;
-/// How far a cycle leaves the source to the right (and enters the target on the left).
-pub const LOOP_OUT_PX: f32 = 32.0;
-/// How far a cycle goes below or above the two ends when they are level.
-pub const LOOP_DROP_PX: f32 = 64.0;
-/// Roundness of the corners of a cycle.
-const CORNER_PX: f32 = 16.0;
 /// The share of a bridge wire that is drawn at each end.
 pub const STUB_FRACTION: f32 = 0.2375;
 /// Samples of a curve when looking for the nodes it crosses.
@@ -58,14 +53,11 @@ pub const FLOW_ANGLE_DEG: f32 = 40.0;
 /// opaque with the pointer on it, nothing from this far away.
 pub const BRIDGE_MIDDLE_ALPHA: f32 = 0.29;
 pub const BRIDGE_REVEAL_PX: f32 = 60.0;
-/// How much further out each next loop from the same end goes.
-pub const LANE_PX: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WireKind {
     Direct,
     Bridge,
-    Cycle,
 }
 
 /// The width of a wire on the screen.
@@ -223,51 +215,6 @@ pub fn bridge_stubs(curve: [Pos2; 4]) -> [[Pos2; 4]; 2] {
     [split_cubic(curve, 0.0, STUB_FRACTION), split_cubic(curve, 1.0 - STUB_FRACTION, 1.0)]
 }
 
-/// The path of a cycle from `src` (a right side) to `tgt` (a left side):
-/// out [`LOOP_OUT_PX`] to the right, across at a level that clears both ends,
-/// and in from the left, with rounded corners. `lane` is how many loops
-/// already leave the same end: each next one goes [`LANE_PX`] further out, so
-/// the loops of one card run side by side.
-pub fn cycle_path(src: Pos2, tgt: Pos2, lane: usize) -> Vec<Pos2> {
-    let further = lane as f32 * LANE_PX;
-    let out = src.x + LOOP_OUT_PX + further;
-    let back = tgt.x - LOOP_OUT_PX - further;
-    // The level to cross at: between the ends when they are apart, else
-    // below both.
-    let level = if (src.y - tgt.y).abs() >= LOOP_DROP_PX {
-        (src.y + tgt.y) * 0.5
-    } else {
-        src.y.max(tgt.y) + LOOP_DROP_PX
-    } + further;
-    let corners = [src, Pos2::new(out, src.y), Pos2::new(out, level), Pos2::new(back, level), Pos2::new(back, tgt.y), tgt];
-    rounded(&corners)
-}
-
-/// A polyline with its corners cut by quarter-arcs of at most [`CORNER_PX`].
-fn rounded(corners: &[Pos2]) -> Vec<Pos2> {
-    let mut out = vec![corners[0]];
-    for window in corners.windows(3) {
-        let (before, corner, after) = (window[0], window[1], window[2]);
-        let (to_before, to_after) = (before - corner, after - corner);
-        let radius = CORNER_PX.min(to_before.length() * 0.5).min(to_after.length() * 0.5);
-        if radius < 0.5 {
-            out.push(corner);
-            continue;
-        }
-        let enter = corner + to_before.normalized() * radius;
-        let leave = corner + to_after.normalized() * radius;
-        for step in 0..=6 {
-            let t = step as f32 / 6.0;
-            // A quadratic curve through the corner.
-            let a = enter + (corner - enter) * t;
-            let b = corner + (leave - corner) * t;
-            out.push(a + (b - a) * t);
-        }
-    }
-    out.push(*corners.last().expect("a cycle has corners"));
-    out
-}
-
 /// Whether `curve` crosses a rectangle of `obstacles` other than the ones the
 /// wire starts or ends on. The rectangles are shrunk a little so a wire that
 /// only brushes a border is not a crossing.
@@ -285,13 +232,9 @@ pub fn crosses_a_node(curve: [Pos2; 4], obstacles: &[Rect]) -> bool {
         })
 }
 
-/// What kind of wire this is. `cycle` is whether the edge sits on a cycle of
-/// constructs or goes back on the layout; `canvas_width` is the width of the
-/// canvas on the screen.
-pub fn classify(cycle: bool, curve: [Pos2; 4], canvas_width: f32, obstacles: &[Rect]) -> WireKind {
-    if cycle {
-        return WireKind::Cycle;
-    }
+/// What kind of wire this is; `canvas_width` is the width of the canvas on
+/// the screen.
+pub fn classify(curve: [Pos2; 4], canvas_width: f32, obstacles: &[Rect]) -> WireKind {
     let length = (curve[3] - curve[0]).length();
     if length > LONG_WIRE_WIDTHS * canvas_width || crosses_a_node(curve, obstacles) {
         WireKind::Bridge
@@ -312,12 +255,6 @@ impl WireColors {
     pub fn normal() -> Self {
         let t = crate::ui::tokens::tokens();
         Self { start: t.wire_start, end: t.wire_end }
-    }
-
-    /// A cycle runs from blue to red, the color of an edge that goes back.
-    pub fn cycle() -> Self {
-        let t = crate::ui::tokens::tokens();
-        Self { start: t.wire_start, end: t.wire_cycle_end }
     }
 
     /// A wire that is not part of what is selected: grey, and half seen.
@@ -384,48 +321,28 @@ mod tests {
     }
 
     #[test]
-    fn a_cycle_leaves_to_the_right_goes_round_and_enters_from_the_left() {
-        // The target is to the left of the source, a little above.
-        let path = cycle_path(p(400.0, 300.0), p(100.0, 280.0), 0);
-        assert_eq!(path.first(), Some(&p(400.0, 300.0)));
-        assert_eq!(path.last(), Some(&p(100.0, 280.0)));
-        assert!(path.iter().any(|point| point.x >= 400.0 + LOOP_OUT_PX - 1.0), "goes out to the right of the source");
-        assert!(path.iter().any(|point| point.x <= 100.0 - LOOP_OUT_PX + 1.0), "comes in from the left of the target");
-        let lowest = path.iter().map(|point| point.y).fold(f32::MIN, f32::max);
-        assert!((lowest - (300.0 + LOOP_DROP_PX)).abs() < 1.0, "level ends loop below both: {lowest}");
-        // The way in is horizontal, from the left.
-        let [before, last] = [path[path.len() - 2], path[path.len() - 1]];
-        assert!(last.x > before.x && (last.y - before.y).abs() < 6.0, "{before:?} -> {last:?}");
-        // No corner is sharp: every step is short.
-        assert!(path.windows(2).all(|w| (w[1] - w[0]).length() < 400.0));
-    }
-
-    #[test]
-    fn a_cycle_between_ends_that_are_far_apart_crosses_between_them() {
-        let path = cycle_path(p(400.0, 100.0), p(100.0, 500.0), 0);
-        let crossing = path.iter().filter(|point| (point.y - 300.0).abs() < 1.0).count();
-        assert!(crossing >= 2, "goes across at the middle level");
-    }
-
-    #[test]
     fn a_wire_that_crosses_a_third_node_or_is_very_long_is_a_bridge() {
         let curve = direct_curve(p(100.0, 100.0), 1.0, p(900.0, 100.0), -1.0);
         let wide = 1000.0;
-        assert_eq!(classify(false, curve, wide, &[]), WireKind::Direct);
+        assert_eq!(classify(curve, wide, &[]), WireKind::Direct);
         // A node in the way.
         let in_the_way = r(450.0, 60.0, 550.0, 140.0);
-        assert_eq!(classify(false, curve, wide, &[in_the_way]), WireKind::Bridge);
+        assert_eq!(classify(curve, wide, &[in_the_way]), WireKind::Bridge);
         // The nodes the wire starts and ends on do not count.
         let source = r(0.0, 60.0, 100.0, 140.0);
         let target = r(900.0, 60.0, 1000.0, 140.0);
-        assert_eq!(classify(false, curve, wide, &[source, target]), WireKind::Direct);
+        assert_eq!(classify(curve, wide, &[source, target]), WireKind::Direct);
         // A node off to the side does not count.
-        assert_eq!(classify(false, curve, wide, &[r(450.0, 400.0, 550.0, 500.0)]), WireKind::Direct);
+        assert_eq!(classify(curve, wide, &[r(450.0, 400.0, 550.0, 500.0)]), WireKind::Direct);
         // Longer than a canvas and a half.
         let long = direct_curve(p(0.0, 0.0), 1.0, p(2000.0, 0.0), -1.0);
-        assert_eq!(classify(false, long, wide, &[]), WireKind::Bridge);
-        // A cycle is a cycle, however long.
-        assert_eq!(classify(true, long, wide, &[in_the_way]), WireKind::Cycle);
+        assert_eq!(classify(long, wide, &[]), WireKind::Bridge);
+        // A use that goes back is a direct wire, an S from the right side of
+        // the source to the left side of the target.
+        let back = direct_curve(p(900.0, 100.0), 1.0, p(100.0, 300.0), -1.0);
+        assert!(back[1].x > back[0].x && back[2].x < back[3].x, "out to the right, in from the left");
+        assert_eq!(classify(back, wide, &[]), WireKind::Direct);
+        assert_eq!(classify(back, wide, &[r(450.0, 150.0, 550.0, 250.0)]), WireKind::Bridge);
     }
 
     #[test]
@@ -444,9 +361,6 @@ mod tests {
         assert_eq!(normal.at(0.0), normal.start);
         assert_eq!(normal.at(1.0), normal.end);
         assert_eq!(normal.at(7.0), normal.end, "kept in range");
-        // A cycle ends red, not in a purple a shade off the direct wire's.
-        let cycle = WireColors::cycle().end;
-        assert!(cycle.r() > 0xd0 && cycle.g() < 0x80 && cycle.b() < 0x80, "{}", hex(cycle));
         let grey = WireColors::lowlight();
         assert!(grey.start.r().abs_diff(grey.start.b()) < 30, "grey, not blue");
         assert_eq!(hex(WireColors::trace().start), "#eab308");
@@ -547,15 +461,5 @@ mod tests {
         assert!((corner.y - 550.0).abs() < 1.0 && corner.x == 1000.0, "{corner:?}");
         assert_eq!(exit_point(p(500.0, 300.0), p(600.0, 300.0), canvas), None, "both in view");
         assert_eq!(exit_point(p(-5.0, 300.0), p(1500.0, 300.0), canvas), None, "it does not start in view");
-    }
-
-    #[test]
-    fn loops_from_the_same_end_run_side_by_side() {
-        let first = cycle_path(p(400.0, 300.0), p(100.0, 280.0), 0);
-        let second = cycle_path(p(400.0, 300.0), p(100.0, 280.0), 1);
-        let rightmost = |path: &[Pos2]| path.iter().map(|point| point.x).fold(f32::MIN, f32::max);
-        let lowest = |path: &[Pos2]| path.iter().map(|point| point.y).fold(f32::MIN, f32::max);
-        assert_eq!(rightmost(&second) - rightmost(&first), LANE_PX);
-        assert_eq!(lowest(&second) - lowest(&first), LANE_PX);
     }
 }

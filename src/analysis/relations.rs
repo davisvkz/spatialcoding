@@ -13,7 +13,7 @@
 //!   code (`occurrences` is empty), as with a link drawn to a whole file;
 //! - **a relation out of the filter**: the caller's business, not this index's.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -121,7 +121,6 @@ pub struct RelationIndex {
     relations: Vec<Relation>,
     parents: HashMap<ConstructKey, ConstructKey>,
     kinds: HashMap<ConstructKey, ConstructKind>,
-    cycle_edges: HashSet<u64>,
     /// The relations by their ends, filed the first time someone asks who
     /// uses a construct: the canvas alone never does.
     ends: std::sync::OnceLock<Ends>,
@@ -214,7 +213,6 @@ impl RelationIndex {
                 relation.occurrences.push(occurrence);
             }
         }
-        index.cycle_edges = index.find_cycles();
         index.pairs = at.into_iter().map(|(pair, slot)| (pair, slot as u32)).collect();
         index
     }
@@ -415,86 +413,6 @@ impl RelationIndex {
             }
         }
     }
-
-    /// The edges that sit on a cycle between constructs: a use that leads
-    /// back to where it started (`a` calls `b` which calls `a`).
-    pub fn cycle_edges(&self) -> &HashSet<u64> {
-        &self.cycle_edges
-    }
-
-    fn find_cycles(&self) -> HashSet<u64> {
-        let mut ids: HashMap<&ConstructKey, usize> = HashMap::new();
-        for relation in &self.relations {
-            let next = ids.len();
-            ids.entry(&relation.source).or_insert(next);
-            let next = ids.len();
-            ids.entry(&relation.target).or_insert(next);
-        }
-        let mut graph: Vec<Vec<usize>> = vec![Vec::new(); ids.len()];
-        for relation in &self.relations {
-            graph[ids[&relation.source]].push(ids[&relation.target]);
-        }
-        let component = strongly_connected(&graph);
-        let mut size: HashMap<usize, usize> = HashMap::new();
-        for &c in &component {
-            *size.entry(c).or_default() += 1;
-        }
-        self.relations
-            .iter()
-            .filter(|r| {
-                let (from, to) = (ids[&r.source], ids[&r.target]);
-                component[from] == component[to] && size[&component[from]] > 1
-            })
-            .flat_map(|r| r.edges.iter().copied())
-            .collect()
-    }
-}
-
-/// The strongly connected component of each node (Tarjan, without recursion).
-fn strongly_connected(graph: &[Vec<usize>]) -> Vec<usize> {
-    let n = graph.len();
-    let (mut index, mut low) = (vec![usize::MAX; n], vec![0; n]);
-    let (mut on_stack, mut component) = (vec![false; n], vec![usize::MAX; n]);
-    let (mut stack, mut next, mut components) = (Vec::new(), 0, 0);
-    for root in 0..n {
-        if index[root] != usize::MAX {
-            continue;
-        }
-        let mut work = vec![(root, 0usize)];
-        while let Some((node, child)) = work.pop() {
-            if child == 0 {
-                index[node] = next;
-                low[node] = next;
-                next += 1;
-                stack.push(node);
-                on_stack[node] = true;
-            }
-            if child < graph[node].len() {
-                work.push((node, child + 1));
-                let to = graph[node][child];
-                if index[to] == usize::MAX {
-                    work.push((to, 0));
-                } else if on_stack[to] {
-                    low[node] = low[node].min(index[to]);
-                }
-            } else {
-                if low[node] == index[node] {
-                    while let Some(top) = stack.pop() {
-                        on_stack[top] = false;
-                        component[top] = components;
-                        if top == node {
-                            break;
-                        }
-                    }
-                    components += 1;
-                }
-                if let Some(&(parent, _)) = work.last() {
-                    low[parent] = low[parent].min(low[node]);
-                }
-            }
-        }
-    }
-    component
 }
 
 #[cfg(test)]
@@ -787,29 +705,6 @@ mod tests {
         assert_eq!(index.parent_of(&key("crates/core/b.rs")), Some(key("crates/core")));
         assert_eq!(index.parent_of(&key("crates")), Some(key(".")));
         assert_eq!(index.parent_of(&key(".")), None);
-    }
-
-    #[test]
-    fn constructs_that_use_each_other_are_a_cycle_and_a_chain_is_not() {
-        let text = "fn extract() {\n    repeat();\n}\n\nfn repeat() {\n    extract();\n}\n\nfn leaf() {}\n\nfn top() {\n    leaf();\n}\n";
-        let all = file("lit.rs", text);
-        let lookup = move |_: u64| Some(all.clone());
-        let mut store = EdgeStore::default();
-        let mut call = |from_line: usize, to_line: usize| {
-            store.add_full(
-                1, 1, Some("function".into()), None,
-                Some(LineSpan { start: from_line, end: from_line }), Some(LineSpan { start: to_line, end: to_line + 2 }),
-                Some(NameSpan { line: to_line, start_byte: 3, end_byte: 9 }),
-                Some(NameSpan { line: from_line, start_byte: 4, end_byte: 10 }), EdgeKind::Direct,
-            )
-        };
-        let (a_to_b, b_to_a, top_to_leaf) = (call(1, 4), call(5, 0), call(11, 8));
-        let index = RelationIndex::build(store.relation_edges(), &lookup);
-        assert_eq!(index.len(), 3);
-        let cycle = index.cycle_edges();
-        assert!(cycle.contains(&a_to_b) && cycle.contains(&b_to_a));
-        assert!(!cycle.contains(&top_to_leaf), "a one-way chain is not a cycle");
-        assert_eq!(cycle.len(), 2);
     }
 
     #[test]

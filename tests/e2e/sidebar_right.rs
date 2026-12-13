@@ -157,9 +157,6 @@ fn git_controls_compare_real_relationships_and_hide_deleted_links() {
         match shape {
             egui::Shape::Vec(shapes) => shapes.iter().any(|s| changed_stroke(s, red)),
             egui::Shape::CubicBezier(b) => changed_color(&b.stroke.color, red),
-            egui::Shape::Path(path) if path.points.len() > 6 => {
-                changed_color(&path.stroke.color, red)
-            }
             _ => false,
         }
     }
@@ -330,11 +327,7 @@ fn folder_levels_backwards_and_selection_filter_strokes_and_ports_together() {
             app.output()
                 .shapes
                 .iter()
-                .filter(|shape| match &shape.shape {
-                    egui::Shape::CubicBezier(_) => true,
-                    egui::Shape::Path(path) => path.points.len() > 6,
-                    _ => false,
-                })
+                .filter(|shape| matches!(shape.shape, egui::Shape::CubicBezier(_)))
                 .count(),
             count,
             "unexpected strokes for sources {sources:?}",

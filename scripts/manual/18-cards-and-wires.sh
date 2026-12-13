@@ -27,6 +27,7 @@ checklist "18 · Cartões e fios dos níveis semânticos" \
   "Parar o mouse sobre um fio|ele engrossa, acende e aparece 'origem → destino · N uses'; clicar seleciona os dois arquivos" \
   "Afastar dois arquivos ligados até o fio virar bridge (só as duas pontas) e aproximar o mouse do trecho escondido|o miolo aparece tracejado e bem fraco, mais visível quanto mais perto o mouse (some a 60 px); com o mouse numa das pontas o miolo fica no máximo, ainda fraco" \
   "Selecionar um cartão (Module ou Code)|os cartões sem relação com ele ficam apagados e os fios fora da seleção ficam cinza; um fio para fora da tela ganha uma etiqueta com o nome na borda do canvas" \
-  "Achar um fio que volta (ciclo)|ele faz um laço e termina em vermelho" \
-  "Clicar em Legend no canto inferior esquerdo do canvas|abre a legenda dos fios (Direct, Bridge, Cycle, Traced path) e das cores por tipo; Hide legend fecha"
+  "Achar um fio que volta (o alvo à esquerda da origem)|é um fio direct comum em S: sai pela direita da origem e entra pela esquerda do alvo, em azul→roxo, sem laço nem ponta vermelha (vira bridge se for longo ou cruzar um cartão)" \
+  "Em Code, clicar num nome para fixar o símbolo|os fios do token até os usos e a definição são fios como os outros: 2 px, seta aberta, na cor do papel; com o mouse sobre um deles ele engrossa e mostra 'origem → destino · 1 use'" \
+  "Clicar em Legend no canto inferior esquerdo do canvas|abre a legenda dos fios (Direct, Bridge, Pinned symbol, Traced path) e das cores por tipo, sem Cycle; Hide legend fecha"
 launch "$dir" --open-all --layout

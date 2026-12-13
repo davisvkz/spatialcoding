@@ -555,10 +555,9 @@ fn semantic_levels_with_the_whole_repository() {
         let start = Instant::now();
         spatialcoding::workspace::refresh_relations(state);
         println!(
-            "relations {pass}: {} relations from {} edges, {} cycle edges, {:.1} ms",
+            "relations {pass}: {} relations from {} edges, {:.1} ms",
             state.relations.len(),
             state.edge_store.len(),
-            state.relations.cycle_edges().len(),
             start.elapsed().as_secs_f64() * 1000.0
         );
     }

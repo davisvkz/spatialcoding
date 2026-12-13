@@ -43,7 +43,7 @@ impl FileFrame<'_> {
         // Pinned symbol graphs: blocks and name marks under the code.
         if !self.state.lsp.pins.is_empty() && lod.draws_code() {
             ui::pin_overlay::paint_node(
-                Some(code.clip), self.state.lsp.pins.pins(), &node.path, &node.content,
+                Some(code.clip), self.state.lsp.pins.pins(), node.id, &node.path, &node.content,
                 &rows, code_char_width(self.font_size * zoom), pin_marks,
             );
         }

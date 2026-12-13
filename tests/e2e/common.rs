@@ -425,3 +425,18 @@ pub fn type_text(harness: &mut App, text: &str) {
     send(harness, Event::Text(text.to_owned()));
     harness.run();
 }
+
+/// Whether `color` (premultiplied, as painted) is the color of a pinned
+/// symbol's role at some strength: the wires of a pin are painted in it.
+pub fn role_colored(color: egui::Color32) -> bool {
+    use spatialcoding::analysis::lsp::graph::Role;
+    let a = color.a() as f32 / 255.0;
+    color.a() > 0
+        && [Role::Ref, Role::DefSel, Role::TypeDef, Role::ImplSel, Role::InCallsite, Role::OutCallsite]
+            .iter()
+            .any(|role| {
+                let near = |painted: u8, own: u8| (painted as f32 - own as f32 * a).abs() <= 2.0;
+                let [r, g, b] = role.color();
+                near(color.r(), r) && near(color.g(), g) && near(color.b(), b)
+            })
+}

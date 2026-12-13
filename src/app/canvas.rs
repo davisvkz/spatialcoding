@@ -235,9 +235,11 @@ impl SpatialCodingApp {
         self.hovered_wire = above.or(below);
         self.draw_overlay_hull(painter);
         self.draw_ports(painter, canvas_rect, &ports);
-        // Token edges and, zoomed out, a name pill on every pinned token.
-        let pills = self.state.viewport.zoom < crate::nodes::lod::THRESHOLDS[0];
-        ui::pin_overlay::paint_connections(painter, self.state.lsp.pins.pins(), &self.pin_marks, pills);
+        // Zoomed out, a name pill on every pinned token (its wires were
+        // painted with the others, above the nodes).
+        if self.state.viewport.zoom < crate::nodes::lod::THRESHOLDS[0] {
+            ui::pin_overlay::paint_pills(painter, &self.pin_marks);
+        }
         self.draw_out_of_view_tags(ui, painter, canvas_rect);
         // At the bottom left; above the trace tray when the tray reaches there.
         let room = self.state.above_tray(canvas_rect, canvas_rect.left(), canvas_rect.left() + ui::legend::WIDTH);

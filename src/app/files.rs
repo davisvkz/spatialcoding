@@ -203,7 +203,7 @@ impl<'a> FileFrame<'a> {
             && !self.state.lsp.pins.is_empty() && self.lod.draws_code() && !node.content.is_empty()
         {
             ui::pin_overlay::paint_node(
-                None, self.state.lsp.pins.pins(), &node.path, &node.content,
+                None, self.state.lsp.pins.pins(), node.id, &node.path, &node.content,
                 &code_rows(self.state, self.blocks, node), code_char_width(self.font_size * self.zoom), pin_marks,
             );
         }

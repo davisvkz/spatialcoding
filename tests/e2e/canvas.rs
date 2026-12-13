@@ -970,8 +970,11 @@ fn bright_edges(app: &App) -> usize {
     frame_shapes(app)
         .iter()
         .filter(|shape| match shape {
-            egui::Shape::Path(path) if path.points.len() == 3 => matches!(path.stroke.color,
-                    egui::epaint::ColorMode::Solid(c) if c.to_srgba_unmultiplied()[3] > 200),
+            // The heads of the dependency wires, not the thinner flow marks
+            // along a lit one; a pinned symbol's wires are in its roles'
+            // colors.
+            egui::Shape::Path(path) if path.points.len() == 3 && path.stroke.width > spatialcoding::edges::wires::DENSE_STROKE_PX => matches!(path.stroke.color,
+                    egui::epaint::ColorMode::Solid(c) if c.to_srgba_unmultiplied()[3] > 200 && !role_colored(c)),
             _ => false,
         })
         .count()
@@ -1137,7 +1140,7 @@ fn code_level_wires_are_drawn_over_cards_and_selected_wires_follow() {
 }
 
 #[test]
-fn backwards_dependencies_use_a_cycle_wire_out_the_right_and_in_from_the_left() {
+fn backwards_dependencies_are_a_direct_wire_out_the_right_and_in_from_the_left() {
     let fx = fixture();
     let mut app = app_with(&fx);
     let main = app.open(&fx.path("src/main.rs"));
@@ -1152,32 +1155,18 @@ fn backwards_dependencies_use_a_cycle_wire_out_the_right_and_in_from_the_left() 
         s.right_panel = None;
     }
     app.show_at(Pos2::new(800.0, 60.0), Pos2::new(700.0, 300.0));
-    let loops: Vec<Vec<Pos2>> = frame_shapes(&app)
-        .iter()
-        .filter_map(|shape| match shape {
-            egui::Shape::Path(path) if path.points.len() > 6 => Some(path.points.clone()),
-            _ => None,
-        })
-        .collect();
+    assert!(wire_polylines(&app).is_empty(), "no wire is a loop");
+    assert_backwards_s(&drawn_wires(&app));
+}
+
+/// Some wire goes back as one cubic: it leaves its start to the right, ends
+/// left of where it started and comes into its end from the left.
+fn assert_backwards_s(curves: &[Curve]) {
     assert!(
-        !loops.is_empty(),
-        "backwards relationships are drawn as Cycle paths"
+        curves.iter().any(|(p, _, _)| p[3].x < p[0].x && p[1].x > p[0].x && p[2].x < p[3].x),
+        "a backwards use is an S from the right side to the left side: {:?}",
+        curves.iter().map(|c| c.0).collect::<Vec<_>>()
     );
-    for path in loops {
-        let (start, end) = (path[0], *path.last().unwrap());
-        assert!(
-            start.x > end.x,
-            "the wire returns to a card on its left: {path:?}"
-        );
-        assert!(
-            path[1].x > start.x,
-            "it first leaves the importer to the right: {path:?}"
-        );
-        assert!(
-            path[path.len() - 2].x < end.x,
-            "it enters the target from the left: {path:?}"
-        );
-    }
 }
 
 #[test]
@@ -1691,29 +1680,30 @@ fn explore_selects_the_block_and_opens_the_tray_on_it_without_zooming() {
     );
 }
 
-/// The wires drawn this frame: the cubic curves (points, width) and the long
-/// polylines (the loops of a cycle).
+/// The wires drawn this frame: every wire is a cubic curve (points, width,
+/// color).
 type Curve = ([Pos2; 4], f32, egui::epaint::ColorMode);
 
-fn drawn_wires(app: &App) -> (Vec<Curve>, Vec<Vec<Pos2>>) {
-    let shapes = frame_shapes(app);
-    let curves = shapes
+fn drawn_wires(app: &App) -> Vec<Curve> {
+    frame_shapes(app)
         .iter()
         .filter_map(|shape| match shape {
             egui::Shape::CubicBezier(b) => Some((b.points, b.stroke.width, b.stroke.color.clone())),
             _ => None,
         })
-        .collect();
-    let loops = shapes
+        .collect()
+}
+
+/// Long stroked polylines, the shape the removed cycle loops had: no wire is
+/// drawn as one.
+fn wire_polylines(app: &App) -> Vec<Vec<Pos2>> {
+    frame_shapes(app)
         .iter()
         .filter_map(|shape| match shape {
-            egui::Shape::Path(p) if p.points.len() >= 8 && p.stroke.width >= 1.0 => {
-                Some(p.points.clone())
-            }
+            egui::Shape::Path(p) if p.points.len() >= 8 && p.stroke.width >= 1.0 => Some(p.points.clone()),
             _ => None,
         })
-        .collect();
-    (curves, loops)
+        .collect()
 }
 
 /// `main.rs` and `util.rs` placed `gap` world pixels apart, main on the left
@@ -1903,8 +1893,8 @@ fn semantic_wires_are_two_pixels_wide_on_the_screen_at_any_zoom() {
     for level in [CanvasMode::Package, CanvasMode::Module, CanvasMode::Code] {
         for zoom in [0.3_f32, 1.0] {
             let (app, _main, _util) = two_files_at(&fx, level, zoom, 1100.0, true);
-            let (curves, loops) = drawn_wires(&app);
-            assert!(loops.is_empty(), "a forward wire is not a loop");
+            let curves = drawn_wires(&app);
+            assert!(wire_polylines(&app).is_empty(), "no wire is a loop");
             assert!(
                 !curves.is_empty(),
                 "{level:?} at {zoom}: a direct wire joins the two files"
@@ -1954,8 +1944,7 @@ fn architecture_under_one_top_folder_draws_its_directories_as_cards_with_wires()
     assert!(!cards.contains(&card_of("src")), "src/ is no card");
     let center = state.node_store.get_folder(card_of("src")).unwrap().bounds.center();
     app.show_at(center, Pos2::new(700.0, 450.0));
-    let (curves, loops) = drawn_wires(&app);
-    assert!(!curves.is_empty() || !loops.is_empty(), "a wire joins cli/ and core/");
+    assert!(!drawn_wires(&app).is_empty(), "a wire joins cli/ and core/");
 }
 
 /// TASK-146: a use between two constructs of one file is a wire between
@@ -1980,29 +1969,20 @@ fn a_use_inside_one_file_is_a_wire_between_its_cards_only_where_cards_are_drawn(
         app.show_at(center, Pos2::new(700.0, 300.0));
         app.app_state_mut().viewport.zoom_to(0.6, Pos2::new(700.0, 300.0));
         app.run();
-        let (curves, loops) = drawn_wires(&app);
-        assert_eq!(!curves.is_empty() || !loops.is_empty(), wires, "{level:?}: {} curves, {} loops", curves.len(), loops.len());
+        let curves = drawn_wires(&app);
+        assert_eq!(!curves.is_empty(), wires, "{level:?}: {} curves", curves.len());
     }
 }
 
 #[test]
-fn a_wire_that_goes_back_is_a_loop() {
+fn a_wire_that_goes_back_is_an_s_in_the_normal_colors() {
     use spatialcoding::canvas::semantic::CanvasMode;
 
     let fx = fixture();
     let (app, _main, _util) = two_files_at(&fx, CanvasMode::Module, 0.6, 1100.0, false);
-    let (curves, loops) = drawn_wires(&app);
-    assert!(
-        !loops.is_empty(),
-        "the importer is to the right of its dependency: a loop"
-    );
-    assert!(
-        loops.iter().all(|l| {
-            let (first, last) = (l[0], l[l.len() - 1]);
-            l.iter().any(|p| p.x > first.x + 20.0) && l.iter().any(|p| p.x < last.x - 20.0)
-        }),
-        "a loop leaves its start to the right and comes in from the left of its end"
-    );
+    assert!(wire_polylines(&app).is_empty(), "the importer is to the right of its dependency, and still no loop");
+    let curves = drawn_wires(&app);
+    assert_backwards_s(&curves);
     assert!(
         curves.iter().all(|(_, _, color)| !matches!(color, egui::epaint::ColorMode::Solid(c) if c.r() > 0xc0 && c.g() < 0x60)),
         "no red backwards curve"
@@ -2016,10 +1996,10 @@ fn a_very_long_wire_shows_only_its_two_ends() {
     let fx = fixture();
     let (app, main, util) = two_files_at(&fx, CanvasMode::Module, 0.6, 6000.0, true);
     let canvas = app.app_state().canvas_rect;
-    let (curves, loops) = drawn_wires(&app);
-    assert!(loops.is_empty());
+    let curves = drawn_wires(&app);
+    assert!(wire_polylines(&app).is_empty());
     assert!(
-        !curves.is_empty() && curves.len() % 2 == 0,
+        !curves.is_empty() && curves.len().is_multiple_of(2),
         "two stubs a wire: {}",
         curves.len()
     );
@@ -2054,7 +2034,7 @@ fn a_wire_that_would_cross_a_third_file_is_drawn_as_two_ends() {
 
     let fx = fixture();
     let (mut app, main, util) = two_files_at(&fx, CanvasMode::Module, 0.3, 2400.0, true);
-    let (before, _) = drawn_wires(&app);
+    let before = drawn_wires(&app);
     assert!(
         before
             .iter()
@@ -2078,7 +2058,7 @@ fn a_wire_that_would_cross_a_third_file_is_drawn_as_two_ends() {
     }
     app.run();
     let (importer, exported) = (screen_rect(&app, main), screen_rect(&app, util));
-    let (curves, _) = drawn_wires(&app);
+    let curves = drawn_wires(&app);
     let on = |rect: egui::Rect, at: Pos2| rect.expand(25.0).contains(at);
     // A file drawn as its cards is no taller than they are: only the wire
     // level with it would run through it.
@@ -2151,7 +2131,7 @@ fn the_edges_between_two_blocks_are_one_wire_that_ends_in_an_arrow_head() {
             .count()
             >= 2
     );
-    let (curves, _) = drawn_wires(&app);
+    let curves = drawn_wires(&app);
     assert_eq!(curves.len(), 1, "one wire for the pair of files");
     let (points, width, color) = &curves[0];
     assert_eq!(*width, 3.0, "a pixel more for the second edge");
@@ -2195,7 +2175,7 @@ fn a_selected_file_names_where_its_bridge_and_its_wire_out_of_view_go() {
     assert!(labels(&app).is_empty(), "nothing is named at rest");
     app.app_state_mut().selection.select(main);
     app.run();
-    let (curves, _) = drawn_wires(&app);
+    let curves = drawn_wires(&app);
     assert_eq!(curves.len(), 2, "a bridge is drawn as its two ends");
     assert!(
         labels(&app)
@@ -2260,7 +2240,7 @@ fn wires_that_leave_the_same_card_are_spread_along_its_side() {
     }
     app.run();
     let importer = screen_rect(&app, main);
-    let (curves, _) = drawn_wires(&app);
+    let curves = drawn_wires(&app);
     let mut starts: Vec<f32> = curves
         .iter()
         .filter(|(p, _, _)| (p[0].x - importer.right()).abs() < 1.0)
@@ -2283,10 +2263,10 @@ fn pointing_at_a_wire_lights_it_and_says_what_it_joins_and_a_click_selects_both_
 
     let fx = fixture();
     let (mut app, main, util) = two_files_at(&fx, CanvasMode::Package, 0.4, 1100.0, true);
-    let (curves, _) = drawn_wires(&app);
+    let curves = drawn_wires(&app);
     let on_wire = spatialcoding::edges::geometry::cubic(curves[0].0, 0.5);
     pointer_to(&mut app, on_wire);
-    let (curves, _) = drawn_wires(&app);
+    let curves = drawn_wires(&app);
     let start = color_at(&curves[0].2, &curves[0].0, 0.0);
     assert_eq!(
         start.a(),
@@ -2330,7 +2310,7 @@ fn pointing_at_a_card_lights_its_wires_and_marks_which_way_they_go() {
     assert_eq!(heads_at_rest, 1, "only the head at the end");
     let on_card = screen_rect(&app, main).center();
     pointer_to(&mut app, on_card);
-    let (curves, _) = drawn_wires(&app);
+    let curves = drawn_wires(&app);
     assert_eq!(color_at(&curves[0].2, &curves[0].0, 0.0).a(), 255);
     assert!(
         drawn_arrow_heads(&app).len() > heads_at_rest + 3,
@@ -2386,7 +2366,8 @@ fn the_legend_of_the_levels_opens_from_the_canvas() {
     for label in ["WIRES", "CONSTRUCTS", "Traced path", "struct", "trait"] {
         assert!(app.query_by_label(label).is_some(), "{label}");
     }
-    assert!(app.query_by_label_contains("Cycle").is_some());
+    assert!(app.query_by_label_contains("Pinned symbol").is_some());
+    assert!(app.query_by_label_contains("Cycle").is_none(), "no wire is a cycle");
     app.get_by_label("Hide legend").click();
     app.run();
     assert!(!app.app_state().legend_open);
@@ -2413,7 +2394,7 @@ fn selecting_a_file_keeps_its_wires_and_greys_the_others() {
     }
     app.run();
     let (importer, other) = (screen_rect(&app, main), screen_rect(&app, app_ts));
-    let (curves, _) = drawn_wires(&app);
+    let curves = drawn_wires(&app);
     let from_main: Vec<_> = curves
         .iter()
         .filter(|(p, _, _)| (p[0].y - importer.center().y).abs() < importer.height())
@@ -2448,7 +2429,7 @@ fn selecting_a_file_keeps_its_wires_and_greys_the_others() {
 }
 
 #[test]
-fn constructs_in_a_ring_are_all_cycles_even_where_the_wire_goes_forward() {
+fn constructs_in_a_ring_are_ordinary_wires_and_none_is_a_loop() {
     use spatialcoding::analysis::dependencies::LineSpan;
     use spatialcoding::canvas::semantic::CanvasMode;
     use spatialcoding::edges::edge_store::{EdgeKind, NameSpan};
@@ -2499,19 +2480,17 @@ fn constructs_in_a_ring_are_all_cycles_even_where_the_wire_goes_forward() {
         .viewport
         .zoom_to(0.3, Pos2::new(700.0, 300.0));
     app.run();
-    assert_eq!(
-        app.app_state().relations.cycle_edges().len(),
-        3,
-        "the ring is a cycle of constructs"
+    assert!(wire_polylines(&app).is_empty(), "a ring of constructs draws no loop");
+    let curves = drawn_wires(&app);
+    // The two uses that go forward are direct wires, left to right; the one
+    // that closes the ring goes back across the middle file, so it is a
+    // bridge, two stubs.
+    let forward = curves.iter().filter(|(p, _, _)| p[3].x > p[0].x + 100.0 && p[1].x > p[0].x && p[2].x < p[3].x).count();
+    assert!(forward >= 2, "the forward uses are direct wires: {:?}", curves.iter().map(|c| c.0).collect::<Vec<_>>());
+    assert!(
+        curves.iter().all(|(_, _, color)| !matches!(color, egui::epaint::ColorMode::Solid(c) if c.r() > 0xc0 && c.g() < 0x60)),
+        "no red wire"
     );
-    let (curves, loops) = drawn_wires(&app);
-    assert_eq!(
-        loops.len(),
-        3,
-        "all three wires are loops, though two of them go forward: {} curves",
-        curves.len()
-    );
-    assert!(curves.is_empty());
 }
 
 /// The fill and the stroke of the node box painted at `rect`.
@@ -3268,8 +3247,7 @@ fn the_middle_of_a_bridge_shows_as_the_pointer_nears_it() {
     // The first end is the stub that leaves the importer, on the left; bring
     // the point where it stops to the middle of the canvas.
     let first_end = |app: &App| {
-        let (curves, _) = drawn_wires(app);
-        curves
+        drawn_wires(app)
             .iter()
             .map(|(points, _, _)| *points)
             .min_by(|a, b| a[0].x.total_cmp(&b[0].x))
@@ -3285,7 +3263,6 @@ fn the_middle_of_a_bridge_shows_as_the_pointer_nears_it() {
     // 30 px beside it: half way in. The file has a second wire, a little
     // above or below, which shows less: the pointer goes the other way.
     let other = drawn_wires(&app)
-        .0
         .iter()
         .map(|(points, _, _)| points[3])
         .filter(|end| (*end - start).length() > 2.0)

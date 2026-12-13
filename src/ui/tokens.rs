@@ -119,7 +119,6 @@ pub struct Tokens {
     // -- Wires and trace -----------------------------------------------------
     pub wire_start: Color32,
     pub wire_end: Color32,
-    pub wire_cycle_end: Color32,
     pub wire_dim: Color32,
     /// Where a wire off the selection ends: a little lighter than it starts.
     pub wire_dim_end: Color32,
@@ -197,7 +196,6 @@ impl Tokens {
             diff_mov_hi: oklch(0.72, 0.17, 245.0),
             wire_start: oklch(0.623, 0.188, 259.8),
             wire_end: oklch(0.623, 0.189, 300.0),
-            wire_cycle_end: oklch(0.66, 0.2, 28.0),
             wire_dim: oklch(0.46, 0.012, 262.0),
             wire_dim_end: oklch(0.52, 0.012, 262.0),
             trace_gold: oklch(0.7952, 0.1617, 86.05),

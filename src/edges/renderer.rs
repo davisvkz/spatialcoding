@@ -32,8 +32,6 @@ pub struct WireContext {
     /// The nodes on the screen a wire must not cross (files, or at
     /// Architecture the folder cards).
     pub obstacles: Vec<Rect>,
-    /// The edges that sit on a cycle between constructs.
-    pub cycles: HashSet<u64>,
     /// How many edges there are, to thin the stroke when there are very many.
     pub wire_count: usize,
     /// The card or file the pointer is on: its wires are lit.
@@ -66,10 +64,11 @@ pub struct WireMarks {
     pub pointed: bool,
     /// Something is selected and this is not part of it.
     pub lowlight: bool,
-    /// It has a color of its own (a change, a barrel, a re-export).
+    /// It has a color of its own (a change, a barrel, a re-export, the role
+    /// of a pinned token).
     pub own_color: bool,
-    /// It closes a cycle.
-    pub cycle: bool,
+    /// It joins a pinned symbol to one of its tokens.
+    pub pinned: bool,
 }
 
 /// The colors a wire is painted in.
@@ -81,8 +80,6 @@ pub enum WireTone {
     Own,
     /// Grey: not part of what is being read.
     Lowlight,
-    /// Blue to red.
-    Cycle,
     /// Blue to purple.
     Normal,
 }
@@ -90,19 +87,21 @@ pub enum WireTone {
 /// How a wire is painted: its colors and how strong it is, out of 255. With
 /// the trace tray open there is one rule: the trail is gold, what the trace
 /// lights and the wire under the pointer are whole, and every other wire is
-/// grey and half seen, selected or not.
+/// grey and half seen, selected or not. A wire of a pinned symbol is always
+/// read, in its own color: the pin is what the user asked to see.
 pub fn wire_tone(marks: WireMarks, tracing: bool) -> (WireTone, u8) {
     let own = |marks: WireMarks| {
         if marks.own_color {
             WireTone::Own
-        } else if marks.cycle {
-            WireTone::Cycle
         } else {
             WireTone::Normal
         }
     };
     if marks.traced {
         return (WireTone::Trace, 255);
+    }
+    if marks.pinned {
+        return (own(marks), 255);
     }
     if tracing {
         return if marks.lit || marks.pointed {
@@ -149,9 +148,11 @@ pub struct WireHover {
     pub count: usize,
 }
 
-/// A wire of a semantic level before it is painted: the edges that join the
-/// same two points are one of these, with a count.
-struct WireJob {
+/// A wire before it is painted: a use between files or constructs, or the
+/// link of a pinned symbol to one of its tokens. The wires that join the same
+/// two points are one of these, with a count. Every wire of the canvas is
+/// painted by [`paint_wires`].
+pub struct Wire {
     src: Pos2,
     tgt: Pos2,
     src_dir: f32,
@@ -169,13 +170,56 @@ struct WireJob {
     traced: bool,
     /// Lit by the trace.
     lit: bool,
-    cycle: bool,
+    /// Joins a pinned symbol to one of its tokens.
+    pinned: bool,
+    /// The most it is painted at, out of 255, whatever it is part of.
+    strength: Option<u8>,
     override_color: Option<Color32>,
     count: usize,
     source_node: u64,
     target_node: u64,
     /// Where the name of the definition is, for the labels.
     name: Option<NameSpan>,
+    /// The word its target is called by, when it has no [`NameSpan`].
+    word: Option<String>,
+}
+
+impl Wire {
+    /// The wire of a pinned symbol from its token at `src` to one of its
+    /// tokens at `tgt`, each leaving or entering on the side `*_dir` (+1
+    /// right, -1 left), in `color` and at most `strength` out of 255.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pinned(
+        (src, src_dir): (Pos2, f32),
+        (tgt, tgt_dir): (Pos2, f32),
+        color: Color32,
+        strength: u8,
+        source_node: u64,
+        target_node: u64,
+        word: String,
+    ) -> Self {
+        Self {
+            src,
+            tgt,
+            src_dir,
+            tgt_dir,
+            src_room: 0.0,
+            tgt_room: 0.0,
+            connected: false,
+            lowlight: false,
+            focused: false,
+            traced: false,
+            lit: false,
+            pinned: true,
+            strength: Some(strength),
+            override_color: Some(color),
+            count: 1,
+            source_node,
+            target_node,
+            name: None,
+            word: (!word.is_empty()).then_some(word),
+        }
+    }
 }
 
 /// How strong a wire is when nothing asks for it: the web is quiet until a
@@ -222,9 +266,6 @@ pub struct Candidate {
     changes_highlight: bool,
     /// The source is to the right of the target, in the world.
     world_backwards: bool,
-    /// Both ends are in one file: whether it goes back is read from its two
-    /// cards when they are drawn, not from the file.
-    inner: bool,
     /// The collapsed folder each end is drawn on, when it is.
     src_proxy: Option<(u64, Rect)>,
     tgt_proxy: Option<(u64, Rect)>,
@@ -290,7 +331,6 @@ pub fn candidates(
             is_connected,
             changes_highlight: config.highlight_changes && edge.change.is_changed(),
             world_backwards,
-            inner,
             src_proxy: visibility.proxy(edge.source_node),
             tgt_proxy: visibility.proxy(edge.target_node),
             src_rect,
@@ -301,8 +341,10 @@ pub fn candidates(
     out
 }
 
-pub fn draw_edges(
-    painter: &egui::Painter,
+/// The wires of the dependency edges of one layer, ready for
+/// [`paint_wires`]. `clip` is the canvas on the screen.
+pub fn collect_wires(
+    clip: Rect,
     candidates: &[Candidate],
     edges: &EdgeStore,
     nodes: &NodeStore,
@@ -314,9 +356,8 @@ pub fn draw_edges(
     projected_rect: &mut dyn FnMut(&FileNode, Option<LineSpan>) -> Option<Rect>,
     collapse: &CollapseRouting,
     layer: EdgeLayer,
-) -> Option<WireHover> {
-    let clip = painter.clip_rect();
-    let mut jobs: Vec<WireJob> = Vec::new();
+) -> Vec<Wire> {
+    let mut jobs: Vec<Wire> = Vec::new();
     let min_len_px = config.hide_short_pct * MIN_VISIBLE_LEN_PX;
     let nothing_selected = selection.count() == 0 && selection.symbols().is_empty();
     let emphasize_selection = config.emphasizes_selection();
@@ -338,7 +379,6 @@ pub fn draw_edges(
                 tgt_proxy,
                 src_rect,
                 tgt_rect,
-                inner,
                 ..
             } = *candidate;
             if (is_connected || changes_highlight) != connected_pass {
@@ -503,7 +543,7 @@ pub fn draw_edges(
                             && to.holds(edge.target_node, edge.target_span)
                     })
                 };
-                jobs.push(WireJob {
+                jobs.push(Wire {
                     src: src_screen,
                     tgt: tgt_screen,
                     src_dir,
@@ -515,27 +555,27 @@ pub fn draw_edges(
                     focused: context.focus.as_ref().is_some_and(ends),
                     traced: joins(&context.trace),
                     lit: joins(&context.lit),
-                    // Inside a file: back when the used card's left side is
-                    // left of where the user's card is left.
-                    cycle: world_backwards || (inner && tgt_screen.x < src_screen.x) || context.cycles.contains(&edge.id),
+                    pinned: false,
+                    strength: None,
                     override_color,
                     count: 1,
                     source_node: edge.source_node,
                     target_node: edge.target_node,
                     name: edge.name_span,
+                    word: None,
                 });
                 continue;
             }
         }
     }
-    paint_wires(painter, jobs, &collapse.wires, nodes, collapse.symbol_dim)
+    jobs
 }
 
 /// The edges that join the same two points become one wire with a count.
-fn merge_wires(jobs: Vec<WireJob>) -> Vec<WireJob> {
+fn merge_wires(jobs: Vec<Wire>) -> Vec<Wire> {
     type Point = (i32, i32);
     let key = |point: Pos2| -> Point { (point.x.round() as i32, point.y.round() as i32) };
-    let mut wires: Vec<WireJob> = Vec::new();
+    let mut wires: Vec<Wire> = Vec::new();
     let mut at: HashMap<(Point, Point), usize> = HashMap::new();
     for job in jobs {
         match at.entry((key(job.src), key(job.tgt))) {
@@ -546,7 +586,11 @@ fn merge_wires(jobs: Vec<WireJob>) -> Vec<WireJob> {
                 wire.focused |= job.focused;
                 wire.traced |= job.traced;
                 wire.lit |= job.lit;
-                wire.cycle |= job.cycle;
+                wire.pinned |= job.pinned;
+                wire.strength = match (wire.strength, job.strength) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    _ => None,
+                };
                 wire.lowlight &= job.lowlight;
                 wire.override_color = wire.override_color.or(job.override_color);
             }
@@ -560,7 +604,7 @@ fn merge_wires(jobs: Vec<WireJob>) -> Vec<WireJob> {
 }
 
 /// Spreads the wires that share an end along the side they share.
-fn fan_out(wires: &mut [WireJob]) {
+fn fan_out(wires: &mut [Wire]) {
     let key = |point: Pos2| (point.x.round() as i32, point.y.round() as i32);
     for at_source in [true, false] {
         let mut groups: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
@@ -594,17 +638,19 @@ fn fan_out(wires: &mut [WireJob]) {
 }
 
 /// The name a wire's end is called by in a label: the word of the definition
-/// when the edge names one, with its file.
-fn end_name(nodes: &NodeStore, node: u64, name: Option<NameSpan>) -> String {
+/// when the edge names one (or the token's `word`), with its file.
+fn end_name(nodes: &NodeStore, node: u64, name: Option<NameSpan>, word: Option<&str>) -> String {
     let Some(file) = nodes.get_file(node) else {
         return String::new();
     };
-    let word = name.and_then(|span| {
-        file.content
-            .lines()
-            .nth(span.line)?
-            .get(span.start_byte..span.end_byte)
-    });
+    let word = name
+        .and_then(|span| {
+            file.content
+                .lines()
+                .nth(span.line)?
+                .get(span.start_byte..span.end_byte)
+        })
+        .or(word);
     match word {
         Some(word) => format!("{}  ·  {word}", file.file_name()),
         None => file.file_name().to_owned(),
@@ -640,12 +686,12 @@ fn paint_pill(painter: &egui::Painter, at: Pos2, align: egui::Align2, text: &str
     painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, tokens.fg2);
 }
 
-/// Paints the wires of a semantic level: merged by their ends, spread where
-/// they share one, the quiet ones first and the ones being read on top.
-/// Returns the wire under the pointer.
-fn paint_wires(
+/// Paints wires, of the dependency edges and of the pinned symbols alike:
+/// merged by their ends, spread where they share one, the quiet ones first
+/// and the ones being read on top. Returns the wire under the pointer.
+pub fn paint_wires(
     painter: &egui::Painter,
-    jobs: Vec<WireJob>,
+    jobs: Vec<Wire>,
     context: &WireContext,
     nodes: &NodeStore,
     symbol_dim: Option<f32>,
@@ -653,31 +699,13 @@ fn paint_wires(
     let clip = painter.clip_rect();
     let mut wires = merge_wires(jobs);
     fan_out(&mut wires);
-    let shape = |wire: &WireJob| {
+    let shape = |wire: &Wire| {
         let curve = wires::direct_curve(wire.src, wire.src_dir, wire.tgt, wire.tgt_dir);
         (
             curve,
-            wires::classify(wire.cycle, curve, clip.width(), &context.obstacles),
+            wires::classify(curve, clip.width(), &context.obstacles),
         )
     };
-    // The loops that leave the same end run side by side.
-    let mut lanes: HashMap<(i32, i32), usize> = HashMap::new();
-    let lane_of: Vec<usize> = wires
-        .iter()
-        .map(|wire| {
-            if shape(wire).1 != WireKind::Cycle {
-                return 0;
-            }
-            let lane = lanes
-                .entry((
-                    wire.src.x.round() as i32,
-                    (wire.src.y / 24.0).round() as i32,
-                ))
-                .or_default();
-            *lane += 1;
-            *lane - 1
-        })
-        .collect();
     // The wire under the pointer: the nearest within reach. A bridge is
     // only where it is drawn, at its two ends.
     let hovered = context
@@ -695,10 +723,6 @@ fn paint_wires(
                             .iter()
                             .map(|stub| wires::distance_to_curve(*stub, at))
                             .fold(f32::INFINITY, f32::min),
-                        WireKind::Cycle => wires::distance_to_path(
-                            &wires::cycle_path(wire.src, wire.tgt, lane_of[index]),
-                            at,
-                        ),
                     };
                     (index, distance)
                 })
@@ -717,16 +741,17 @@ fn paint_wires(
             pointed: hovered == Some(index),
             lowlight: wire.lowlight,
             own_color: wire.override_color.is_some(),
-            cycle: false,
+            pinned: wire.pinned,
         }
     };
     let rank = |index: usize| {
         let marks = marks_of(index);
-        let read = if context.tracing {
-            marks.lit
-        } else {
-            marks.connected || marks.focused
-        };
+        let read = marks.pinned
+            || if context.tracing {
+                marks.lit
+            } else {
+                marks.connected || marks.focused
+            };
         (marks.traced, marks.pointed, read)
     };
     let mut order: Vec<usize> = (0..wires.len()).collect();
@@ -736,13 +761,8 @@ fn paint_wires(
         let wire = &wires[index];
         let pointed = hovered == Some(index);
         let (curve, kind) = shape(wire);
-        let (tone, strength) = wire_tone(
-            WireMarks {
-                cycle: kind == WireKind::Cycle,
-                ..marks_of(index)
-            },
-            context.tracing,
-        );
+        let (tone, strength) = wire_tone(marks_of(index), context.tracing);
+        let strength = wire.strength.map_or(strength, |most| strength.min(most));
         // A wire that is read whole has the marks of its way.
         let lit = strength == 255;
         let colors = match (tone, wire.override_color) {
@@ -752,11 +772,11 @@ fn paint_wires(
                 end: color,
             },
             (WireTone::Lowlight, _) => WireColors::lowlight(),
-            (WireTone::Cycle, _) => WireColors::cycle(),
             (WireTone::Normal | WireTone::Own, _) => WireColors::normal(),
         };
         // What the trace reads stays whole when a symbol dims the rest.
         let kept = wire.traced
+            || wire.pinned
             || if context.tracing {
                 wire.lit
             } else {
@@ -768,17 +788,7 @@ fn paint_wires(
         }
         let fade = strength as f32 / 255.0;
         let width = wires::weight_px(base, wire.count) + if pointed { 1.0 } else { 0.0 };
-        let arrow_from = paint_wire(
-            painter,
-            kind,
-            curve,
-            wire.src,
-            wire.tgt,
-            colors,
-            strength,
-            width,
-            lane_of[index],
-        );
+        let arrow_from = paint_wire(painter, kind, curve, colors, strength, width);
         // Every wire ends in an open arrow head.
         let head_color = colors.end.gamma_multiply(fade);
         if let Some(head) =
@@ -838,7 +848,7 @@ fn paint_wires(
                         painter,
                         first[3] + egui::vec2(6.0, 0.0),
                         egui::Align2::LEFT_CENTER,
-                        &format!("→ {}", end_name(nodes, wire.target_node, wire.name)),
+                        &format!("→ {}", target_name(nodes, wire)),
                     );
                 }
                 if clip.contains(last[0]) && !clip.contains(first[3]) {
@@ -846,11 +856,10 @@ fn paint_wires(
                         painter,
                         last[0] - egui::vec2(6.0, 0.0),
                         egui::Align2::RIGHT_CENTER,
-                        &format!("{} →", end_name(nodes, wire.source_node, None)),
+                        &format!("{} →", end_name(nodes, wire.source_node, None, None)),
                     );
                 }
             }
-            WireKind::Cycle => {}
         }
         // An end out of view is named at the border the wire leaves by.
         if kind != WireKind::Bridge {
@@ -859,14 +868,14 @@ fn paint_wires(
                     painter,
                     at,
                     egui::Align2::CENTER_CENTER,
-                    &format!("→ {}", end_name(nodes, wire.target_node, wire.name)),
+                    &format!("→ {}", target_name(nodes, wire)),
                 );
             } else if let Some(at) = wires::exit_point(wire.tgt, wire.src, clip) {
                 paint_pill(
                     painter,
                     at,
                     egui::Align2::CENTER_CENTER,
-                    &format!("{} →", end_name(nodes, wire.source_node, None)),
+                    &format!("{} →", end_name(nodes, wire.source_node, None, None)),
                 );
             }
         }
@@ -880,8 +889,8 @@ fn paint_wires(
         };
         let text = format!(
             "{}  →  {}  ·  {uses}",
-            end_name(nodes, wire.source_node, None),
-            end_name(nodes, wire.target_node, wire.name)
+            end_name(nodes, wire.source_node, None, None),
+            target_name(nodes, wire)
         );
         paint_pill(
             painter,
@@ -897,20 +906,21 @@ fn paint_wires(
     })
 }
 
-/// Paints one wire of a semantic level and returns the point the arrow head
-/// points from. A direct wire is one cubic with a color that runs along it; a
-/// bridge is its two ends; a cycle is the loop of [`wires::cycle_path`].
-#[allow(clippy::too_many_arguments)]
+/// What the target of a wire is called in a label.
+fn target_name(nodes: &NodeStore, wire: &Wire) -> String {
+    end_name(nodes, wire.target_node, wire.name, wire.word.as_deref())
+}
+
+/// Paints one wire and returns the point the arrow head points from. A
+/// direct wire is one cubic with a color that runs along it; a bridge is its
+/// two ends.
 fn paint_wire(
     painter: &egui::Painter,
     kind: WireKind,
     curve: [Pos2; 4],
-    src: Pos2,
-    tgt: Pos2,
     colors: WireColors,
     strength: u8,
     width: f32,
-    lane: usize,
 ) -> Pos2 {
     use egui::epaint::{CubicBezierShape, PathStroke};
 
@@ -954,12 +964,6 @@ fn paint_wire(
                 solid(colors.end),
             ));
             cubic(last, 0.9)
-        }
-        WireKind::Cycle => {
-            let path = wires::cycle_path(src, tgt, lane);
-            let from = path[path.len().saturating_sub(2)];
-            painter.add(egui::Shape::line(path, stroke(colors)));
-            from
         }
     }
 }
@@ -1070,13 +1074,14 @@ mod tests {
         assert_eq!(
             wire_tone(
                 WireMarks {
-                    lit: true,
-                    cycle: true,
+                    pinned: true,
+                    own_color: true,
                     ..WireMarks::default()
                 },
                 true
             ),
-            (WireTone::Cycle, 255)
+            (WireTone::Own, 255),
+            "a pinned symbol's wire is read in its own color while tracing"
         );
         assert_eq!(
             wire_tone(
@@ -1140,12 +1145,15 @@ mod tests {
         assert_eq!(
             wire_tone(
                 WireMarks {
-                    cycle: true,
+                    pinned: true,
+                    own_color: true,
+                    lowlight: true,
                     ..idle
                 },
                 false
             ),
-            (WireTone::Cycle, IDLE_STRENGTH)
+            (WireTone::Own, 255),
+            "and whatever is selected"
         );
         // Lit by a trace means nothing once the tray is closed.
         assert_eq!(

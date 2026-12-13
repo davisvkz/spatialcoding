@@ -1,6 +1,7 @@
 //! Painting of the pinned symbol graphs on the canvas: the colored blocks
-//! and name marks of each role, the token edges from the source token, the
-//! label pills at zoomed-out levels and the Out of View tags.
+//! and name marks of each role, the wires from the source token (painted with
+//! every other wire by `edges::renderer::paint_wires`), the label pills at
+//! zoomed-out levels and the Out of View tags.
 
 use std::path::Path;
 
@@ -9,6 +10,7 @@ use egui::{Color32, Pos2, Rect};
 use crate::analysis::lsp::graph::Role;
 use crate::canvas::code_text::clamp_or_mid;
 use crate::canvas::semantic::CodeRows;
+use crate::edges::renderer::Wire;
 use crate::ui::symbol_pins::Pin;
 
 /// Most overlays of one role drawn per frame, and most edges.
@@ -17,12 +19,12 @@ pub const MAX_EDGES_PER_ROLE: usize = 400;
 
 /// Alpha of the source token's white mark.
 const SOURCE_ALPHA: f32 = 0.35;
-/// Width of a token edge.
-const EDGE_WIDTH: f32 = 1.25;
 
 /// A painted token: the source of a pin (`entry` is `None`) or one entry.
 #[derive(Debug, Clone)]
 pub struct PinMark {
+    /// The file the token is in.
+    pub node: u64,
     pub pin: usize,
     pub entry: Option<usize>,
     pub role: Option<Role>,
@@ -75,13 +77,15 @@ pub fn touches(pins: &[Pin], path: &Path) -> bool {
     pins.iter().filter_map(Pin::graph).any(|g| g.source.path == path || g.entries.iter().any(|e| e.path == path))
 }
 
-/// Paints the overlays of every pin inside the file `path` (content
-/// `content`) under its code, and records the painted tokens in `marks`.
-/// With no `painter` it only records the marks: the file is off screen but
-/// the edges of its tokens still run to and from the visible ones.
+/// Paints the overlays of every pin inside the file `path` (node `node`,
+/// content `content`) under its code, and records the painted tokens in
+/// `marks`. With no `painter` it only records the marks: the file is off
+/// screen but the wires of its tokens still run to and from the visible ones.
+#[allow(clippy::too_many_arguments)]
 pub fn paint_node(
     painter: Option<&egui::Painter>,
     pins: &[Pin],
+    node: u64,
     path: &Path,
     content: &str,
     rows: &CodeRows<'_>,
@@ -118,7 +122,7 @@ pub fn paint_node(
             if let Some(painter) = painter {
                 painter.rect_filled(rect, 1.0, Color32::from_white_alpha((SOURCE_ALPHA * 255.0) as u8));
             }
-            marks.push(PinMark { pin: pin_index, entry: None, role: None, rect, label });
+            marks.push(PinMark { node, pin: pin_index, entry: None, role: None, rect, label });
         }
         for (entry_index, entry) in graph.entries.iter().enumerate().filter(|(_, e)| e.path == path) {
             let count = per_role.entry(entry.role).or_default();
@@ -132,7 +136,7 @@ pub fn paint_node(
                     if let Some(painter) = painter {
                         painter.rect_filled(rect, 1.0, color(entry.role, alpha));
                     }
-                    marks.push(PinMark { pin: pin_index, entry: Some(entry_index), role: Some(entry.role), rect, label });
+                    marks.push(PinMark { node, pin: pin_index, entry: Some(entry_index), role: Some(entry.role), rect, label });
                 }
             } else if let Some(painter) = painter {
                 // A context block: the lines of the range, across the node.
@@ -153,7 +157,7 @@ pub fn paint_node(
     }
 }
 
-/// The alpha of a token edge by role: a reference .5 (.1 when crowded), a
+/// The alpha of a pinned symbol's wire by role: a reference .5 (.1 when crowded), a
 /// type definition .55, an implementation .52, an incoming callsite .8 and
 /// .5 for the rest.
 fn edge_alpha(role: Role, crowded: bool) -> f32 {
@@ -172,21 +176,12 @@ fn edge_alpha(role: Role, crowded: bool) -> f32 {
     }
 }
 
-/// Length and half-width, in screen pixels, of the arrowhead on a token edge.
-const ARROW_LEN: f32 = 7.0;
-const ARROW_HALF_WIDTH: f32 = 4.0;
-
-/// The triangle (`|>`) whose tip is `tip`, pointing right when `rightwards`
-/// and left otherwise: the way an edge arrives on its target token.
-fn arrow_head(tip: Pos2, rightwards: bool) -> [Pos2; 3] {
-    let back = if rightwards { -ARROW_LEN } else { ARROW_LEN };
-    [tip, Pos2::new(tip.x + back, tip.y - ARROW_HALF_WIDTH), Pos2::new(tip.x + back, tip.y + ARROW_HALF_WIDTH)]
-}
-
-/// Bezier edges from each pin's source token to its token entries, a label
-/// pill on every token when `pills` (zoomed out). Needs the marks `paint_node`
-/// recorded for all nodes.
-pub fn paint_connections(painter: &egui::Painter, pins: &[Pin], marks: &[PinMark], pills: bool) {
+/// The wires from each pin's source token to its token entries, for
+/// `edges::renderer::paint_wires`. A wire leaves the side of the source that
+/// faces its target and enters the target on its nearer side, in the color of
+/// the target's role. Needs the marks `paint_node` recorded for all nodes.
+pub fn token_wires(pins: &[Pin], marks: &[PinMark]) -> Vec<Wire> {
+    let mut wires = Vec::new();
     let mut per_role: std::collections::HashMap<Role, usize> = std::collections::HashMap::new();
     for (pin_index, pin) in pins.iter().enumerate() {
         let crowded = crowded(pin);
@@ -198,33 +193,36 @@ pub fn paint_connections(painter: &egui::Painter, pins: &[Pin], marks: &[PinMark
                 continue;
             }
             *count += 1;
-            // Leave from the side of the source that faces the target and
-            // end on the nearer side of the target, anchored at the column.
             let right = mark.rect.center().x >= source.rect.center().x;
-            let start = if right { source.rect.right_center() } else { source.rect.left_center() };
-            let end = if right { mark.rect.left_center() } else { mark.rect.right_center() };
-            let reach = ((end.x - start.x).abs() * 0.4).max(24.0) * if right { 1.0 } else { -1.0 };
-            let stroke = egui::Stroke::new(EDGE_WIDTH, color(role, edge_alpha(role, crowded)));
-            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
-                [start, start + egui::vec2(reach, 0.0), end - egui::vec2(reach, 0.0), end],
-                false,
-                Color32::TRANSPARENT,
-                stroke,
+            let (start, end, way) = if right {
+                (source.rect.right_center(), mark.rect.left_center(), 1.0)
+            } else {
+                (source.rect.left_center(), mark.rect.right_center(), -1.0)
+            };
+            wires.push(Wire::pinned(
+                (start, way),
+                (end, -way),
+                color(role, 1.0),
+                (edge_alpha(role, crowded) * 255.0).round() as u8,
+                source.node,
+                mark.node,
+                mark.label.clone(),
             ));
-            // The pointed token gets the arrowhead; the source stays as it is.
-            painter.add(egui::Shape::convex_polygon(arrow_head(end, right).to_vec(), stroke.color, egui::Stroke::NONE));
         }
     }
-    if pills {
-        for mark in marks.iter().filter(|m| !m.label.is_empty()) {
-            let tint = mark.role.map_or(Color32::WHITE, |r| color(r, 1.0));
-            let galley = painter.layout_no_wrap(mark.label.clone(), egui::FontId::proportional(11.0), Color32::WHITE);
-            let size = galley.size() + egui::vec2(10.0, 4.0);
-            let rect = Rect::from_min_size(mark.rect.left_top() - egui::vec2(0.0, size.y + 2.0), size);
-            painter.rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(0x16, 0x16, 0x18, 235));
-            painter.rect_stroke(rect, 5.0, egui::Stroke::new(1.0_f32, tint.gamma_multiply(0.8)), egui::StrokeKind::Inside);
-            painter.galley(rect.min + egui::vec2(5.0, 2.0), galley, Color32::WHITE);
-        }
+    wires
+}
+
+/// A label pill above every pinned token, for the zoomed-out levels.
+pub fn paint_pills(painter: &egui::Painter, marks: &[PinMark]) {
+    for mark in marks.iter().filter(|m| !m.label.is_empty()) {
+        let tint = mark.role.map_or(Color32::WHITE, |r| color(r, 1.0));
+        let galley = painter.layout_no_wrap(mark.label.clone(), egui::FontId::proportional(11.0), Color32::WHITE);
+        let size = galley.size() + egui::vec2(10.0, 4.0);
+        let rect = Rect::from_min_size(mark.rect.left_top() - egui::vec2(0.0, size.y + 2.0), size);
+        painter.rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(0x16, 0x16, 0x18, 235));
+        painter.rect_stroke(rect, 5.0, egui::Stroke::new(1.0_f32, tint.gamma_multiply(0.8)), egui::StrokeKind::Inside);
+        painter.galley(rect.min + egui::vec2(5.0, 2.0), galley, Color32::WHITE);
     }
 }
 
@@ -282,20 +280,6 @@ mod tests {
         assert_eq!(line_byte("a🚀b", 3), 5, "an astral char is two UTF-16 units");
         assert_eq!(columns("\tfoo", 1), 4);
         assert_eq!(columns("abc", 2), 2);
-    }
-
-    #[test]
-    fn the_arrowhead_points_at_the_target_from_either_side() {
-        let tip = Pos2::new(100.0, 50.0);
-        let [t, a, b] = arrow_head(tip, true);
-        assert_eq!(t, tip);
-        assert!(a.x < tip.x && b.x < tip.x, "pointing right: the base is on the left");
-        assert_eq!(a.x, b.x, "the base is a vertical bar");
-        assert_eq!(a.y, 50.0 - ARROW_HALF_WIDTH);
-        assert_eq!(b.y, 50.0 + ARROW_HALF_WIDTH);
-        let [t, a, b] = arrow_head(tip, false);
-        assert_eq!(t, tip);
-        assert!(a.x > tip.x && b.x > tip.x, "pointing left: the base is on the right");
     }
 
     #[test]

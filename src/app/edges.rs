@@ -1,6 +1,5 @@
 //! The wires of a frame: what they need to know of the canvas (obstacles,
-//! cycles, the trace, the card under the pointer) and where their ends meet
-//! the code.
+//! the trace, the card under the pointer) and where their ends meet the code.
 
 use super::level::{code_rows, semantic_area};
 use super::SpatialCodingApp;
@@ -15,8 +14,8 @@ use crate::nodes::lod::{LodLevel, RenderMode};
 use crate::state::AppState;
 
 impl SpatialCodingApp {
-    /// What the wires of a semantic level need of this frame: the nodes on the
-    /// screen they must not cross, and the edges on a cycle.
+    /// What the wires need of this frame: the nodes on the screen they must
+    /// not cross, the trace and the card under the pointer.
     fn wire_context(&self) -> edge_renderer::WireContext {
         let mode = self.state.canvas_mode();
         let store = &self.state.node_store;
@@ -49,7 +48,6 @@ impl SpatialCodingApp {
         };
         edge_renderer::WireContext {
             obstacles,
-            cycles: self.state.relations.cycle_edges().clone(),
             wire_count: self.state.edge_store.len(),
             focus: self.wire_focus(),
             pointer: self.state.hover_screen,
@@ -74,6 +72,9 @@ impl SpatialCodingApp {
         Some(edge_renderer::WireFocus { node, lines })
     }
 
+    /// Paints the wires of one layer: the dependency edges that lie on it and,
+    /// above the nodes, the wires of the pinned symbols, all by the one wire
+    /// painter. Returns the wire under the pointer.
     pub(super) fn draw_edges(
         &mut self,
         painter: &egui::Painter,
@@ -81,13 +82,19 @@ impl SpatialCodingApp {
         layer: edge_renderer::EdgeLayer,
     ) -> Option<edge_renderer::WireHover> {
         profiling::function_scope!();
-        let wires = self.wire_context();
+        let wire_context = self.wire_context();
         let symbol_dim = self.symbol_dim();
         let (state, blocks, highlighter) = (&self.state, &self.semantic_blocks, &mut self.highlighter);
         let mut symbol_rect = |node: &FileNode, name: NameSpan| name_rect(state, blocks, highlighter, painter, node, name);
         let mut projected_anchor = |node: &FileNode, span: Option<LineSpan>| projected_anchor(state, blocks, node, span);
-        edge_renderer::draw_edges(
-            painter,
+        let routing = edge_renderer::CollapseRouting {
+            merge: state.settings.folders.merge_collapsed_edges || state.canvas_mode() == CanvasMode::Architecture,
+            over_cards: matches!(state.canvas_mode(), CanvasMode::Module | CanvasMode::Code),
+            symbol_dim,
+            wires: wire_context,
+        };
+        let mut wires = edge_renderer::collect_wires(
+            painter.clip_rect(),
             candidates,
             &state.edge_store,
             &state.node_store,
@@ -97,15 +104,14 @@ impl SpatialCodingApp {
             state.settings.font_size,
             &mut symbol_rect,
             &mut projected_anchor,
-            &edge_renderer::CollapseRouting {
-                merge: state.settings.folders.merge_collapsed_edges
-                    || state.canvas_mode() == CanvasMode::Architecture,
-                over_cards: matches!(state.canvas_mode(), CanvasMode::Module | CanvasMode::Code),
-                symbol_dim,
-                wires,
-            },
+            &routing,
             layer,
-        )
+        );
+        // The pinned symbols' tokens were marked while the nodes were drawn.
+        if layer == edge_renderer::EdgeLayer::Above {
+            wires.extend(crate::ui::pin_overlay::token_wires(state.lsp.pins.pins(), &self.pin_marks));
+        }
+        edge_renderer::paint_wires(painter, wires, &routing.wires, &state.node_store, symbol_dim)
     }
 
     /// LSP "Dim Dependency Edges": how much the wires are dimmed while a

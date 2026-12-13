@@ -16,18 +16,18 @@ use crate::ui::widgets::caps_label;
 pub enum Sample {
     Direct,
     Bridge,
-    Cycle,
+    Pinned,
     Trace,
 }
 
 impl Sample {
-    pub const ALL: [Self; 4] = [Self::Direct, Self::Bridge, Self::Cycle, Self::Trace];
+    pub const ALL: [Self; 4] = [Self::Direct, Self::Bridge, Self::Pinned, Self::Trace];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Direct => "Direct: one construct uses another",
             Self::Bridge => "Bridge: a long wire, only its ends",
-            Self::Cycle => "Cycle: the use goes back",
+            Self::Pinned => "Pinned symbol: its role's color",
             Self::Trace => "Traced path",
         }
     }
@@ -35,7 +35,12 @@ impl Sample {
     fn colors(self) -> WireColors {
         match self {
             Self::Direct | Self::Bridge => WireColors::normal(),
-            Self::Cycle => WireColors::cycle(),
+            Self::Pinned => {
+                // A definition's color, one of the roles a pin's wire takes.
+                let [r, g, b] = crate::analysis::lsp::graph::Role::DefSel.color();
+                let color = Color32::from_rgb(r, g, b);
+                WireColors { start: color, end: color }
+            }
             Self::Trace => WireColors::trace(),
         }
     }
@@ -144,29 +149,7 @@ fn paint_sample(painter: &egui::Painter, rect: Rect, sample: Sample) {
             line(at(0.0), at(wires::STUB_FRACTION), colors.start);
             line(at(1.0 - wires::STUB_FRACTION), at(1.0), colors.end);
         }
-        Sample::Cycle => {
-            // The loop: out, down, back and in.
-            let (top, bottom) = (rect.top() + 3.0, rect.bottom() - 2.0);
-            let points = [
-                Pos2::new(rect.center().x, top),
-                Pos2::new(rect.right() - 4.0, top),
-                Pos2::new(rect.right() - 4.0, bottom),
-                Pos2::new(rect.left() + 4.0, bottom),
-                Pos2::new(rect.left() + 4.0, top),
-                Pos2::new(rect.center().x - 6.0, top),
-            ];
-            for (index, pair) in points.windows(2).enumerate() {
-                line(pair[0], pair[1], colors.at(index as f32 / 4.0));
-            }
-            if let Some(head) = wires::arrow_head(points[4], points[5], 0.8) {
-                painter.add(egui::Shape::line(
-                    head.to_vec(),
-                    Stroke::new(1.5_f32, colors.end),
-                ));
-            }
-            return;
-        }
-        Sample::Direct | Sample::Trace => {
+        Sample::Direct | Sample::Pinned | Sample::Trace => {
             const STEPS: usize = 8;
             for step in 0..STEPS {
                 let (a, b) = (step as f32 / STEPS as f32, (step + 1) as f32 / STEPS as f32);
@@ -192,8 +175,9 @@ mod tests {
         assert!(labels.iter().all(|label| !label.is_empty()));
         let unique: std::collections::HashSet<_> = labels.iter().collect();
         assert_eq!(unique.len(), Sample::ALL.len());
-        // A cycle, the traced path and a direct wire end in different colors.
-        let ends = [Sample::Direct, Sample::Cycle, Sample::Trace].map(|sample| sample.colors().end);
+        // A pinned symbol's wire, the traced path and a direct wire end in
+        // different colors.
+        let ends = [Sample::Direct, Sample::Pinned, Sample::Trace].map(|sample| sample.colors().end);
         assert!(ends[0] != ends[1] && ends[1] != ends[2] && ends[0] != ends[2]);
         assert_eq!(
             Sample::Bridge.colors(),

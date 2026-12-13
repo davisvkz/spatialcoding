@@ -337,13 +337,60 @@ fn dim_dependency_edges_outlasts_the_symbols_by_half_a_second() {
     assert_eq!(spatialcoding::ui::lsp_panel::DIM_RESTORE_DELAY, 0.5);
 }
 
-/// Token edges of pinned symbols: cubic Béziers with a translucent stroke.
-fn token_edges(app: &App) -> usize {
+
+/// The wires of pinned symbols: cubics of the one wire system, in a role's
+/// color.
+fn token_wires(app: &App) -> Vec<[egui::Pos2; 4]> {
     frame_shapes(app)
         .iter()
-        .filter(|s| matches!(s, egui::Shape::CubicBezier(b)
-            if matches!(b.stroke.color, egui::epaint::ColorMode::Solid(c) if c.a() > 0 && c.a() < 200)))
-        .count()
+        .filter_map(|s| match s {
+            egui::Shape::CubicBezier(b) => match b.stroke.color {
+                egui::epaint::ColorMode::Solid(c) if role_colored(c) => Some(b.points),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+fn token_edges(app: &App) -> usize {
+    token_wires(app).len()
+}
+
+#[test]
+fn a_pinned_symbols_wires_are_wires_of_the_one_system() {
+    let (mut app, _fx, uses, _defs) = symbol_canvas();
+    pinned(&mut app, "greet", Modifiers::NONE, 1);
+    let center = app.node_center(uses);
+    app.show_at(center, CANVAS_SPOT);
+    let wires = token_wires(&app);
+    assert!(!wires.is_empty(), "the pin has wires in its roles' colors");
+    let shapes = frame_shapes(&app);
+    // Every wire ends in the open chevron of the wire system, not a filled
+    // triangle of its own.
+    let chevrons = shapes
+        .iter()
+        .filter(|s| matches!(s, egui::Shape::Path(p) if p.points.len() == 3 && !p.closed
+            && matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if role_colored(c))))
+        .count();
+    assert!(chevrons >= wires.len(), "{chevrons} chevrons for {} wires", wires.len());
+    assert!(
+        !shapes.iter().any(|s| matches!(s, egui::Shape::Path(p) if p.closed && p.points.len() == 3 && role_colored(p.fill))),
+        "no filled arrowhead"
+    );
+    // Under the pointer it is read like any wire: thicker, and named.
+    let canvas = app.app_state().canvas_rect;
+    let middle = wires
+        .iter()
+        .map(|points| spatialcoding::edges::geometry::cubic(*points, 0.5))
+        .find(|middle| canvas.shrink(20.0).contains(*middle))
+        .expect("a wire crosses the canvas");
+    app.input_mut().events.push(egui::Event::PointerMoved(middle));
+    app.run();
+    let named = frame_shapes(&app)
+        .iter()
+        .any(|s| matches!(s, egui::Shape::Text(t) if t.galley.job.text.contains("1 use")));
+    assert!(named, "the wire under the pointer says what it joins");
 }
 
 #[test]
