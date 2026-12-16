@@ -8,6 +8,13 @@ O job de testes roda nos pushes e pull requests, com concorrência limitada para
 
 - `.github/workflows/ci.yml::jobs.test`
 
+## Fixture de documentação no checkout
+
+O [teste do showcase](spatialcoding://construct?path=tests%2Fe2e%2Fshowcase.rs%3A%3Aevery_language_and_document_has_local_links_without_a_language_server) precisa do destino Markdown no checkout. A regra geral `docs/` ocultava esse arquivo do Git: sem ele, a relação entre o README e as notas de arquitetura não existia no runner.
+
+- `examples/showcase/docs/architecture.md::Architecture`
+- `tests/e2e/showcase.rs::every_language_and_document_has_local_links_without_a_language_server()`
+
 ## Pacote a partir da tag
 
 O job de release usa a tag da publicação ou a entrada manual, compila o [executável spatial](spatialcoding://construct?path=src%2Fcli.rs%3A%3AUSAGE), arquiva binário e licença, gera SHA-256 e envia os arquivos para a release correspondente.
