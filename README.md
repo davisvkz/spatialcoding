@@ -12,6 +12,20 @@ Spatial é um aplicativo desktop para explorar código em um canvas: arquivos e 
 - Painéis de alterações Git, rastreamento de relações e overlays em `.spatial/docs/`.
 - Servidor MCP local opcional para integração com agentes.
 
+## Baixar para Linux
+
+As [releases](https://github.com/davisvkz/spatialcoding/releases) incluem um arquivo `spatial-vX.Y.Z-linux-x86_64-ubuntu22.04.tar.gz` gerado no GitHub Actions, com o executável e a licença. Para a versão 0.1.0:
+
+```sh
+curl -LO https://github.com/davisvkz/spatialcoding/releases/download/v0.1.0/spatial-v0.1.0-linux-x86_64-ubuntu22.04.tar.gz
+curl -LO https://github.com/davisvkz/spatialcoding/releases/download/v0.1.0/spatial-v0.1.0-linux-x86_64-ubuntu22.04.tar.gz.sha256
+sha256sum -c spatial-v0.1.0-linux-x86_64-ubuntu22.04.tar.gz.sha256
+tar -xzf spatial-v0.1.0-linux-x86_64-ubuntu22.04.tar.gz
+./spatial/spatial /caminho/do/projeto
+```
+
+Esse build é para **Linux x86_64 (Ubuntu 22.04)** e pode exigir bibliotecas gráficas do sistema. Não é um AppImage nem há garantia de funcionar em qualquer distribuição; em outra plataforma, compile a partir do código-fonte.
+
 ## Compilar e executar
 
 Requer Rust com suporte à edição 2024 e um ambiente Linux com as bibliotecas de sistema necessárias ao eframe. Para usar recursos de símbolos e referências, instale o servidor de linguagem correspondente ou faça o download pelo diálogo **Language Servers** no aplicativo.
@@ -31,7 +45,7 @@ spatial /caminho/do/projeto
 
 Sem uma pasta, o aplicativo abre a tela inicial. Use `spatial --help` para ver as opções. Para conectar um cliente MCP, inicie o aplicativo e configure o comando `spatial --mcp` no cliente.
 
-Esta primeira release distribui o código-fonte pelo GitHub; não há binário Linux portátil anexado. O nome interno da biblioteca Rust e as variáveis de ambiente `SPATIALCODING_*` foram preservados. Dados de versões anteriores em diretórios `spatialcoding` não são migrados automaticamente para `spatial`.
+O nome interno da biblioteca Rust e as variáveis de ambiente `SPATIALCODING_*` foram preservados. Dados de versões anteriores em diretórios `spatialcoding` não são migrados automaticamente para `spatial`.
 
 ## Desenvolvimento
 
