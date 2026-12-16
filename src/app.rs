@@ -106,7 +106,7 @@ impl SpatialCodingApp {
         }
     }
 
-    /// Starts the socket an MCP server (`spatialcoding --mcp`) connects to.
+    /// Starts the socket an MCP server (`spatial --mcp`) connects to.
     /// Off by default so tests do not open sockets.
     #[cfg(unix)]
     pub fn enable_bridge(&mut self) {

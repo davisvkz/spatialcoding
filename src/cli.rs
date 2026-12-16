@@ -3,15 +3,15 @@
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-Usage: spatialcoding [DIR] [--open FILE]... [--open-all] [--layout]
-       spatialcoding --mcp
+Usage: spatial [DIR] [--open FILE]... [--open-all] [--layout]
+       spatial --mcp
 
   DIR            folder to load as the workspace
   --open FILE    open FILE (relative to DIR) on the canvas; repeatable
   --open-all     open every text file in DIR (same as Ctrl+Shift+O)
   --layout       apply the hierarchical layout after opening files
   --mcp          run as an MCP server over stdio for an agent, talking to the
-                 running app (add it to your MCP config as `spatialcoding --mcp`)
+                 running app (add it to your MCP config as `spatial --mcp`)
   -h, --help     show this help";
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -73,7 +73,11 @@ impl StartupOptions {
         }
         for file in &self.open {
             if !dir.join(file).is_file() {
-                return Err(format!("no such file in {}: {}", dir.display(), file.display()));
+                return Err(format!(
+                    "no such file in {}: {}",
+                    dir.display(),
+                    file.display()
+                ));
             }
         }
         self.dir = Some(dir);
@@ -110,7 +114,15 @@ mod tests {
 
     #[test]
     fn parses_dir_files_and_flags_in_any_order() {
-        let cmd = run(&["--open", "src/a.rs", "proj", "--layout", "--open", "b.rs", "--open-all"]);
+        let cmd = run(&[
+            "--open",
+            "src/a.rs",
+            "proj",
+            "--layout",
+            "--open",
+            "b.rs",
+            "--open-all",
+        ]);
         assert_eq!(
             cmd,
             Ok(Command::Run(StartupOptions {
@@ -171,6 +183,9 @@ mod tests {
             dir: Some(dir.path().join("src/a.rs")),
             ..Default::default()
         };
-        assert!(file_as_dir.resolve().unwrap_err().contains("not a directory"));
+        assert!(file_as_dir
+            .resolve()
+            .unwrap_err()
+            .contains("not a directory"));
     }
 }

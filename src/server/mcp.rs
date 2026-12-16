@@ -1,4 +1,4 @@
-//! The MCP server (`spatialcoding --mcp`): JSON-RPC 2.0 over stdio, one JSON
+//! The MCP server (`spatial --mcp`): JSON-RPC 2.0 over stdio, one JSON
 //! message per line, written by hand on serde_json (decision-8). It speaks
 //! `initialize`, `ping`, `tools/list` and `tools/call`; every tool call is
 //! forwarded to the running app through a [`Backend`].
@@ -73,12 +73,20 @@ pub trait Backend {
 }
 
 /// Reads requests from `input` until it ends, writing the answers to `output`.
-pub fn serve(mut input: impl BufRead, mut output: impl Write, backend: &mut dyn Backend) -> std::io::Result<()> {
+pub fn serve(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    backend: &mut dyn Backend,
+) -> std::io::Result<()> {
     loop {
         let line = match read_capped_line(&mut input, MAX_REQUEST_BYTES)? {
             Line::Eof => break,
             Line::TooLong => {
-                writeln!(output, "{}", error_reply(Value::Null, -32600, "request too large"))?;
+                writeln!(
+                    output,
+                    "{}",
+                    error_reply(Value::Null, -32600, "request too large")
+                )?;
                 continue;
             }
             Line::Text(line) => line,
@@ -87,7 +95,11 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write, backend: &mut dyn 
             continue;
         }
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
-            writeln!(output, "{}", error_reply(Value::Null, -32700, "parse error"))?;
+            writeln!(
+                output,
+                "{}",
+                error_reply(Value::Null, -32700, "parse error")
+            )?;
             continue;
         };
         if let Some(reply) = respond(&message, backend) {
@@ -129,17 +141,28 @@ pub fn respond(message: &Value, backend: &mut dyn Backend) -> Option<Value> {
             })).collect::<Vec<_>>()
         }),
         "tools/call" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+            let name = params
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
             if !api::tools().iter().any(|t| t.name == name) {
                 return Some(error_reply(id, -32602, &format!("unknown tool {name}")));
             }
             match backend.call(name, &args) {
-                Ok(value) => json!({"content": [{"type": "text", "text": render(&value)}], "isError": false}),
+                Ok(value) => {
+                    json!({"content": [{"type": "text", "text": render(&value)}], "isError": false})
+                }
                 Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
             }
         }
-        _ => return Some(error_reply(id, -32601, &format!("method not found: {method}"))),
+        _ => {
+            return Some(error_reply(
+                id,
+                -32601,
+                &format!("method not found: {method}"),
+            ))
+        }
     };
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
@@ -165,7 +188,11 @@ pub struct AppBackend {
 #[cfg(unix)]
 impl AppBackend {
     pub fn new(dir: std::path::PathBuf) -> Self {
-        Self { dir, client: None, name: None }
+        Self {
+            dir,
+            client: None,
+            name: None,
+        }
     }
 
     fn client(&mut self) -> Result<&mut super::bridge::Client, String> {
@@ -227,7 +254,11 @@ mod tests {
         let mut out = Vec::new();
         let mut fake = Fake { names: Vec::new() };
         serve(input.as_bytes(), &mut out, &mut fake).unwrap();
-        let replies = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let replies = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
         (replies, fake)
     }
 
@@ -245,7 +276,17 @@ mod tests {
         assert_eq!(fake.names, ["claude-code"]);
         let tools = replies[1]["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-        assert_eq!(names, ["list_commands", "use_command", "query", "search", "lsp_servers", "read_docs"]);
+        assert_eq!(
+            names,
+            [
+                "list_commands",
+                "use_command",
+                "query",
+                "search",
+                "lsp_servers",
+                "read_docs"
+            ]
+        );
         assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
     }
 
@@ -260,10 +301,16 @@ mod tests {
         assert_eq!(replies[0]["result"]["content"][0]["text"], "guide text");
         assert_eq!(replies[0]["result"]["isError"], false);
         let text = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("\"nodes\": 2") && text.contains("what"), "{text}");
+        assert!(
+            text.contains("\"nodes\": 2") && text.contains("what"),
+            "{text}"
+        );
         assert_eq!(replies[2]["result"]["isError"], true);
         assert_eq!(replies[2]["result"]["content"][0]["text"], "boom");
-        assert_eq!(replies[3]["error"]["code"], -32602, "an unknown tool is a protocol error");
+        assert_eq!(
+            replies[3]["error"]["code"], -32602,
+            "an unknown tool is a protocol error"
+        );
     }
 
     #[test]
@@ -275,7 +322,12 @@ mod tests {
         assert_eq!(replies[0]["result"], json!({}));
         assert_eq!(replies[1]["error"]["code"], -32601);
         let mut out = Vec::new();
-        serve("not json\n".as_bytes(), &mut out, &mut Fake { names: vec![] }).unwrap();
+        serve(
+            "not json\n".as_bytes(),
+            &mut out,
+            &mut Fake { names: vec![] },
+        )
+        .unwrap();
         let reply: Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(reply["error"]["code"], -32700);
     }
@@ -283,16 +335,46 @@ mod tests {
     #[test]
     fn a_line_over_the_cap_is_dropped_and_the_next_one_still_reads() {
         let mut input = std::io::Cursor::new(b"short\r\n123456789\nok\n\nlast".to_vec());
-        assert_eq!(read_capped_line(&mut input, 8).unwrap(), Line::Text("short".into()), "CRLF is trimmed");
-        assert_eq!(read_capped_line(&mut input, 8).unwrap(), Line::TooLong, "nine bytes over a cap of eight");
-        assert_eq!(read_capped_line(&mut input, 8).unwrap(), Line::Text("ok".into()), "the stream stayed in sync");
-        assert_eq!(read_capped_line(&mut input, 8).unwrap(), Line::Text(String::new()), "an empty line");
-        assert_eq!(read_capped_line(&mut input, 8).unwrap(), Line::Text("last".into()), "no newline at the end");
+        assert_eq!(
+            read_capped_line(&mut input, 8).unwrap(),
+            Line::Text("short".into()),
+            "CRLF is trimmed"
+        );
+        assert_eq!(
+            read_capped_line(&mut input, 8).unwrap(),
+            Line::TooLong,
+            "nine bytes over a cap of eight"
+        );
+        assert_eq!(
+            read_capped_line(&mut input, 8).unwrap(),
+            Line::Text("ok".into()),
+            "the stream stayed in sync"
+        );
+        assert_eq!(
+            read_capped_line(&mut input, 8).unwrap(),
+            Line::Text(String::new()),
+            "an empty line"
+        );
+        assert_eq!(
+            read_capped_line(&mut input, 8).unwrap(),
+            Line::Text("last".into()),
+            "no newline at the end"
+        );
         assert_eq!(read_capped_line(&mut input, 8).unwrap(), Line::Eof);
         // Exactly at the cap is accepted; a tiny buffer splits the line into many reads.
-        let mut at_cap = std::io::BufReader::with_capacity(2, std::io::Cursor::new(b"12345678\n123456789".to_vec()));
-        assert_eq!(read_capped_line(&mut at_cap, 8).unwrap(), Line::Text("12345678".into()));
-        assert_eq!(read_capped_line(&mut at_cap, 8).unwrap(), Line::TooLong, "an oversized last line without a newline");
+        let mut at_cap = std::io::BufReader::with_capacity(
+            2,
+            std::io::Cursor::new(b"12345678\n123456789".to_vec()),
+        );
+        assert_eq!(
+            read_capped_line(&mut at_cap, 8).unwrap(),
+            Line::Text("12345678".into())
+        );
+        assert_eq!(
+            read_capped_line(&mut at_cap, 8).unwrap(),
+            Line::TooLong,
+            "an oversized last line without a newline"
+        );
         assert_eq!(read_capped_line(&mut at_cap, 8).unwrap(), Line::Eof);
     }
 
@@ -305,7 +387,11 @@ mod tests {
         input.push(b'\n');
         let mut out = Vec::new();
         serve(std::io::Cursor::new(input), &mut out, &mut backend).unwrap();
-        let replies: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let replies: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
         assert_eq!(replies.len(), 2);
         assert_eq!(replies[0]["error"]["message"], "request too large");
         assert_eq!(replies[1]["id"], 7);

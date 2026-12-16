@@ -23,13 +23,13 @@
 use std::any::Any;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::prelude::*;
-use tracing_subscriber::{EnvFilter, fmt};
+use tracing_subscriber::{fmt, EnvFilter};
 
 /// What the file keeps when `SPATIALCODING_LOG` is not set: the app's own
 /// debug events (every background job's span) and the dependencies' warnings
@@ -74,18 +74,23 @@ impl Guard {
 }
 
 /// Where the log files go: `SPATIALCODING_LOG_DIR`, else
-/// `$XDG_STATE_HOME/spatialcoding/logs`, else `~/.local/state/spatialcoding/logs`.
+/// `$XDG_STATE_HOME/spatial/logs`, else `~/.local/state/spatial/logs`.
 pub fn log_dir() -> Option<PathBuf> {
     log_dir_from(|name| std::env::var_os(name))
 }
 
 fn log_dir_from(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    let set = |name: &str| var(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    let set = |name: &str| {
+        var(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
     if let Some(dir) = set("SPATIALCODING_LOG_DIR") {
         return Some(dir);
     }
-    let state = set("XDG_STATE_HOME").or_else(|| set("HOME").map(|home| home.join(".local").join("state")))?;
-    Some(state.join("spatialcoding").join("logs"))
+    let state = set("XDG_STATE_HOME")
+        .or_else(|| set("HOME").map(|home| home.join(".local").join("state")))?;
+    Some(state.join("spatial").join("logs"))
 }
 
 /// The name of the log file of a run started at `unix_secs` (UTC) by process
@@ -103,13 +108,18 @@ fn run_file_name(mode: Mode, unix_secs: u64, pid: u32) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     let (h, m, s) = (secs / 3_600, secs % 3_600 / 60, secs % 60);
-    format!("{}-{year:04}{month:02}{day:02}-{h:02}{m:02}{s:02}-{pid}.jsonl", mode.prefix())
+    format!(
+        "{}-{year:04}{month:02}{day:02}-{h:02}{m:02}{s:02}-{pid}.jsonl",
+        mode.prefix()
+    )
 }
 
 /// Removes the oldest log files of `mode` in `dir` so that `keep` are left.
 fn prune(dir: &std::path::Path, mode: Mode, keep: usize) {
     let start = format!("{}-", mode.prefix());
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut runs: Vec<PathBuf> = entries
         .flatten()
         .map(|entry| entry.path())
@@ -129,11 +139,17 @@ fn prune(dir: &std::path::Path, mode: Mode, keep: usize) {
 /// Creates this run's log file in `dir`, after removing old runs.
 fn create_run_file(dir: &std::path::Path, mode: Mode) -> std::io::Result<(PathBuf, std::fs::File)> {
     std::fs::create_dir_all(dir)?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
     let path = dir.join(run_file_name(mode, now, std::process::id()));
     // The new file counts among the kept ones.
     prune(dir, mode, KEPT_FILES.saturating_sub(1));
-    let file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?;
     Ok((path, file))
 }
 
@@ -149,44 +165,52 @@ fn file_filter_from(value: Option<String>) -> Option<String> {
 /// Installs the global subscriber (stderr and this run's file) and the panic
 /// hook. Call once, first thing in `main`.
 pub fn init(mode: Mode) -> Guard {
-    let stderr_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
-    let stderr = fmt::layer().with_writer(std::io::stderr).with_filter(stderr_filter);
+    let stderr_filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
+    let stderr = fmt::layer()
+        .with_writer(std::io::stderr)
+        .with_filter(stderr_filter);
 
     let mut file_error = None;
     let mut log_file = None;
     let mut guard = None;
-    let file = match (file_filter_from(std::env::var("SPATIALCODING_LOG").ok()), log_dir()) {
-        (Some(filter), Some(folder)) => {
-            match create_run_file(&folder, mode) {
-                Ok((path, file)) => {
-                    let (writer, worker) = tracing_appender::non_blocking(file);
-                    guard = Some(worker);
-                    log_file = Some(path);
-                    let filter = EnvFilter::try_new(&filter).unwrap_or_else(|e| {
+    let file = match (
+        file_filter_from(std::env::var("SPATIALCODING_LOG").ok()),
+        log_dir(),
+    ) {
+        (Some(filter), Some(folder)) => match create_run_file(&folder, mode) {
+            Ok((path, file)) => {
+                let (writer, worker) = tracing_appender::non_blocking(file);
+                guard = Some(worker);
+                log_file = Some(path);
+                let filter = EnvFilter::try_new(&filter).unwrap_or_else(|e| {
                         file_error = Some(format!("SPATIALCODING_LOG {filter:?} is not a filter ({e}); using {DEFAULT_FILE_FILTER:?}"));
                         EnvFilter::new(DEFAULT_FILE_FILTER)
                     });
-                    Some(
-                        fmt::layer()
-                            .json()
-                            .with_writer(writer)
-                            .with_thread_names(true)
-                            .with_current_span(true)
-                            .with_span_list(false)
-                            .with_span_events(FmtSpan::CLOSE)
-                            .with_filter(filter),
-                    )
-                }
-                Err(e) => {
-                    file_error = Some(format!("no log file in {}: {e}", folder.display()));
-                    None
-                }
+                Some(
+                    fmt::layer()
+                        .json()
+                        .with_writer(writer)
+                        .with_thread_names(true)
+                        .with_current_span(true)
+                        .with_span_list(false)
+                        .with_span_events(FmtSpan::CLOSE)
+                        .with_filter(filter),
+                )
             }
-        }
+            Err(e) => {
+                file_error = Some(format!("no log file in {}: {e}", folder.display()));
+                None
+            }
+        },
         _ => None,
     };
 
-    if let Err(e) = tracing_subscriber::registry().with(stderr).with(file).try_init() {
+    if let Err(e) = tracing_subscriber::registry()
+        .with(stderr)
+        .with(file)
+        .try_init()
+    {
         eprintln!("logging not started: {e}");
     }
     if let Some(error) = file_error {
@@ -196,13 +220,20 @@ pub fn init(mode: Mode) -> Guard {
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         commit = env!("SPATIALCODING_COMMIT"),
-        build = if cfg!(debug_assertions) { "debug" } else { "release" },
+        build = if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
         mode = mode.prefix(),
         pid = std::process::id(),
         log_file = log_file.as_ref().map(|f| f.display().to_string()),
         "SpatialCoding started"
     );
-    Guard { _file: guard, file: log_file }
+    Guard {
+        _file: guard,
+        file: log_file,
+    }
 }
 
 /// Logs every panic, on any thread, with its thread, place, message and a
@@ -211,7 +242,9 @@ pub fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current();
-        let location = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
         tracing::error!(
             target: "spatialcoding::panic",
             thread = thread.name().unwrap_or("<unnamed>"),
@@ -297,13 +330,23 @@ impl FrameWatch {
 
     /// `threshold` `None` reports no slow frame, only the summaries.
     pub fn new(threshold: Option<Duration>) -> Self {
-        Self { threshold, last_warning: None, suppressed: 0, window_start: None, window: Vec::new(), slow_in_window: 0 }
+        Self {
+            threshold,
+            last_warning: None,
+            suppressed: 0,
+            window_start: None,
+            window: Vec::new(),
+            slow_in_window: 0,
+        }
     }
 
     /// The threshold from `SPATIALCODING_SLOW_FRAME_MS` (`0` turns the
     /// warnings off), else 50 ms in a release build and 200 ms in a debug one.
     pub fn from_env() -> Self {
-        Self::new(threshold_from(std::env::var("SPATIALCODING_SLOW_FRAME_MS").ok(), cfg!(debug_assertions)))
+        Self::new(threshold_from(
+            std::env::var("SPATIALCODING_SLOW_FRAME_MS").ok(),
+            cfg!(debug_assertions),
+        ))
     }
 
     pub fn threshold(&self) -> Option<Duration> {
@@ -322,10 +365,17 @@ impl FrameWatch {
         let mut slow = None;
         if self.threshold.is_some_and(|threshold| total >= threshold) {
             self.slow_in_window += 1;
-            if self.last_warning.is_none_or(|last| now.duration_since(last) >= Self::WARN_EVERY) {
+            if self
+                .last_warning
+                .is_none_or(|last| now.duration_since(last) >= Self::WARN_EVERY)
+            {
                 let mut parts = parts.to_vec();
                 parts.sort_by_key(|part| std::cmp::Reverse(part.1));
-                slow = Some(SlowFrame { total, parts, suppressed: std::mem::take(&mut self.suppressed) });
+                slow = Some(SlowFrame {
+                    total,
+                    parts,
+                    suppressed: std::mem::take(&mut self.suppressed),
+                });
                 self.last_warning = Some(now);
             } else {
                 self.suppressed += 1;
@@ -464,11 +514,18 @@ impl StuckWatch {
     const POLL: Duration = Duration::from_millis(250);
 
     pub fn new(after: Option<Duration>) -> Self {
-        Self { after, frame: 0, next: after.unwrap_or_default() }
+        Self {
+            after,
+            frame: 0,
+            next: after.unwrap_or_default(),
+        }
     }
 
     pub fn from_env() -> Self {
-        Self::new(millis_from(std::env::var("SPATIALCODING_STUCK_FRAME_MS").ok(), Self::DEFAULT_AFTER))
+        Self::new(millis_from(
+            std::env::var("SPATIALCODING_STUCK_FRAME_MS").ok(),
+            Self::DEFAULT_AFTER,
+        ))
     }
 
     /// Frame `frame` has been open for `open_for` (`None`: no frame is
@@ -486,7 +543,11 @@ impl StuckWatch {
         while self.next <= open_for {
             self.next += Self::REPEAT;
         }
-        Some(Stuck { frame, open_for, severe: open_for >= Self::SEVERE })
+        Some(Stuck {
+            frame,
+            open_for,
+            severe: open_for >= Self::SEVERE,
+        })
     }
 }
 
@@ -546,9 +607,20 @@ pub fn memory() -> Option<Memory> {
 /// `VmRSS` and `VmHWM` of a `/proc/<pid>/status` text.
 fn parse_status(status: &str) -> Option<Memory> {
     let field = |name: &str| {
-        status.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':')?.trim().strip_suffix("kB")?.trim().parse().ok())
+        status.lines().find_map(|line| {
+            line.strip_prefix(name)?
+                .strip_prefix(':')?
+                .trim()
+                .strip_suffix("kB")?
+                .trim()
+                .parse()
+                .ok()
+        })
     };
-    Some(Memory { rss_kib: field("VmRSS")?, peak_kib: field("VmHWM")? })
+    Some(Memory {
+        rss_kib: field("VmRSS")?,
+        peak_kib: field("VmHWM")?,
+    })
 }
 
 /// Logs the machine a GUI run is on, so a slow frame can be read against it:
@@ -577,7 +649,9 @@ pub fn log_environment(cc: &eframe::CreationContext<'_>) {
         gl_version = version,
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
-        kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|k| k.trim().to_string()),
+        kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+            .ok()
+            .map(|k| k.trim().to_string()),
         session = std::env::var("XDG_SESSION_TYPE").ok(),
         scale = cc.egui_ctx.pixels_per_point(),
         cores = std::thread::available_parallelism().map(|n| n.get()).ok(),
@@ -602,7 +676,8 @@ pub(crate) fn capture<R>(work: impl FnOnce() -> R) -> (R, String) {
     use std::sync::{Arc, Mutex, OnceLock};
 
     static ALWAYS_REGISTERED: OnceLock<tracing::Dispatch> = OnceLock::new();
-    ALWAYS_REGISTERED.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+    ALWAYS_REGISTERED
+        .get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
 
     #[derive(Clone, Default)]
     struct Buffer(Arc<Mutex<Vec<u8>>>);
@@ -650,56 +725,112 @@ mod tests {
     use super::*;
 
     fn vars<'a>(set: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
-        move |name| set.iter().find(|(key, _)| *key == name).map(|(_, value)| OsString::from(value))
+        move |name| {
+            set.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(value))
+        }
     }
 
     #[test]
     fn the_log_dir_is_the_override_else_the_xdg_state_dir_else_the_home_one() {
-        let all = [("SPATIALCODING_LOG_DIR", "/logs"), ("XDG_STATE_HOME", "/state"), ("HOME", "/home/u")];
+        let all = [
+            ("SPATIALCODING_LOG_DIR", "/logs"),
+            ("XDG_STATE_HOME", "/state"),
+            ("HOME", "/home/u"),
+        ];
         assert_eq!(log_dir_from(vars(&all)), Some(PathBuf::from("/logs")));
-        assert_eq!(log_dir_from(vars(&all[1..])), Some(PathBuf::from("/state/spatialcoding/logs")));
-        assert_eq!(log_dir_from(vars(&all[2..])), Some(PathBuf::from("/home/u/.local/state/spatialcoding/logs")));
-        assert_eq!(log_dir_from(vars(&[("XDG_STATE_HOME", ""), ("HOME", "/h")])), Some(PathBuf::from("/h/.local/state/spatialcoding/logs")));
+        assert_eq!(
+            log_dir_from(vars(&all[1..])),
+            Some(PathBuf::from("/state/spatial/logs"))
+        );
+        assert_eq!(
+            log_dir_from(vars(&all[2..])),
+            Some(PathBuf::from("/home/u/.local/state/spatial/logs"))
+        );
+        assert_eq!(
+            log_dir_from(vars(&[("XDG_STATE_HOME", ""), ("HOME", "/h")])),
+            Some(PathBuf::from("/h/.local/state/spatial/logs"))
+        );
         assert_eq!(log_dir_from(vars(&[])), None);
     }
 
     #[test]
     fn every_run_has_its_own_file_named_after_its_start() {
-        assert_eq!(run_file_name(Mode::App, 0, 7), "app-19700101-000000-7.jsonl");
+        assert_eq!(
+            run_file_name(Mode::App, 0, 7),
+            "app-19700101-000000-7.jsonl"
+        );
         // 2026-12-01 12:42:30 UTC.
-        assert_eq!(run_file_name(Mode::Mcp, 1_796_128_950, 4242), "mcp-20261201-124230-4242.jsonl");
+        assert_eq!(
+            run_file_name(Mode::Mcp, 1_796_128_950, 4242),
+            "mcp-20261201-124230-4242.jsonl"
+        );
         // A leap day.
-        assert_eq!(run_file_name(Mode::App, 1_709_208_000, 1), "app-20240229-120000-1.jsonl");
+        assert_eq!(
+            run_file_name(Mode::App, 1_709_208_000, 1),
+            "app-20240229-120000-1.jsonl"
+        );
     }
 
     #[test]
     fn only_the_newest_runs_of_a_mode_are_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let names = ["app-20261201-100000-1.jsonl", "app-20261201-110000-2.jsonl", "app-20261201-120000-3.jsonl", "mcp-20261201-090000-4.jsonl", "app.2026-11-30.jsonl"];
+        let names = [
+            "app-20261201-100000-1.jsonl",
+            "app-20261201-110000-2.jsonl",
+            "app-20261201-120000-3.jsonl",
+            "mcp-20261201-090000-4.jsonl",
+            "app.2026-11-30.jsonl",
+        ];
         for name in names {
             std::fs::write(dir.path().join(name), "").unwrap();
         }
         prune(dir.path(), Mode::App, 2);
-        let mut left: Vec<String> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+        let mut left: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
         left.sort();
-        assert_eq!(left, ["app-20261201-110000-2.jsonl", "app-20261201-120000-3.jsonl", "app.2026-11-30.jsonl", "mcp-20261201-090000-4.jsonl"]);
+        assert_eq!(
+            left,
+            [
+                "app-20261201-110000-2.jsonl",
+                "app-20261201-120000-3.jsonl",
+                "app.2026-11-30.jsonl",
+                "mcp-20261201-090000-4.jsonl"
+            ]
+        );
     }
 
     #[test]
     fn the_file_filter_defaults_and_can_be_turned_off() {
         assert_eq!(file_filter_from(None).as_deref(), Some(DEFAULT_FILE_FILTER));
-        assert_eq!(file_filter_from(Some(" ".into())).as_deref(), Some(DEFAULT_FILE_FILTER));
+        assert_eq!(
+            file_filter_from(Some(" ".into())).as_deref(),
+            Some(DEFAULT_FILE_FILTER)
+        );
         assert_eq!(file_filter_from(Some("OFF".into())), None);
-        assert_eq!(file_filter_from(Some("spatialcoding=trace".into())).as_deref(), Some("spatialcoding=trace"));
+        assert_eq!(
+            file_filter_from(Some("spatialcoding=trace".into())).as_deref(),
+            Some("spatialcoding=trace")
+        );
     }
 
     #[test]
     fn the_slow_frame_threshold_comes_from_the_env_or_the_build() {
         assert_eq!(threshold_from(None, false), Some(Duration::from_millis(50)));
         assert_eq!(threshold_from(None, true), Some(Duration::from_millis(200)));
-        assert_eq!(threshold_from(Some("16".into()), true), Some(Duration::from_millis(16)));
+        assert_eq!(
+            threshold_from(Some("16".into()), true),
+            Some(Duration::from_millis(16))
+        );
         assert_eq!(threshold_from(Some("0".into()), false), None);
-        assert_eq!(threshold_from(Some("fast".into()), false), Some(Duration::from_millis(50)));
+        assert_eq!(
+            threshold_from(Some("fast".into()), false),
+            Some(Duration::from_millis(50))
+        );
     }
 
     #[test]
@@ -718,10 +849,16 @@ mod tests {
             drop(std::panic::take_hook());
             assert!(caught.is_err());
         });
-        let line = log.lines().find(|line| line.contains("spatialcoding::panic")).unwrap_or_else(|| panic!("no panic in:\n{log}"));
+        let line = log
+            .lines()
+            .find(|line| line.contains("spatialcoding::panic"))
+            .unwrap_or_else(|| panic!("no panic in:\n{log}"));
         assert!(line.contains(r#""level":"ERROR""#), "{line}");
         assert!(line.contains("panic: the canvas is -3 px wide"), "{line}");
-        assert!(line.contains("src/telemetry.rs:"), "where it panicked: {line}");
+        assert!(
+            line.contains("src/telemetry.rs:"),
+            "where it panicked: {line}"
+        );
         assert!(line.contains(r#""thread":"telemetry::tests::"#), "{line}");
         assert!(line.contains(r#""backtrace":"#), "{line}");
     }
@@ -736,11 +873,24 @@ mod tests {
         let first = watch.observe(t0, ms(60), &parts).0.expect("a slow frame");
         assert_eq!(first.parts, [("nodes", ms(45)), ("edges", ms(10))]);
         assert_eq!(first.suppressed, 0);
-        assert_eq!(watch.observe(t0 + ms(500), ms(70), &parts).0, None, "within the second");
+        assert_eq!(
+            watch.observe(t0 + ms(500), ms(70), &parts).0,
+            None,
+            "within the second"
+        );
         assert_eq!(watch.observe(t0 + ms(600), ms(70), &parts).0, None);
-        let next = watch.observe(t0 + ms(1000), ms(80), &[]).0.expect("a second later");
+        let next = watch
+            .observe(t0 + ms(1000), ms(80), &[])
+            .0
+            .expect("a second later");
         assert_eq!(next.suppressed, 2, "the frames held back are counted");
-        assert!(FrameWatch::new(None).observe(t0, ms(900), &parts).0.is_none(), "no threshold, no warning");
+        assert!(
+            FrameWatch::new(None)
+                .observe(t0, ms(900), &parts)
+                .0
+                .is_none(),
+            "no threshold, no warning"
+        );
     }
 
     #[test]
@@ -751,11 +901,23 @@ mod tests {
         for i in 1..=99 {
             assert!(watch.observe(t0 + ms(i - 1), ms(i), &[]).1.is_none());
         }
-        let summary = watch.observe(t0 + FrameWatch::SUMMARY_EVERY, ms(100), &[]).1.expect("a minute passed");
+        let summary = watch
+            .observe(t0 + FrameWatch::SUMMARY_EVERY, ms(100), &[])
+            .1
+            .expect("a minute passed");
         assert_eq!(summary.frames, 100);
         assert_eq!(summary.slow, 51, "frames of 50 ms and more");
-        assert_eq!((summary.p50, summary.p95, summary.max), (ms(51), ms(95), ms(100)));
-        assert!(watch.observe(t0 + FrameWatch::SUMMARY_EVERY + ms(1), ms(1), &[]).1.is_none(), "a new window");
+        assert_eq!(
+            (summary.p50, summary.p95, summary.max),
+            (ms(51), ms(95), ms(100))
+        );
+        assert!(
+            watch
+                .observe(t0 + FrameWatch::SUMMARY_EVERY + ms(1), ms(1), &[])
+                .1
+                .is_none(),
+            "a new window"
+        );
     }
 
     #[test]
@@ -767,10 +929,20 @@ mod tests {
         let first = watch.check(1, Some(secs(3))).expect("at the limit");
         assert_eq!((first.frame, first.severe), (1, false));
         assert_eq!(watch.check(1, Some(secs(4))), None, "once until the repeat");
-        assert!(watch.check(1, Some(secs(13))).is_some(), "ten seconds later");
+        assert!(
+            watch.check(1, Some(secs(13))).is_some(),
+            "ten seconds later"
+        );
         assert_eq!(watch.check(1, Some(secs(14))), None);
-        assert!(watch.check(1, Some(secs(33))).expect("again").severe, "an error from 30 s");
-        assert_eq!(watch.check(2, Some(secs(1))), None, "a new frame starts over");
+        assert!(
+            watch.check(1, Some(secs(33))).expect("again").severe,
+            "an error from 30 s"
+        );
+        assert_eq!(
+            watch.check(2, Some(secs(1))),
+            None,
+            "a new frame starts over"
+        );
         assert!(watch.check(2, Some(secs(3))).is_some());
     }
 
@@ -778,15 +950,28 @@ mod tests {
     fn a_stuck_frame_is_not_watched_when_the_limit_is_zero() {
         let mut watch = StuckWatch::new(millis_from(Some("0".into()), StuckWatch::DEFAULT_AFTER));
         assert_eq!(watch.check(1, Some(Duration::from_secs(60))), None);
-        assert_eq!(millis_from(None, StuckWatch::DEFAULT_AFTER), Some(StuckWatch::DEFAULT_AFTER));
-        assert_eq!(millis_from(Some("1500".into()), StuckWatch::DEFAULT_AFTER), Some(Duration::from_millis(1500)));
+        assert_eq!(
+            millis_from(None, StuckWatch::DEFAULT_AFTER),
+            Some(StuckWatch::DEFAULT_AFTER)
+        );
+        assert_eq!(
+            millis_from(Some("1500".into()), StuckWatch::DEFAULT_AFTER),
+            Some(Duration::from_millis(1500))
+        );
     }
 
     #[test]
     fn the_memory_is_read_from_the_status_text() {
-        let status = "Name:\tspatialcoding\nVmHWM:\t  412340 kB\nVmRSS:\t  204800 kB\nThreads:\t12\n";
+        let status =
+            "Name:\tspatialcoding\nVmHWM:\t  412340 kB\nVmRSS:\t  204800 kB\nThreads:\t12\n";
         let parsed = parse_status(status).expect("both fields");
-        assert_eq!(parsed, Memory { rss_kib: 204_800, peak_kib: 412_340 });
+        assert_eq!(
+            parsed,
+            Memory {
+                rss_kib: 204_800,
+                peak_kib: 412_340
+            }
+        );
         assert_eq!((parsed.rss_mb(), parsed.peak_mb()), (200.0, 403.0));
         assert_eq!(parse_status("VmRSS:\t1 kB\n"), None, "no peak");
         if cfg!(target_os = "linux") {
@@ -816,6 +1001,9 @@ mod tests {
             first_reached_here();
         });
         other.join().unwrap();
-        assert!(log.contains("first reached here"), "the capture missed its own event: {log:?}");
+        assert!(
+            log.contains("first reached here"),
+            "the capture missed its own event: {log:?}"
+        );
     }
 }

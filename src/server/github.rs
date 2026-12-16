@@ -41,17 +41,24 @@ impl RepoRef {
     /// repository or of one of its trees.
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
-        let rest = ["https://github.com/", "http://github.com/", "github.com/", "git@github.com:"]
-            .iter()
-            .find_map(|prefix| text.strip_prefix(prefix))
-            .unwrap_or(text);
+        let rest = [
+            "https://github.com/",
+            "http://github.com/",
+            "github.com/",
+            "git@github.com:",
+        ]
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
+        .unwrap_or(text);
         let (path, mut reference) = match rest.split_once('@') {
             Some((path, reference)) => (path, Some(reference.to_owned())),
             None => (rest, None),
         };
         let mut parts = path.trim_matches('/').split('/');
         let (Some(owner), Some(repo)) = (parts.next(), parts.next()) else {
-            return Err("Write the repository as owner/repo, for example BurntSushi/ripgrep".into());
+            return Err(
+                "Write the repository as owner/repo, for example BurntSushi/ripgrep".into(),
+            );
         };
         // `.../tree/<ref>` of a repository page.
         if parts.next() == Some("tree") {
@@ -61,14 +68,25 @@ impl RepoRef {
             }
         }
         let repo = repo.strip_suffix(".git").unwrap_or(repo);
-        let valid = |name: &str| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        let valid = |name: &str| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
         if !valid(owner) || !valid(repo) {
-            return Err(format!("'{text}' is not a repository name: write owner/repo"));
+            return Err(format!(
+                "'{text}' is not a repository name: write owner/repo"
+            ));
         }
         if reference.as_deref().is_some_and(str::is_empty) {
             reference = None;
         }
-        Ok(Self { owner: owner.to_owned(), repo: repo.to_owned(), reference })
+        Ok(Self {
+            owner: owner.to_owned(),
+            repo: repo.to_owned(),
+            reference,
+        })
     }
 
     pub fn name(&self) -> String {
@@ -106,7 +124,9 @@ pub struct GitHubClient {
 
 impl Default for GitHubClient {
     fn default() -> Self {
-        Self::new(&std::env::var("SPATIALCODING_GITHUB_API").unwrap_or_else(|_| DEFAULT_API.to_owned()))
+        Self::new(
+            &std::env::var("SPATIALCODING_GITHUB_API").unwrap_or_else(|_| DEFAULT_API.to_owned()),
+        )
     }
 }
 
@@ -120,7 +140,10 @@ impl GitHubClient {
             .timeout_recv_response(Some(Duration::from_secs(30)))
             .timeout_per_read(Some(Duration::from_secs(30)))
             .build();
-        Self { agent: ureq::Agent::new_with_config(config), api: api.trim_end_matches('/').to_owned() }
+        Self {
+            agent: ureq::Agent::new_with_config(config),
+            api: api.trim_end_matches('/').to_owned(),
+        }
     }
 
     /// One GET of the API, as JSON. `what` names the thing asked for in the
@@ -135,7 +158,13 @@ impl GitHubClient {
             .call()
             .map_err(|e| format!("Could not reach GitHub: {e}"))?;
         let status = response.status().as_u16();
-        let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
         let (remaining, reset) = (header("x-ratelimit-remaining"), header("x-ratelimit-reset"));
         let body = response
             .body_mut()
@@ -144,21 +173,40 @@ impl GitHubClient {
             .read_to_string()
             .map_err(|e| format!("GitHub's answer could not be read: {e}"))?;
         match status {
-            200 => serde_json::from_str(&body).map_err(|e| format!("GitHub's answer is not JSON: {e}")),
-            404 => Err(format!("{what} was not found on GitHub. It may be private, or the name may be wrong.")),
-            403 | 429 if remaining.as_deref() == Some("0") => Err(rate_limit_message(reset.as_deref())),
-            401 | 403 => Err(format!("GitHub refused to show {what}: only public repositories can be read.")),
+            200 => {
+                serde_json::from_str(&body).map_err(|e| format!("GitHub's answer is not JSON: {e}"))
+            }
+            404 => Err(format!(
+                "{what} was not found on GitHub. It may be private, or the name may be wrong."
+            )),
+            403 | 429 if remaining.as_deref() == Some("0") => {
+                Err(rate_limit_message(reset.as_deref()))
+            }
+            401 | 403 => Err(format!(
+                "GitHub refused to show {what}: only public repositories can be read."
+            )),
             _ => {
-                let message = serde_json::from_str::<Value>(&body).ok().and_then(|v| v["message"].as_str().map(str::to_owned));
-                Err(format!("GitHub answered {status}{}", message.map_or(String::new(), |m| format!(": {m}"))))
+                let message = serde_json::from_str::<Value>(&body)
+                    .ok()
+                    .and_then(|v| v["message"].as_str().map(str::to_owned));
+                Err(format!(
+                    "GitHub answered {status}{}",
+                    message.map_or(String::new(), |m| format!(": {m}"))
+                ))
             }
         }
     }
 
     /// The branch a repository is read at when none is asked for.
     pub fn default_branch(&self, repo: &RepoRef) -> Result<String, String> {
-        let info = self.get(&format!("/repos/{}/{}", repo.owner, repo.repo), &repo.name())?;
-        info["default_branch"].as_str().map(str::to_owned).ok_or_else(|| "GitHub did not say which branch is the default".to_owned())
+        let info = self.get(
+            &format!("/repos/{}/{}", repo.owner, repo.repo),
+            &repo.name(),
+        )?;
+        info["default_branch"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "GitHub did not say which branch is the default".to_owned())
     }
 
     /// The files of `repo` at its ref (or its default branch), in one call.
@@ -167,13 +215,25 @@ impl GitHubClient {
             Some(reference) => reference.clone(),
             None => self.default_branch(repo)?,
         };
-        let path = format!("/repos/{}/{}/git/trees/{}?recursive=1", repo.owner, repo.repo, encode(&reference));
+        let path = format!(
+            "/repos/{}/{}/git/trees/{}?recursive=1",
+            repo.owner,
+            repo.repo,
+            encode(&reference)
+        );
         let answer = self.get(&path, &format!("{} at {reference}", repo.name()))?;
-        let entries = answer["tree"].as_array().ok_or("GitHub's answer has no tree")?;
+        let entries = answer["tree"]
+            .as_array()
+            .ok_or("GitHub's answer has no tree")?;
         let mut files: Vec<TreeEntry> = entries
             .iter()
             .filter(|entry| entry["type"] == "blob")
-            .filter_map(|entry| Some(TreeEntry { path: entry["path"].as_str()?.to_owned(), size: entry["size"].as_u64().unwrap_or(0) }))
+            .filter_map(|entry| {
+                Some(TreeEntry {
+                    path: entry["path"].as_str()?.to_owned(),
+                    size: entry["size"].as_u64().unwrap_or(0),
+                })
+            })
             .collect();
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(RepoTree {
@@ -189,15 +249,29 @@ impl GitHubClient {
     pub fn file(&self, repo: &RepoRef, reference: &str, path: &str) -> Result<String, String> {
         use base64::Engine as _;
         let encoded: Vec<String> = path.split('/').map(encode).collect();
-        let url = format!("/repos/{}/{}/contents/{}?ref={}", repo.owner, repo.repo, encoded.join("/"), encode(reference));
+        let url = format!(
+            "/repos/{}/{}/contents/{}?ref={}",
+            repo.owner,
+            repo.repo,
+            encoded.join("/"),
+            encode(reference)
+        );
         let answer = self.get(&url, path)?;
         if answer["type"] != "file" {
             return Err(format!("{path} is not a file"));
         }
         if answer["size"].as_u64().unwrap_or(0) > MAX_FILE_BYTES {
-            return Err(format!("{path} is larger than {} MB and was not fetched", MAX_FILE_BYTES / 1024 / 1024));
+            return Err(format!(
+                "{path} is larger than {} MB and was not fetched",
+                MAX_FILE_BYTES / 1024 / 1024
+            ));
         }
-        let content: String = answer["content"].as_str().unwrap_or_default().chars().filter(|c| !c.is_whitespace()).collect();
+        let content: String = answer["content"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(content)
             .map_err(|e| format!("{path}: GitHub's content could not be decoded: {e}"))?;
@@ -208,14 +282,18 @@ impl GitHubClient {
 /// What a 403 with no requests left means, with when to try again.
 fn rate_limit_message(reset: Option<&str>) -> String {
     let wait = reset.and_then(|at| at.parse::<u64>().ok()).and_then(|at| {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
         Some(at.saturating_sub(now).div_ceil(60))
     });
     match wait {
         Some(minutes) if minutes > 0 => {
             format!("GitHub's limit for anonymous requests (60 an hour) is used up. It resets in about {minutes} min.")
         }
-        _ => "GitHub's limit for anonymous requests (60 an hour) is used up. Try again in a while.".to_owned(),
+        _ => "GitHub's limit for anonymous requests (60 an hour) is used up. Try again in a while."
+            .to_owned(),
     }
 }
 
@@ -267,13 +345,18 @@ impl RemoteRepo {
     /// session) keeps it and counts as fetched.
     pub fn create(cache: &Path, tree: RepoTree, client: GitHubClient) -> Result<Self, String> {
         let short: String = tree.sha.chars().take(12).collect();
-        let root = cache.join(&tree.repo.owner).join(format!("{}@{short}", tree.repo.repo));
+        let root = cache
+            .join(&tree.repo.owner)
+            .join(format!("{}@{short}", tree.repo.repo));
         let mut fetched = HashSet::new();
         for entry in &tree.files {
-            let Some(relative) = safe_relative(&entry.path) else { continue };
+            let Some(relative) = safe_relative(&entry.path) else {
+                continue;
+            };
             let path = root.join(relative);
             if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("{}: {e}", parent.display()))?;
             }
             let kept = std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 0);
             if !kept {
@@ -285,19 +368,39 @@ impl RemoteRepo {
             }
         }
         let root = root.canonicalize().unwrap_or(root);
-        let fetched = fetched.into_iter().map(|path| path.canonicalize().unwrap_or(path)).collect();
-        Ok(Self { tree, root, client, fetched, asked: HashSet::new(), answers: mpsc::channel() })
+        let fetched = fetched
+            .into_iter()
+            .map(|path| path.canonicalize().unwrap_or(path))
+            .collect();
+        Ok(Self {
+            tree,
+            root,
+            client,
+            fetched,
+            asked: HashSet::new(),
+            answers: mpsc::channel(),
+        })
     }
 
     /// Whether `path` is a file of this repository whose text was not fetched.
     pub fn needs(&self, path: &Path) -> bool {
-        path.starts_with(&self.root) && !self.fetched.contains(path) && self.relative(path).is_some()
+        path.starts_with(&self.root)
+            && !self.fetched.contains(path)
+            && self.relative(path).is_some()
     }
 
     fn relative(&self, path: &Path) -> Option<String> {
         let relative = path.strip_prefix(&self.root).ok()?;
-        let text = relative.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join("/");
-        self.tree.files.iter().any(|entry| entry.path == text).then_some(text)
+        let text = relative
+            .iter()
+            .map(|part| part.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        self.tree
+            .files
+            .iter()
+            .any(|entry| entry.path == text)
+            .then_some(text)
     }
 
     /// Asks for the text of `path` on a worker thread, once. `wake` is called
@@ -306,11 +409,18 @@ impl RemoteRepo {
         if !self.needs(path) || !self.asked.insert(path.to_path_buf()) {
             return;
         }
-        let Some(relative) = self.relative(path) else { return };
-        let (client, repo, reference) = (self.client.clone(), self.tree.repo.clone(), self.tree.sha.clone());
+        let Some(relative) = self.relative(path) else {
+            return;
+        };
+        let (client, repo, reference) = (
+            self.client.clone(),
+            self.tree.repo.clone(),
+            self.tree.sha.clone(),
+        );
         let (sender, path) = (self.answers.0.clone(), path.to_path_buf());
         std::thread::spawn(move || {
-            let _span = tracing::debug_span!("github file", repo = %repo.name(), path = %relative).entered();
+            let _span = tracing::debug_span!("github file", repo = %repo.name(), path = %relative)
+                .entered();
             // The tree's hash names exactly what was listed, whatever the
             // branch has become since.
             let answer = client.file(&repo, &reference, &relative);
@@ -334,7 +444,9 @@ impl RemoteRepo {
         let (mut written, mut errors) = (Vec::new(), Vec::new());
         while let Ok((path, answer)) = self.answers.1.try_recv() {
             self.asked.remove(&path);
-            match answer.and_then(|text| std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))) {
+            match answer.and_then(|text| {
+                std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+            }) {
                 Ok(()) => {
                     self.fetched.insert(path.clone());
                     written.push(path);
@@ -348,7 +460,11 @@ impl RemoteRepo {
 
 /// Reads the tree of `repo` on a worker thread; `wake` is called when the
 /// answer is in.
-pub fn fetch_tree(client: GitHubClient, repo: RepoRef, wake: impl FnOnce() + Send + 'static) -> Receiver<Result<RepoTree, String>> {
+pub fn fetch_tree(
+    client: GitHubClient,
+    repo: RepoRef,
+    wake: impl FnOnce() + Send + 'static,
+) -> Receiver<Result<RepoTree, String>> {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let _span = tracing::info_span!("github tree", repo = %repo.name()).entered();
@@ -368,7 +484,7 @@ pub fn fetch_tree(client: GitHubClient, repo: RepoRef, wake: impl FnOnce() + Sen
 pub fn cache_dir() -> PathBuf {
     crate::settings_store::default_path()
         .and_then(|settings| settings.parent().map(|dir| dir.join("github")))
-        .unwrap_or_else(|| std::env::temp_dir().join("spatialcoding-github"))
+        .unwrap_or_else(|| std::env::temp_dir().join("spatial-github"))
 }
 
 #[cfg(test)]
@@ -425,12 +541,15 @@ pub(crate) mod fake {
         use base64::Engine as _;
         let ok = |body: serde_json::Value| (200, Vec::new(), body.to_string());
         let content = |text: &str| {
-            ok(serde_json::json!({"type": "file", "size": text.len(), "encoding": "base64",
-                "content": base64::engine::general_purpose::STANDARD.encode(text)}))
+            ok(
+                serde_json::json!({"type": "file", "size": text.len(), "encoding": "base64",
+                "content": base64::engine::general_purpose::STANDARD.encode(text)}),
+            )
         };
         match path {
             "/repos/demo/shop" => ok(serde_json::json!({"default_branch": "trunk"})),
-            "/repos/demo/shop/git/trees/trunk?recursive=1" | "/repos/demo/shop/git/trees/v1?recursive=1" => ok(serde_json::json!({
+            "/repos/demo/shop/git/trees/trunk?recursive=1"
+            | "/repos/demo/shop/git/trees/v1?recursive=1" => ok(serde_json::json!({
                 "sha": "abc123def4567890", "truncated": false,
                 "tree": [
                     {"path": "src", "type": "tree"},
@@ -441,8 +560,12 @@ pub(crate) mod fake {
                     {"path": "empty.txt", "type": "blob", "size": 0},
                 ]
             })),
-            "/repos/demo/shop/contents/src/main.rs?ref=abc123def4567890" => content("mod util;\n\nfn main() { util::hello(); }\n"),
-            "/repos/demo/shop/contents/src/util.rs?ref=abc123def4567890" => content("pub fn hello() {}\n"),
+            "/repos/demo/shop/contents/src/main.rs?ref=abc123def4567890" => {
+                content("mod util;\n\nfn main() { util::hello(); }\n")
+            }
+            "/repos/demo/shop/contents/src/util.rs?ref=abc123def4567890" => {
+                content("pub fn hello() {}\n")
+            }
             "/repos/demo/shop/contents/README.md?ref=abc123def4567890" => content("# shop\n"),
             _ => (404, Vec::new(), r#"{"message": "Not Found"}"#.to_owned()),
         }
@@ -460,12 +583,24 @@ mod tests {
     #[test]
     fn a_repository_is_named_as_owner_repo_or_by_its_url() {
         let plain = repo("BurntSushi/ripgrep");
-        assert_eq!((plain.owner.as_str(), plain.repo.as_str(), plain.reference.clone()), ("BurntSushi", "ripgrep", None));
+        assert_eq!(
+            (
+                plain.owner.as_str(),
+                plain.repo.as_str(),
+                plain.reference.clone()
+            ),
+            ("BurntSushi", "ripgrep", None)
+        );
         assert_eq!(repo(" demo/shop@v1.2 ").reference.as_deref(), Some("v1.2"));
         assert_eq!(repo("https://github.com/demo/shop"), repo("demo/shop"));
         assert_eq!(repo("https://github.com/demo/shop.git"), repo("demo/shop"));
         assert_eq!(repo("git@github.com:demo/shop.git"), repo("demo/shop"));
-        assert_eq!(repo("https://github.com/demo/shop/tree/feature/x").reference.as_deref(), Some("feature/x"));
+        assert_eq!(
+            repo("https://github.com/demo/shop/tree/feature/x")
+                .reference
+                .as_deref(),
+            Some("feature/x")
+        );
         assert_eq!(repo("demo/shop").name(), "demo/shop");
         for wrong in ["", "shop", "demo/", "de mo/shop", "demo/sh?op"] {
             assert!(RepoRef::parse(wrong).is_err(), "{wrong:?}");
@@ -477,9 +612,22 @@ mod tests {
         let github = fake::serve(fake::shop);
         let client = GitHubClient::new(&github.api);
         let tree = client.tree(&repo("demo/shop")).unwrap();
-        assert_eq!((tree.reference.as_str(), tree.sha.as_str(), tree.truncated), ("trunk", "abc123def4567890", false));
+        assert_eq!(
+            (tree.reference.as_str(), tree.sha.as_str(), tree.truncated),
+            ("trunk", "abc123def4567890", false)
+        );
         let paths: Vec<&str> = tree.files.iter().map(|entry| entry.path.as_str()).collect();
-        assert_eq!(paths, ["../escape.rs", "README.md", "empty.txt", "src/main.rs", "src/util.rs"], "sorted, folders left out");
+        assert_eq!(
+            paths,
+            [
+                "../escape.rs",
+                "README.md",
+                "empty.txt",
+                "src/main.rs",
+                "src/util.rs"
+            ],
+            "sorted, folders left out"
+        );
         assert_eq!(tree.files[3].size, 34);
         // A ref that was asked for needs no question about the default branch.
         let before = github.seen.lock().unwrap().len();
@@ -491,19 +639,44 @@ mod tests {
     fn a_file_is_fetched_on_demand_at_the_tree_that_was_listed() {
         let github = fake::serve(fake::shop);
         let client = GitHubClient::new(&github.api);
-        let text = client.file(&repo("demo/shop"), "abc123def4567890", "src/util.rs").unwrap();
+        let text = client
+            .file(&repo("demo/shop"), "abc123def4567890", "src/util.rs")
+            .unwrap();
         assert_eq!(text, "pub fn hello() {}\n");
-        assert_eq!(github.seen.lock().unwrap().as_slice(), ["/repos/demo/shop/contents/src/util.rs?ref=abc123def4567890"]);
-        let missing = client.file(&repo("demo/shop"), "abc123def4567890", "src/gone.rs").unwrap_err();
-        assert!(missing.contains("src/gone.rs") && missing.contains("not found"), "{missing}");
+        assert_eq!(
+            github.seen.lock().unwrap().as_slice(),
+            ["/repos/demo/shop/contents/src/util.rs?ref=abc123def4567890"]
+        );
+        let missing = client
+            .file(&repo("demo/shop"), "abc123def4567890", "src/gone.rs")
+            .unwrap_err();
+        assert!(
+            missing.contains("src/gone.rs") && missing.contains("not found"),
+            "{missing}"
+        );
     }
 
     #[test]
     fn errors_say_what_happened_in_words() {
-        let reset = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
+        let reset = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 600;
         let github = fake::serve(move |path| match path {
-            "/repos/limited/repo" => (403, vec![("x-ratelimit-remaining", "0".into()), ("x-ratelimit-reset", reset.to_string())], "{}".into()),
-            "/repos/private/repo" => (403, vec![("x-ratelimit-remaining", "41".into())], "{}".into()),
+            "/repos/limited/repo" => (
+                403,
+                vec![
+                    ("x-ratelimit-remaining", "0".into()),
+                    ("x-ratelimit-reset", reset.to_string()),
+                ],
+                "{}".into(),
+            ),
+            "/repos/private/repo" => (
+                403,
+                vec![("x-ratelimit-remaining", "41".into())],
+                "{}".into(),
+            ),
             "/repos/broken/repo" => (500, Vec::new(), r#"{"message": "Server Error"}"#.into()),
             "/repos/odd/repo" => (200, Vec::new(), "not json".into()),
             _ => (404, Vec::new(), "{}".into()),
@@ -511,14 +684,22 @@ mod tests {
         let client = GitHubClient::new(&github.api);
         let error = |name: &str| client.tree(&repo(name)).unwrap_err();
         let limited = error("limited/repo");
-        assert!(limited.contains("60 an hour") && limited.contains("min"), "{limited}");
+        assert!(
+            limited.contains("60 an hour") && limited.contains("min"),
+            "{limited}"
+        );
         assert!(error("private/repo").contains("only public repositories"));
         assert!(error("nobody/nothing").contains("was not found"));
         assert_eq!(error("broken/repo"), "GitHub answered 500: Server Error");
         assert!(error("odd/repo").contains("not JSON"));
         // Nothing listens there.
-        let unreachable = GitHubClient::new("http://127.0.0.1:1").tree(&repo("demo/shop")).unwrap_err();
-        assert!(unreachable.starts_with("Could not reach GitHub"), "{unreachable}");
+        let unreachable = GitHubClient::new("http://127.0.0.1:1")
+            .tree(&repo("demo/shop"))
+            .unwrap_err();
+        assert!(
+            unreachable.starts_with("Could not reach GitHub"),
+            "{unreachable}"
+        );
     }
 
     #[test]
@@ -530,14 +711,37 @@ mod tests {
         let mut remote = RemoteRepo::create(cache.path(), tree.clone(), client.clone()).unwrap();
         assert!(remote.root.ends_with("demo/shop@abc123def456"));
         let main = remote.root.join("src/main.rs");
-        assert_eq!(std::fs::read_to_string(&main).unwrap(), "", "listed, not fetched");
-        assert!(!cache.path().join("demo/escape.rs").exists() && !remote.root.join("../escape.rs").exists(), "a path out of the folder is dropped");
+        assert_eq!(
+            std::fs::read_to_string(&main).unwrap(),
+            "",
+            "listed, not fetched"
+        );
+        assert!(
+            !cache.path().join("demo/escape.rs").exists()
+                && !remote.root.join("../escape.rs").exists(),
+            "a path out of the folder is dropped"
+        );
         assert!(remote.needs(&main));
-        assert!(!remote.needs(&remote.root.join("empty.txt")), "an empty file has nothing to fetch");
+        assert!(
+            !remote.needs(&remote.root.join("empty.txt")),
+            "an empty file has nothing to fetch"
+        );
         assert!(!remote.needs(Path::new("/elsewhere/src/main.rs")));
         assert!(!remote.needs(&remote.root.join("src/not_listed.rs")));
-        let contents_asked = |github: &fake::FakeGitHub| github.seen.lock().unwrap().iter().filter(|p| p.contains("/contents/")).count();
-        assert_eq!(contents_asked(&github), 0, "no content before a file is opened");
+        let contents_asked = |github: &fake::FakeGitHub| {
+            github
+                .seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| p.contains("/contents/"))
+                .count()
+        };
+        assert_eq!(
+            contents_asked(&github),
+            0,
+            "no content before a file is opened"
+        );
 
         // Asked twice, fetched once.
         let (woke, awake) = mpsc::channel();
@@ -547,8 +751,14 @@ mod tests {
         assert_eq!(remote.pending(), 1);
         awake.recv_timeout(Duration::from_secs(10)).unwrap();
         let (written, errors) = remote.take_answers();
-        assert_eq!((written.as_slice(), errors.len()), ([main.clone()].as_slice(), 0));
-        assert_eq!(std::fs::read_to_string(&main).unwrap(), "mod util;\n\nfn main() { util::hello(); }\n");
+        assert_eq!(
+            (written.as_slice(), errors.len()),
+            ([main.clone()].as_slice(), 0)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&main).unwrap(),
+            "mod util;\n\nfn main() { util::hello(); }\n"
+        );
         assert!(!remote.needs(&main));
         assert_eq!((remote.pending(), contents_asked(&github)), (0, 1));
 
@@ -561,7 +771,10 @@ mod tests {
     fn paths_are_encoded_and_kept_inside_the_folder() {
         assert_eq!(encode("feature/x y"), "feature%2Fx%20y");
         assert_eq!(encode("v1.2-rc_3~"), "v1.2-rc_3~");
-        assert_eq!(safe_relative("src/a b.rs"), Some(PathBuf::from("src/a b.rs")));
+        assert_eq!(
+            safe_relative("src/a b.rs"),
+            Some(PathBuf::from("src/a b.rs"))
+        );
         for unsafe_path in ["../x", "a/../../x", "/etc/passwd", "a//b", "c:\\x", ""] {
             assert_eq!(safe_relative(unsafe_path), None, "{unsafe_path:?}");
         }

@@ -35,7 +35,7 @@ pub enum RightPanel {
     FileNodes,
     Cst,
     AgentNotes,
-    /// The documents agents wrote about the code (`.spatialcoding/docs`).
+    /// The documents agents wrote about the code (`.spatial/docs`).
     Overlays,
     Performance,
 }

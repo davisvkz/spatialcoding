@@ -1,4 +1,4 @@
-//! Right-rail "AI overlays" panel: the documents under `.spatialcoding/docs/`
+//! Right-rail "AI overlays" panel: the documents under `.spatial/docs/`
 //! (`crate::overlays`), read over the map.
 //!
 //! The list shows each document with a switch; a document that is on can be
@@ -178,7 +178,7 @@ pub fn draw_overlays_panel(ui: &mut egui::Ui, state: &mut AppState) {
             widgets::chip(ui, "Review guide: in AGENTS.md", tokens().success);
         } else {
             widgets::chip(ui, "Review guide: not found in AGENTS.md or CLAUDE.md", theme.text_muted)
-                .on_hover_text("Add a '## Review guide' section that tells agents to write .spatialcoding/docs/diffs/<slug>.md after a round of changes.");
+                .on_hover_text("Add a '## Review guide' section that tells agents to write .spatial/docs/diffs/<slug>.md after a round of changes.");
         }
     });
     ui.add_space(4.0);

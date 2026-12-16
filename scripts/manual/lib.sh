@@ -68,7 +68,7 @@ launch() {
     profile=release
     cargo_args+=(--release)
   fi
-  local bin="$REPO_ROOT/target/$profile/spatialcoding"
+  local bin="$REPO_ROOT/target/$profile/spatial"
 
   printf '%s$ %s %s%s\n' "$DIM" "${bin#"$REPO_ROOT"/}" "$(printf '%q ' "$dir" "$@")" "$RESET"
   if [[ ${DRY_RUN:-0} == 1 ]]; then

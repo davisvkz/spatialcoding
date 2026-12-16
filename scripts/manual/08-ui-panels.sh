@@ -24,7 +24,7 @@ checklist "08 · Toolbar, painéis e diálogos" \
   "Mudar File Spacing no Layout, depois ⋮ → Reset Layout settings|o valor volta ao padrão" \
   "Painel Performance: passar o mouse em Auto, Eager/On Open/Lazy e Use SQLite database|controles cinza com o motivo (análise ao abrir, em memória); On Open marcado; CST Depth igual ao do painel CST" \
   "Painel Agent notes: passar o mouse em Connect an MCP agent; abrir o ⋮|link e itens do menu desabilitados com a explicação de que não há conexão MCP" \
-  "Mudar um ajuste de painel, fechar o app e abrir de novo|o ajuste continua (arquivo ~/.config/spatialcoding/settings.json; apague-o para voltar aos padrões)" \
+  "Mudar um ajuste de painel, fechar o app e abrir de novo|o ajuste continua (arquivo ~/.config/spatial/settings.json; apague-o para voltar aos padrões)" \
   "Reduzir a altura da janela; abrir Layout e rolar para baixo|controles inferiores (Sort/Alt Rev) ficam acessíveis; cabeçalho e botão de fechar permanecem fixos; canvas não se move" \
   "Abrir Dependency Edges e rolar até Symbol Colors; alternar Layout/Edges|cada painel mantém sua própria posição de rolagem" \
   "No painel LSP Symbols com muitos símbolos, rolar e passar o mouse/clicar numa linha|hover e clique continuam correspondendo ao símbolo visível; controles CST também permanecem acessíveis por rolagem" \

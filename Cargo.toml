@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 description = "Spatial code visualization — a desktop CodeCanvas clone built with Rust and egui"
 
+[[bin]]
+name = "spatial"
+path = "src/main.rs"
+
 [dependencies]
 regex = "1"
 eframe = "0.31"

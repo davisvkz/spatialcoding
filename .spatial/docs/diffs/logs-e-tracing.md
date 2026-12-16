@@ -1,6 +1,6 @@
 # A log file that says what was slow and what failed
 
-The app logged a few warnings to stderr, which a desktop app rarely shows. Now it logs with `tracing` to stderr and to a JSON-lines file of its own for each run of the program (`app-YYYYMMDD-HHMMSS-PID.jsonl`, the last 30 kept) in `~/.local/state/spatialcoding/logs/`. Every background job is a span whose end records how long it took, failures are warnings with the error as a field, a panic on any thread is logged with a backtrace, and a slow frame says which of its parts was slow. A frame with nothing to report costs about 20 `Instant::now` calls more (decisions 172 to 174, doc-3 "Logs").
+The app logged a few warnings to stderr, which a desktop app rarely shows. Now it logs with `tracing` to stderr and to a JSON-lines file of its own for each run of the program (`app-YYYYMMDD-HHMMSS-PID.jsonl`, the last 30 kept) in `~/.local/state/spatial/logs/`. Every background job is a span whose end records how long it took, failures are warnings with the error as a field, a panic on any thread is logged with a backtrace, and a slow frame says which of its parts was slow. A frame with nothing to report costs about 20 `Instant::now` calls more (decisions 172 to 174, doc-3 "Logs").
 
 ## Where the events go
 

@@ -1,4 +1,3 @@
-
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.55.3 -->
 <CRITICAL_INSTRUCTION>
@@ -12,6 +11,7 @@ This project uses Backlog.md for task and project management.
 Use the overview to decide whether to search, read, create, or update Backlog tasks.
 
 Before task lifecycle actions, read the matching detailed guide:
+
 - `backlog instructions task-creation` before creating or splitting tasks
 - `backlog instructions task-execution` before planning, changing status or assignee, adding a plan or implementation notes, or implementing task work
 - `backlog instructions task-finalization` before checking acceptance criteria, writing final summaries, or moving tasks to terminal statuses
@@ -62,7 +62,7 @@ follow doc-4 section 3.
 
 When you finish a round of changes on a branch (after the commit that
 completes the request, and again after every later request on the same
-branch), write a review guide to `.spatialcoding/docs/diffs/<slug>.md` and
+branch), write a review guide to `.spatial/docs/diffs/<slug>.md` and
 commit it with the code. SpatialCoding reads it in the **AI overlays** panel,
 over the map of the code.
 

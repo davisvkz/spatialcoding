@@ -31,7 +31,8 @@ pub(super) const TSLS_MIN_NODE: (u32, u32, u32) = (22, 22, 2);
 pub(super) const PYRIGHT_MIN_NODE: (u32, u32, u32) = (14, 0, 0);
 
 const RA_RELEASE_API: &str = "https://api.github.com/repos/rust-lang/rust-analyzer/releases/latest";
-const RA_LATEST_DOWNLOAD: &str = "https://github.com/rust-lang/rust-analyzer/releases/latest/download";
+const RA_LATEST_DOWNLOAD: &str =
+    "https://github.com/rust-lang/rust-analyzer/releases/latest/download";
 const NPM_REGISTRY: &str = "https://registry.npmjs.org";
 
 /// Largest download or decompressed binary accepted.
@@ -43,7 +44,7 @@ const MAX_METADATA: u64 = 8 * 1024 * 1024;
 // ---------------------------------------------------------------------------
 
 /// The directory servers are installed into: `SPATIALCODING_LSP_DIR`, else
-/// `$XDG_DATA_HOME/spatialcoding/lsp`, else `~/.local/share/spatialcoding/lsp`.
+/// `$XDG_DATA_HOME/spatial/lsp`, else `~/.local/share/spatial/lsp`.
 pub fn install_dir() -> PathBuf {
     install_dir_from(|key| std::env::var_os(key).map(PathBuf::from))
 }
@@ -56,7 +57,7 @@ fn install_dir_from(env: impl Fn(&str) -> Option<PathBuf>) -> PathBuf {
         .filter(|d| d.is_absolute())
         .or_else(|| env("HOME").map(|h| h.join(".local/share")))
         .unwrap_or_else(|| PathBuf::from(".local/share"));
-    data.join("spatialcoding").join("lsp")
+    data.join("spatial").join("lsp")
 }
 
 /// How a server is installed into its folder (see [`super::ServerSpec`]).
@@ -74,7 +75,10 @@ pub enum Install {
     },
     /// `go install <module>` with `GOBIN` set to the folder, which leaves
     /// `binary` there.
-    GoInstall { module: &'static str, binary: &'static str },
+    GoInstall {
+        module: &'static str,
+        binary: &'static str,
+    },
 }
 
 /// The command that starts the copy of `server` installed in `dir`, if any.
@@ -86,18 +90,27 @@ pub fn managed_command(server: ServerId, dir: &Path) -> Option<Vec<String>> {
         Install::Npm { entry, .. } => {
             let entry = root.join("node_modules").join(entry);
             entry.is_file().then(|| {
-                vec!["node".to_string(), entry.to_string_lossy().into_owned(), "--stdio".to_string()]
+                vec![
+                    "node".to_string(),
+                    entry.to_string_lossy().into_owned(),
+                    "--stdio".to_string(),
+                ]
             })
         }
     }
 }
 
 fn single_binary(path: PathBuf) -> Option<Vec<String>> {
-    path.is_file().then(|| vec![path.to_string_lossy().into_owned()])
+    path.is_file()
+        .then(|| vec![path.to_string_lossy().into_owned()])
 }
 
 fn binary_name(name: &str) -> String {
-    if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -132,14 +145,26 @@ impl Platform {
 }
 
 fn detect_node() -> Option<(u32, u32, u32)> {
-    let out = std::process::Command::new("node").arg("--version").output().ok()?;
-    out.status.success().then(|| parse_node_version(&String::from_utf8_lossy(&out.stdout)))?
+    let out = std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| parse_node_version(&String::from_utf8_lossy(&out.stdout)))?
 }
 
 /// `v22.22.2` → `(22, 22, 2)`.
 pub fn parse_node_version(text: &str) -> Option<(u32, u32, u32)> {
     let mut parts = text.trim().trim_start_matches('v').split('.');
-    let mut next = || parts.next()?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok();
+    let mut next = || {
+        parts
+            .next()?
+            .split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse()
+            .ok()
+    };
     Some((next()?, next()?, next()?))
 }
 
@@ -166,7 +191,10 @@ pub fn blocker(server: ServerId, platform: &Platform) -> Option<String> {
         return Some("Automatic install isn't available on this platform.".into());
     }
     let needs_node = |min: (u32, u32, u32)| match platform.node {
-        None => Some(format!("Needs Node.js {} or newer on PATH.", fmt_version(min))),
+        None => Some(format!(
+            "Needs Node.js {} or newer on PATH.",
+            fmt_version(min)
+        )),
         Some(found) if found < min => Some(format!(
             "Needs Node.js {} or newer (found {}).",
             fmt_version(min),
@@ -175,12 +203,20 @@ pub fn blocker(server: ServerId, platform: &Platform) -> Option<String> {
         Some(_) => None,
     };
     match server.spec().install {
-        Install::RustAnalyzerRelease => rust_asset_name(&platform.os, &platform.arch, platform.musl)
-            .is_none()
-            .then(|| format!("No prebuilt rust-analyzer for {}-{}.", platform.os, platform.arch)),
+        Install::RustAnalyzerRelease => {
+            rust_asset_name(&platform.os, &platform.arch, platform.musl)
+                .is_none()
+                .then(|| {
+                    format!(
+                        "No prebuilt rust-analyzer for {}-{}.",
+                        platform.os, platform.arch
+                    )
+                })
+        }
         Install::Npm { min_node, .. } => needs_node(min_node),
-        Install::GoInstall { binary, .. } => (!platform.has_go)
-            .then(|| format!("Needs the go toolchain on PATH ({binary} is built with `go install`).")),
+        Install::GoInstall { binary, .. } => (!platform.has_go).then(|| {
+            format!("Needs the go toolchain on PATH ({binary} is built with `go install`).")
+        }),
     }
 }
 
@@ -211,7 +247,9 @@ impl UreqDownloader {
             .timeout_recv_response(Some(Duration::from_secs(30)))
             .timeout_per_read(Some(Duration::from_secs(30)))
             .build();
-        Self { agent: ureq::Agent::new_with_config(config) }
+        Self {
+            agent: ureq::Agent::new_with_config(config),
+        }
     }
 }
 
@@ -223,10 +261,17 @@ impl Default for UreqDownloader {
 
 impl Downloader for UreqDownloader {
     fn get(&self, url: &str) -> Result<Download, String> {
-        let response = self.agent.get(url).call().map_err(|e| format!("{url}: {e}"))?;
+        let response = self
+            .agent
+            .get(url)
+            .call()
+            .map_err(|e| format!("{url}: {e}"))?;
         let (_, body) = response.into_parts();
         let len = body.content_length();
-        Ok(Download { reader: Box::new(body.into_reader()), len })
+        Ok(Download {
+            reader: Box::new(body.into_reader()),
+            len,
+        })
     }
 }
 
@@ -244,7 +289,9 @@ fn read_all(
     let mut bytes = Vec::with_capacity(total.unwrap_or(0).min(limit) as usize);
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
-        let n = reader.read(&mut chunk).map_err(|e| format!("Download failed: {e}"))?;
+        let n = reader
+            .read(&mut chunk)
+            .map_err(|e| format!("Download failed: {e}"))?;
         if n == 0 {
             break;
         }
@@ -272,7 +319,9 @@ pub fn verify_integrity(bytes: &[u8], sri: &str) -> Result<(), String> {
     use sha2::Digest as _;
     let mut known = false;
     for item in sri.split_whitespace() {
-        let Some((algo, expected)) = item.split_once('-') else { continue };
+        let Some((algo, expected)) = item.split_once('-') else {
+            continue;
+        };
         let expected = expected.split('?').next().unwrap_or(expected);
         let actual = match algo {
             "sha512" => sha2::Sha512::digest(bytes).to_vec(),
@@ -308,28 +357,42 @@ pub fn verify_sha256(bytes: &[u8], expected: &str) -> Result<(), String> {
 pub fn extract_npm_tgz(bytes: &[u8], dest: &Path) -> Result<(), String> {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
     std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    let entries = archive.entries().map_err(|e| format!("Bad package archive: {e}"))?;
+    let entries = archive
+        .entries()
+        .map_err(|e| format!("Bad package archive: {e}"))?;
     for entry in entries {
         let mut entry = entry.map_err(|e| format!("Bad package archive: {e}"))?;
         let kind = entry.header().entry_type();
-        let path = entry.path().map_err(|e| format!("Bad package archive: {e}"))?.into_owned();
+        let path = entry
+            .path()
+            .map_err(|e| format!("Bad package archive: {e}"))?
+            .into_owned();
         let mut components = path.components();
         components.next(); // `package/`
         let relative: PathBuf = components.collect();
         if relative.as_os_str().is_empty() {
             continue;
         }
-        if relative.components().any(|c| !matches!(c, Component::Normal(_))) {
-            return Err(format!("The package has an unsafe path: {}", path.display()));
+        if relative
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return Err(format!(
+                "The package has an unsafe path: {}",
+                path.display()
+            ));
         }
         let target = dest.join(&relative);
         if kind.is_dir() {
             std::fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
         } else if kind.is_file() {
             if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("{}: {e}", parent.display()))?;
             }
-            entry.unpack(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+            entry
+                .unpack(&target)
+                .map_err(|e| format!("{}: {e}", target.display()))?;
         } else if kind.is_symlink() || kind.is_hard_link() {
             return Err(format!("The package has a link: {}", path.display()));
         }
@@ -341,7 +404,8 @@ pub fn extract_npm_tgz(bytes: &[u8], dest: &Path) -> Result<(), String> {
 pub fn gunzip_to(bytes: &[u8], dest: &Path) -> Result<(), String> {
     let mut decoder = flate2::read::GzDecoder::new(bytes).take(MAX_DOWNLOAD + 1);
     let mut file = std::fs::File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    let written = std::io::copy(&mut decoder, &mut file).map_err(|e| format!("Bad archive: {e}"))?;
+    let written =
+        std::io::copy(&mut decoder, &mut file).map_err(|e| format!("Bad archive: {e}"))?;
     if written > MAX_DOWNLOAD {
         return Err("The unpacked file is larger than allowed.".into());
     }
@@ -385,7 +449,10 @@ struct Job<'a> {
 
 impl Job<'_> {
     fn fetch(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
-        (self.report)(InstallState::Downloading { received: 0, total: None });
+        (self.report)(InstallState::Downloading {
+            received: 0,
+            total: None,
+        });
         let download = self.downloader.get(url)?;
         let mut last = 0u64;
         read_all(download, limit, &mut |received, total| {
@@ -405,13 +472,22 @@ impl Job<'_> {
 
 fn install_rust(job: &Job, tmp: &Path) -> Result<String, String> {
     let asset = rust_asset_name(&job.platform.os, &job.platform.arch, job.platform.musl)
-        .ok_or_else(|| format!("No prebuilt rust-analyzer for {}-{}.", job.platform.os, job.platform.arch))?;
+        .ok_or_else(|| {
+            format!(
+                "No prebuilt rust-analyzer for {}-{}.",
+                job.platform.os, job.platform.arch
+            )
+        })?;
     // The release API names the exact tag and the asset's checksum. Without
     // it (rate limit, offline mirror) the `latest` download still works,
     // just without a checksum.
     let (url, digest, version) = match release_asset(job, asset) {
         Ok(found) => found,
-        Err(_) => (format!("{RA_LATEST_DOWNLOAD}/{asset}"), None, "latest".to_string()),
+        Err(_) => (
+            format!("{RA_LATEST_DOWNLOAD}/{asset}"),
+            None,
+            "latest".to_string(),
+        ),
     };
     let bytes = job.fetch(&url, MAX_DOWNLOAD)?;
     if let Some(digest) = digest {
@@ -443,7 +519,9 @@ fn release_asset(job: &Job, asset: &str) -> Result<(String, Option<String>, Stri
 /// Installs `name@version` from the npm registry into `<tmp>/node_modules/<name>`.
 fn install_npm(job: &Job, tmp: &Path, name: &str, version: &str) -> Result<String, String> {
     let meta = job.fetch_json(&format!("{NPM_REGISTRY}/{name}/{version}"))?;
-    let tarball = meta["dist"]["tarball"].as_str().ok_or_else(|| format!("{name}: the registry gave no tarball."))?;
+    let tarball = meta["dist"]["tarball"]
+        .as_str()
+        .ok_or_else(|| format!("{name}: the registry gave no tarball."))?;
     if !tarball.starts_with("https://") {
         return Err(format!("{name}: refusing a non-https tarball url."));
     }
@@ -458,7 +536,11 @@ fn install_npm(job: &Job, tmp: &Path, name: &str, version: &str) -> Result<Strin
 }
 
 /// Installs `packages` in order; the version of the first one is returned.
-fn install_npm_packages(job: &Job, tmp: &Path, packages: &[(&str, &str)]) -> Result<String, String> {
+fn install_npm_packages(
+    job: &Job,
+    tmp: &Path,
+    packages: &[(&str, &str)],
+) -> Result<String, String> {
     let mut first = None;
     for (name, version) in packages {
         let installed = install_npm(job, tmp, name, version)?;
@@ -497,13 +579,19 @@ fn run_install(
         return Err(why);
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let dir = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dir = dir
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
     let key = server.spec().key;
     let tmp = dir.join(format!(".tmp-{key}"));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
 
-    let job = Job { downloader, platform, report };
+    let job = Job {
+        downloader,
+        platform,
+        report,
+    };
     let built = match server.spec().install {
         Install::RustAnalyzerRelease => install_rust(&job, &tmp),
         Install::Npm { packages, .. } => install_npm_packages(&job, &tmp, packages),
@@ -525,7 +613,10 @@ fn run_install(
         std::fs::rename(&tmp, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
         if managed_command(server, &dir).is_none() {
             let _ = std::fs::remove_dir_all(&dest);
-            return Err(format!("The {} download did not contain the language server.", server.name()));
+            return Err(format!(
+                "The {} download did not contain the language server.",
+                server.name()
+            ));
         }
         Ok(())
     });
@@ -548,7 +639,10 @@ pub struct Probe {
 
 impl Probe {
     pub fn system() -> Self {
-        Self { env: |key| std::env::var(key).ok(), exists: super::on_path }
+        Self {
+            env: |key| std::env::var(key).ok(),
+            exists: super::on_path,
+        }
     }
 }
 
@@ -564,7 +658,12 @@ pub struct Installer {
 
 impl Default for Installer {
     fn default() -> Self {
-        Self::with(install_dir(), Arc::new(UreqDownloader::new()), None, Probe::system())
+        Self::with(
+            install_dir(),
+            Arc::new(UreqDownloader::new()),
+            None,
+            Probe::system(),
+        )
     }
 }
 
@@ -618,7 +717,11 @@ impl Installer {
     pub fn is_busy(&self, server: ServerId) -> bool {
         matches!(
             self.state(server),
-            Some(InstallState::Downloading { .. } | InstallState::Extracting | InstallState::Building)
+            Some(
+                InstallState::Downloading { .. }
+                    | InstallState::Extracting
+                    | InstallState::Building
+            )
         )
     }
 
@@ -631,7 +734,14 @@ impl Installer {
         let platform = self.platform().clone();
         let (dir, downloader) = (self.dir.clone(), self.downloader.clone());
         let (states, finished) = (self.states.clone(), self.finished.clone());
-        set_state(&states, server, Some(InstallState::Downloading { received: 0, total: None }));
+        set_state(
+            &states,
+            server,
+            Some(InstallState::Downloading {
+                received: 0,
+                total: None,
+            }),
+        );
         let spawned = std::thread::Builder::new()
             .name(format!("lsp-install-{}", server.spec().key))
             .spawn({
@@ -646,7 +756,8 @@ impl Installer {
                         set_state(&states, server, Some(state));
                         repaint();
                     };
-                    let _span = tracing::info_span!("lsp install", server = server.name()).entered();
+                    let _span =
+                        tracing::info_span!("lsp install", server = server.name()).entered();
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         run_install(server, &dir, downloader.as_ref(), &platform, &report)
                     }))
@@ -679,7 +790,10 @@ impl Installer {
 
     /// Installs that ended since the last call, in order.
     pub fn take_finished(&mut self) -> Vec<(ServerId, Result<(), String>)> {
-        self.finished.lock().map(|mut f| std::mem::take(&mut *f)).unwrap_or_default()
+        self.finished
+            .lock()
+            .map(|mut f| std::mem::take(&mut *f))
+            .unwrap_or_default()
     }
 
     /// Deletes the managed copy of `server` (never touches `PATH`).
@@ -715,15 +829,25 @@ mod tests {
 
     impl Fake {
         fn new(bodies: impl IntoIterator<Item = (String, Vec<u8>)>) -> Arc<Self> {
-            Arc::new(Self { bodies: bodies.into_iter().collect(), asked: Default::default() })
+            Arc::new(Self {
+                bodies: bodies.into_iter().collect(),
+                asked: Default::default(),
+            })
         }
     }
 
     impl Downloader for Fake {
         fn get(&self, url: &str) -> Result<Download, String> {
             self.asked.lock().unwrap().push(url.to_string());
-            let body = self.bodies.get(url).ok_or_else(|| format!("{url}: 404"))?.clone();
-            Ok(Download { len: Some(body.len() as u64), reader: Box::new(Cursor::new(body)) })
+            let body = self
+                .bodies
+                .get(url)
+                .ok_or_else(|| format!("{url}: 404"))?
+                .clone();
+            Ok(Download {
+                len: Some(body.len() as u64),
+                reader: Box::new(Cursor::new(body)),
+            })
         }
     }
 
@@ -742,7 +866,9 @@ mod tests {
             header.set_size(content.len() as u64);
             header.set_mode(0o644);
             header.set_cksum();
-            builder.append_data(&mut header, format!("package/{path}"), content.as_bytes()).unwrap();
+            builder
+                .append_data(&mut header, format!("package/{path}"), content.as_bytes())
+                .unwrap();
         }
         gz(&builder.into_inner().unwrap())
     }
@@ -750,7 +876,10 @@ mod tests {
     fn sri(bytes: &[u8]) -> String {
         use base64::Engine as _;
         use sha2::Digest as _;
-        format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(bytes)))
+        format!(
+            "sha512-{}",
+            base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(bytes))
+        )
     }
 
     fn sha256(bytes: &[u8]) -> String {
@@ -771,11 +900,20 @@ mod tests {
                 "integrity": sri(tarball),
             },
         });
-        (format!("{NPM_REGISTRY}/{name}/{spec}"), json.to_string().into_bytes())
+        (
+            format!("{NPM_REGISTRY}/{name}/{spec}"),
+            json.to_string().into_bytes(),
+        )
     }
 
     fn linux() -> Platform {
-        Platform { os: "linux".into(), arch: "x86_64".into(), node: Some((24, 0, 0)), has_go: false, musl: false }
+        Platform {
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            node: Some((24, 0, 0)),
+            has_go: false,
+            musl: false,
+        }
     }
 
     fn quiet(_: InstallState) {}
@@ -784,13 +922,24 @@ mod tests {
     fn managed_commands_point_at_each_servers_entry() {
         let dir = tempfile::tempdir().unwrap();
         for server in ServerId::ALL {
-            assert_eq!(managed_command(server, dir.path()), None, "{}", server.name());
+            assert_eq!(
+                managed_command(server, dir.path()),
+                None,
+                "{}",
+                server.name()
+            );
         }
         let entries = [
             (ServerId::Rust, binary_name("rust/rust-analyzer")),
             (ServerId::Go, binary_name("go/gopls")),
-            (ServerId::TypeScript, "typescript/node_modules/typescript-language-server/lib/cli.mjs".to_string()),
-            (ServerId::Python, "python/node_modules/pyright/langserver.index.js".to_string()),
+            (
+                ServerId::TypeScript,
+                "typescript/node_modules/typescript-language-server/lib/cli.mjs".to_string(),
+            ),
+            (
+                ServerId::Python,
+                "python/node_modules/pyright/langserver.index.js".to_string(),
+            ),
         ];
         for (_, entry) in &entries {
             let path = dir.path().join(entry);
@@ -801,25 +950,39 @@ mod tests {
         for (server, entry) in &entries {
             let expected = match server {
                 ServerId::Rust | ServerId::Go => vec![at(entry)],
-                ServerId::TypeScript | ServerId::Python => vec!["node".into(), at(entry), "--stdio".into()],
+                ServerId::TypeScript | ServerId::Python => {
+                    vec!["node".into(), at(entry), "--stdio".into()]
+                }
             };
-            assert_eq!(managed_command(*server, dir.path()), Some(expected), "{}", server.name());
+            assert_eq!(
+                managed_command(*server, dir.path()),
+                Some(expected),
+                "{}",
+                server.name()
+            );
         }
     }
 
     #[test]
     fn install_dir_prefers_the_override_then_xdg_then_home() {
         let env = |vars: &'static [(&'static str, &'static str)]| {
-            move |key: &str| vars.iter().find(|(k, _)| *k == key).map(|(_, v)| PathBuf::from(v))
+            move |key: &str| {
+                vars.iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| PathBuf::from(v))
+            }
         };
-        assert_eq!(install_dir_from(env(&[("SPATIALCODING_LSP_DIR", "/x"), ("HOME", "/h")])), PathBuf::from("/x"));
+        assert_eq!(
+            install_dir_from(env(&[("SPATIALCODING_LSP_DIR", "/x"), ("HOME", "/h")])),
+            PathBuf::from("/x")
+        );
         assert_eq!(
             install_dir_from(env(&[("XDG_DATA_HOME", "/data"), ("HOME", "/h")])),
-            PathBuf::from("/data/spatialcoding/lsp")
+            PathBuf::from("/data/spatial/lsp")
         );
         assert_eq!(
             install_dir_from(env(&[("HOME", "/h")])),
-            PathBuf::from("/h/.local/share/spatialcoding/lsp")
+            PathBuf::from("/h/.local/share/spatial/lsp")
         );
     }
 
@@ -832,9 +995,18 @@ mod tests {
 
     #[test]
     fn rust_assets_by_platform() {
-        assert_eq!(rust_asset_name("linux", "x86_64", false), Some("rust-analyzer-x86_64-unknown-linux-gnu.gz"));
-        assert_eq!(rust_asset_name("linux", "x86_64", true), Some("rust-analyzer-x86_64-unknown-linux-musl.gz"));
-        assert_eq!(rust_asset_name("macos", "aarch64", false), Some("rust-analyzer-aarch64-apple-darwin.gz"));
+        assert_eq!(
+            rust_asset_name("linux", "x86_64", false),
+            Some("rust-analyzer-x86_64-unknown-linux-gnu.gz")
+        );
+        assert_eq!(
+            rust_asset_name("linux", "x86_64", true),
+            Some("rust-analyzer-x86_64-unknown-linux-musl.gz")
+        );
+        assert_eq!(
+            rust_asset_name("macos", "aarch64", false),
+            Some("rust-analyzer-aarch64-apple-darwin.gz")
+        );
         assert_eq!(rust_asset_name("windows", "x86_64", false), None);
         assert_eq!(rust_asset_name("freebsd", "x86_64", false), None);
     }
@@ -846,12 +1018,18 @@ mod tests {
         assert_eq!(blocker(ServerId::Python, &p), None);
         assert!(blocker(ServerId::Go, &p).unwrap().contains("go toolchain"));
         p.node = Some((20, 1, 0));
-        assert!(blocker(ServerId::TypeScript, &p).unwrap().contains("22.22.2 or newer (found 20.1.0)"));
+        assert!(blocker(ServerId::TypeScript, &p)
+            .unwrap()
+            .contains("22.22.2 or newer (found 20.1.0)"));
         assert_eq!(blocker(ServerId::Python, &p), None);
         p.node = None;
-        assert!(blocker(ServerId::Python, &p).unwrap().contains("Needs Node.js 14.0.0"));
+        assert!(blocker(ServerId::Python, &p)
+            .unwrap()
+            .contains("Needs Node.js 14.0.0"));
         p.os = "windows".into();
-        assert!(blocker(ServerId::Rust, &p).unwrap().contains("isn't available"));
+        assert!(blocker(ServerId::Rust, &p)
+            .unwrap()
+            .contains("isn't available"));
     }
 
     #[test]
@@ -859,8 +1037,12 @@ mod tests {
         let data = b"hello";
         assert!(verify_integrity(data, &sri(data)).is_ok());
         assert!(verify_integrity(data, &format!("sha1-abc {}", sri(data))).is_ok());
-        assert!(verify_integrity(b"other", &sri(data)).unwrap_err().contains("does not match"));
-        assert!(verify_integrity(data, "md5-abc").unwrap_err().contains("no supported checksum"));
+        assert!(verify_integrity(b"other", &sri(data))
+            .unwrap_err()
+            .contains("does not match"));
+        assert!(verify_integrity(data, "md5-abc")
+            .unwrap_err()
+            .contains("no supported checksum"));
         assert!(verify_sha256(data, &sha256(data)).is_ok());
         assert!(verify_sha256(b"other", &sha256(data)).is_err());
     }
@@ -871,7 +1053,10 @@ mod tests {
         let tgz = npm_tgz(&[("package.json", "{}"), ("lib/cli.mjs", "x")]);
         extract_npm_tgz(&tgz, &dir.path().join("out")).unwrap();
         assert!(dir.path().join("out/package.json").is_file());
-        assert_eq!(std::fs::read_to_string(dir.path().join("out/lib/cli.mjs")).unwrap(), "x");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("out/lib/cli.mjs")).unwrap(),
+            "x"
+        );
     }
 
     #[test]
@@ -903,7 +1088,9 @@ mod tests {
     fn rust_analyzer_installs_from_the_release_and_checks_its_digest() {
         let binary = b"#!/bin/sh\necho rust-analyzer\n";
         let asset = "rust-analyzer-x86_64-unknown-linux-gnu.gz";
-        let url = format!("https://github.com/rust-lang/rust-analyzer/releases/download/2026-01-01/{asset}");
+        let url = format!(
+            "https://github.com/rust-lang/rust-analyzer/releases/download/2026-01-01/{asset}"
+        );
         let release = serde_json::json!({
             "tag_name": "2026-01-01",
             "assets": [{ "name": asset, "browser_download_url": url, "digest": sha256(&gz(binary)) }],
@@ -923,7 +1110,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&cmd[0]).unwrap().permissions().mode() & 0o111, 0o111);
+            assert_eq!(
+                std::fs::metadata(&cmd[0]).unwrap().permissions().mode() & 0o111,
+                0o111
+            );
         }
     }
 
@@ -940,7 +1130,8 @@ mod tests {
             (url, gz(b"binary")),
         ]);
         let dir = tempfile::tempdir().unwrap();
-        let err = run_install(ServerId::Rust, dir.path(), fake.as_ref(), &linux(), &quiet).unwrap_err();
+        let err =
+            run_install(ServerId::Rust, dir.path(), fake.as_ref(), &linux(), &quiet).unwrap_err();
         assert!(err.contains("does not match"), "{err}");
         assert!(managed_command(ServerId::Rust, dir.path()).is_none());
         assert!(!dir.path().join(".tmp-rust").exists());
@@ -963,12 +1154,26 @@ mod tests {
         let tarball_url = "https://registry.npmjs.org/pyright/-/pyright-1.2.3.tgz".to_string();
         let fake = Fake::new([(meta_url, meta), (tarball_url, tgz)]);
         let dir = tempfile::tempdir().unwrap();
-        run_install(ServerId::Python, dir.path(), fake.as_ref(), &linux(), &quiet).unwrap();
+        run_install(
+            ServerId::Python,
+            dir.path(),
+            fake.as_ref(),
+            &linux(),
+            &quiet,
+        )
+        .unwrap();
         let cmd = managed_command(ServerId::Python, dir.path()).unwrap();
         assert_eq!(cmd[0], "node");
-        assert!(cmd[1].ends_with("python/node_modules/pyright/langserver.index.js"), "{cmd:?}");
+        assert!(
+            cmd[1].ends_with("python/node_modules/pyright/langserver.index.js"),
+            "{cmd:?}"
+        );
         assert_eq!(cmd[2], "--stdio");
-        assert!(std::fs::read_to_string(dir.path().join("python/install.json")).unwrap().contains("1.2.3"));
+        assert!(
+            std::fs::read_to_string(dir.path().join("python/install.json"))
+                .unwrap()
+                .contains("1.2.3")
+        );
     }
 
     #[test]
@@ -976,14 +1181,27 @@ mod tests {
         let good = npm_tgz(&[("langserver.index.js", "//")]);
         let (meta_url, meta) = npm_meta_at("pyright", "latest", "1.0.0", &good);
         let tarball_url = "https://registry.npmjs.org/pyright/-/pyright-1.0.0.tgz".to_string();
-        let fake = Fake::new([(meta_url, meta), (tarball_url, npm_tgz(&[("langserver.index.js", "evil")]))]);
+        let fake = Fake::new([
+            (meta_url, meta),
+            (tarball_url, npm_tgz(&[("langserver.index.js", "evil")])),
+        ]);
         let dir = tempfile::tempdir().unwrap();
         let old = dir.path().join("python/node_modules/pyright");
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("langserver.index.js"), "old").unwrap();
-        let err = run_install(ServerId::Python, dir.path(), fake.as_ref(), &linux(), &quiet).unwrap_err();
+        let err = run_install(
+            ServerId::Python,
+            dir.path(),
+            fake.as_ref(),
+            &linux(),
+            &quiet,
+        )
+        .unwrap_err();
         assert!(err.contains("does not match"), "{err}");
-        assert_eq!(std::fs::read_to_string(old.join("langserver.index.js")).unwrap(), "old");
+        assert_eq!(
+            std::fs::read_to_string(old.join("langserver.index.js")).unwrap(),
+            "old"
+        );
     }
 
     #[test]
@@ -999,10 +1217,20 @@ mod tests {
             (format!("https://registry.npmjs.org/typescript/-/typescript-{TYPESCRIPT_VERSION}.tgz"), ts),
         ]);
         let dir = tempfile::tempdir().unwrap();
-        run_install(ServerId::TypeScript, dir.path(), fake.as_ref(), &linux(), &quiet).unwrap();
+        run_install(
+            ServerId::TypeScript,
+            dir.path(),
+            fake.as_ref(),
+            &linux(),
+            &quiet,
+        )
+        .unwrap();
         let cmd = managed_command(ServerId::TypeScript, dir.path()).unwrap();
         assert!(cmd[1].ends_with("typescript/node_modules/typescript-language-server/lib/cli.mjs"));
-        assert!(dir.path().join("typescript/node_modules/typescript/lib/tsserver.js").is_file());
+        assert!(dir
+            .path()
+            .join("typescript/node_modules/typescript/lib/tsserver.js")
+            .is_file());
     }
 
     #[test]
@@ -1011,7 +1239,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut platform = linux();
         platform.node = None;
-        let err = run_install(ServerId::Python, dir.path(), fake.as_ref(), &platform, &quiet).unwrap_err();
+        let err = run_install(
+            ServerId::Python,
+            dir.path(),
+            fake.as_ref(),
+            &platform,
+            &quiet,
+        )
+        .unwrap_err();
         assert!(err.contains("Node.js"), "{err}");
         assert!(fake.asked.lock().unwrap().is_empty());
         assert!(!dir.path().join(".tmp-python").exists());
@@ -1023,16 +1258,25 @@ mod tests {
         let (meta_url, meta) = npm_meta_at("pyright", "latest", "1.0.0", &tgz);
         let fake = Fake::new([
             (meta_url, meta),
-            ("https://registry.npmjs.org/pyright/-/pyright-1.0.0.tgz".to_string(), tgz),
+            (
+                "https://registry.npmjs.org/pyright/-/pyright-1.0.0.tgz".to_string(),
+                tgz,
+            ),
         ]);
         let dir = tempfile::tempdir().unwrap();
         let mut installer = Installer::with(
             dir.path().to_path_buf(),
             fake,
             Some(linux()),
-            Probe { env: |_| None, exists: |_| false },
+            Probe {
+                env: |_| None,
+                exists: |_| false,
+            },
         );
-        assert_eq!(installer.availability(ServerId::Python), crate::analysis::lsp::Availability::Missing);
+        assert_eq!(
+            installer.availability(ServerId::Python),
+            crate::analysis::lsp::Availability::Missing
+        );
         installer.install(ServerId::Python, None);
         let finished = loop {
             let done = installer.take_finished();
@@ -1043,9 +1287,15 @@ mod tests {
         };
         assert_eq!(finished, vec![(ServerId::Python, Ok(()))]);
         assert_eq!(installer.state(ServerId::Python), None);
-        assert_eq!(installer.availability(ServerId::Python), crate::analysis::lsp::Availability::Managed);
+        assert_eq!(
+            installer.availability(ServerId::Python),
+            crate::analysis::lsp::Availability::Managed
+        );
         installer.remove(ServerId::Python).unwrap();
-        assert_eq!(installer.availability(ServerId::Python), crate::analysis::lsp::Availability::Missing);
+        assert_eq!(
+            installer.availability(ServerId::Python),
+            crate::analysis::lsp::Availability::Missing
+        );
     }
 
     #[test]
@@ -1055,7 +1305,10 @@ mod tests {
             dir.path().to_path_buf(),
             Fake::new([]),
             Some(linux()),
-            Probe { env: |_| None, exists: |_| false },
+            Probe {
+                env: |_| None,
+                exists: |_| false,
+            },
         );
         installer.install(ServerId::Python, None);
         let finished = loop {
@@ -1066,7 +1319,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         };
         assert!(finished[0].1.is_err());
-        assert!(matches!(installer.state(ServerId::Python), Some(InstallState::Failed(_))));
+        assert!(matches!(
+            installer.state(ServerId::Python),
+            Some(InstallState::Failed(_))
+        ));
         assert!(!installer.is_busy(ServerId::Python));
     }
 
@@ -1078,7 +1334,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let downloader = UreqDownloader::new();
         let platform = Platform::detect();
-        for server in [ServerId::Rust, ServerId::Python, ServerId::TypeScript, ServerId::Go] {
+        for server in [
+            ServerId::Rust,
+            ServerId::Python,
+            ServerId::TypeScript,
+            ServerId::Go,
+        ] {
             if let Some(why) = blocker(server, &platform) {
                 eprintln!("skipping {}: {why}", server.name());
                 continue;

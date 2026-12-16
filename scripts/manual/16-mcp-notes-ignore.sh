@@ -13,8 +13,8 @@ echo 'console.log(1);' > "$dir/dist/out.js"
 echo 'pub fn generated() {}' > "$dir/gen/generated.rs"
 echo 'gen/' > "$dir/.gitignore"
 checklist "16 · MCP, Agent notes, ignorados e .codecanvas" \
-  "Painel Local Server (rail esquerda)|mostra 'MCP bridge listening' com o caminho do socket e 'No agent connected'; o snippet JSON usa spatialcoding --mcp" \
-  "Em outro terminal: printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"manual\"}}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n' | spatialcoding --mcp|duas respostas JSON: serverInfo spatialcoding e as 6 tools list_commands, use_command, query, search, lsp_servers e read_docs" \
+  "Painel Local Server (rail esquerda)|mostra 'MCP bridge listening' com o caminho do socket e 'No agent connected'; o snippet JSON usa spatial --mcp" \
+  "Em outro terminal: printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"manual\"}}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n' | spatial --mcp|duas respostas JSON: serverInfo spatialcoding e as 6 tools list_commands, use_command, query, search, lsp_servers e read_docs" \
   "Mesmo comando com tools/call: {\"name\":\"use_command\",\"arguments\":{\"id\":\"canvas:openAll\"}}|o app abre todos os arquivos na hora; depois {\"name\":\"use_command\",\"arguments\":{\"id\":\"layout:apply\"}} aplica o layout" \
   "tools/call query com {\"what\":\"edges\"} e {\"what\":\"backwards\"}|lista as arestas com origem, destino, relação, tipo, símbolo e se vão para trás" \
   "tools/call use_command agentNotes:push com {\"title\":\"Tour\",\"markdown\":\"Comece por [main](cc://file/src/main.rs) e veja [parse_port](cc://symbol/src/util.rs:6:8).\"}|o painel Agent notes abre com o cartão; passar o mouse num link só mostra o destino; clicar abre o arquivo; o link de símbolo também fixa o símbolo" \

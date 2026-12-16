@@ -1,7 +1,7 @@
 //! The link between a running app and the MCP server process.
 //!
-//! The app listens on a Unix socket (`$XDG_RUNTIME_DIR/spatialcoding/<pid>.sock`).
-//! `spatialcoding --mcp` is a separate process an agent starts over stdio; it
+//! The app listens on a Unix socket (`$XDG_RUNTIME_DIR/spatial/<pid>.sock`).
+//! `spatial --mcp` is a separate process an agent starts over stdio; it
 //! connects to the newest live socket and forwards each tool call as one
 //! JSON line (`{"tool": …, "args": …}` answered by `{"ok": …}` or
 //! `{"error": …}`). A connection may first say who it is
@@ -42,19 +42,30 @@ pub type Agents = Arc<Mutex<Vec<(u64, String)>>>;
 
 /// The directory sockets live in.
 pub fn socket_dir() -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("spatialcoding"),
-        None => std::env::temp_dir().join(format!("spatialcoding-{}", std::env::var("USER").unwrap_or_else(|_| "user".into()))),
+    socket_dir_from(
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        std::env::var("USER").unwrap_or_else(|_| "user".into()),
+        std::env::temp_dir(),
+    )
+}
+
+fn socket_dir_from(runtime: Option<std::ffi::OsString>, user: String, temp: PathBuf) -> PathBuf {
+    match runtime {
+        Some(dir) => PathBuf::from(dir).join("spatial"),
+        None => temp.join(format!("spatial-{user}")),
     }
 }
 
 /// Creates `dir` for the user alone (mode 0700), or checks that an existing
 /// one already is theirs: a real directory, not a link, owned by the current
-/// user. The fallback `/tmp/spatialcoding-$USER` is a predictable name, so
+/// user. The fallback `/tmp/spatial-$USER` is a predictable name, so
 /// another user could have made it first to read or spoof the app's socket.
 fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
     let meta = std::fs::symlink_metadata(dir)?;
     // SAFETY: `geteuid` takes no arguments and cannot fail.
     check_private_dir(&meta, unsafe { libc::geteuid() })?;
@@ -68,10 +79,16 @@ fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
 fn check_private_dir(meta: &std::fs::Metadata, euid: u32) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
     if !meta.is_dir() {
-        return Err(Error::new(ErrorKind::PermissionDenied, "the socket directory is not a plain directory"));
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "the socket directory is not a plain directory",
+        ));
     }
     if std::os::unix::fs::MetadataExt::uid(meta) != euid {
-        return Err(Error::new(ErrorKind::PermissionDenied, "the socket directory belongs to another user"));
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "the socket directory belongs to another user",
+        ));
     }
     Ok(())
 }
@@ -95,16 +112,20 @@ impl Bridge {
         let (tx, rx) = mpsc::channel();
         let agents: Agents = Arc::default();
         let shared = agents.clone();
-        thread::Builder::new().name("mcp-bridge".into()).spawn(move || {
-            for (index, stream) in listener.incoming().flatten().enumerate() {
-                let (tx, repaint, agents) = (tx.clone(), repaint.clone(), shared.clone());
-                let id = index as u64 + 1;
-                let spawned = thread::Builder::new().name("mcp-connection".into()).spawn(move || serve(stream, id, tx, repaint, agents));
-                if let Err(error) = spawned {
-                    tracing::error!(connection = id, %error, "no thread for an MCP connection");
+        thread::Builder::new()
+            .name("mcp-bridge".into())
+            .spawn(move || {
+                for (index, stream) in listener.incoming().flatten().enumerate() {
+                    let (tx, repaint, agents) = (tx.clone(), repaint.clone(), shared.clone());
+                    let id = index as u64 + 1;
+                    let spawned = thread::Builder::new()
+                        .name("mcp-connection".into())
+                        .spawn(move || serve(stream, id, tx, repaint, agents));
+                    if let Err(error) = spawned {
+                        tracing::error!(connection = id, %error, "no thread for an MCP connection");
+                    }
                 }
-            }
-        })?;
+            })?;
         Ok(Self { rx, path, agents })
     }
 
@@ -119,7 +140,10 @@ impl Bridge {
 
     /// Names of the connected agents.
     pub fn agents(&self) -> Vec<String> {
-        self.agents.lock().map(|a| a.iter().map(|(_, n)| n.clone()).collect()).unwrap_or_default()
+        self.agents
+            .lock()
+            .map(|a| a.iter().map(|(_, n)| n.clone()).collect())
+            .unwrap_or_default()
     }
 }
 
@@ -131,7 +155,12 @@ impl Drop for Bridge {
 
 /// One connection: read lines, hand calls to the UI, write the answers.
 fn serve(stream: UnixStream, id: u64, calls: Sender<Call>, repaint: egui::Context, agents: Agents) {
-    let _span = tracing::info_span!("mcp connection", connection = id, calls = tracing::field::Empty).entered();
+    let _span = tracing::info_span!(
+        "mcp connection",
+        connection = id,
+        calls = tracing::field::Empty
+    )
+    .entered();
     let mut served = 0u64;
     let Ok(mut writer) = stream.try_clone() else {
         tracing::warn!("MCP connection could not be written to");
@@ -149,7 +178,9 @@ fn serve(stream: UnixStream, id: u64, calls: Sender<Call>, repaint: egui::Contex
             }
             Ok(Line::Eof) | Err(_) => break,
         };
-        let Ok(request) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(request) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
         let answer = if let Some(name) = request.get("hello").and_then(Value::as_str) {
             if let Ok(mut list) = agents.lock() {
                 list.retain(|(i, _)| *i != id);
@@ -160,7 +191,11 @@ fn serve(stream: UnixStream, id: u64, calls: Sender<Call>, repaint: egui::Contex
             json!({"ok": null})
         } else {
             let (reply, wait) = mpsc::channel();
-            let tool = request.get("tool").and_then(Value::as_str).unwrap_or_default().to_string();
+            let tool = request
+                .get("tool")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             let args = request.get("args").cloned().unwrap_or(Value::Null);
             let call = tracing::debug_span!("mcp call", tool = %tool).entered();
             if calls.send(Call { tool, args, reply }).is_err() {
@@ -175,7 +210,10 @@ fn serve(stream: UnixStream, id: u64, calls: Sender<Call>, repaint: egui::Contex
                     json!({"error": e})
                 }
                 Err(_) => {
-                    tracing::warn!(timeout_ms = CALL_TIMEOUT.as_millis() as u64, "the app did not answer an MCP call in time");
+                    tracing::warn!(
+                        timeout_ms = CALL_TIMEOUT.as_millis() as u64,
+                        "the app did not answer an MCP call in time"
+                    );
                     json!({"error": "the app did not answer in time"})
                 }
             };
@@ -213,7 +251,10 @@ impl Client {
             match UnixStream::connect(&path) {
                 Ok(stream) => {
                     let writer = stream.try_clone().map_err(|e| e.to_string())?;
-                    return Ok(Self { reader: BufReader::new(stream), writer });
+                    return Ok(Self {
+                        reader: BufReader::new(stream),
+                        writer,
+                    });
                 }
                 Err(_) => {
                     let _ = std::fs::remove_file(&path);
@@ -224,12 +265,14 @@ impl Client {
     }
 
     fn exchange(&mut self, request: &Value) -> Result<Value, String> {
-        writeln!(self.writer, "{request}").map_err(|e| format!("lost the connection to the app: {e}"))?;
-        let line = match read_capped_line(&mut self.reader, MAX_REPLY_BYTES).map_err(|e| e.to_string())? {
-            Line::Text(line) => line,
-            Line::Eof => return Err("the app closed the connection".into()),
-            Line::TooLong => return Err("the app's answer is too large".into()),
-        };
+        writeln!(self.writer, "{request}")
+            .map_err(|e| format!("lost the connection to the app: {e}"))?;
+        let line =
+            match read_capped_line(&mut self.reader, MAX_REPLY_BYTES).map_err(|e| e.to_string())? {
+                Line::Text(line) => line,
+                Line::Eof => return Err("the app closed the connection".into()),
+                Line::TooLong => return Err("the app's answer is too large".into()),
+            };
         let answer: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
         match answer.get("error").and_then(Value::as_str) {
             Some(e) => Err(e.to_string()),
@@ -254,15 +297,35 @@ mod tests {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     #[test]
+    fn socket_directory_uses_spatial_in_both_locations() {
+        assert_eq!(
+            socket_dir_from(
+                Some("/run/user/1000".into()),
+                "alice".into(),
+                PathBuf::from("/tmp")
+            ),
+            PathBuf::from("/run/user/1000/spatial")
+        );
+        assert_eq!(
+            socket_dir_from(None, "alice".into(), PathBuf::from("/tmp")),
+            PathBuf::from("/tmp/spatial-alice")
+        );
+    }
+
+    #[test]
     fn the_socket_directory_is_created_private_and_a_loose_one_is_tightened() {
         let base = tempfile::tempdir().unwrap();
-        let dir = base.path().join("a").join("spatialcoding");
+        let dir = base.path().join("a").join("spatial");
         ensure_private_dir(&dir).unwrap();
         assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
 
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         ensure_private_dir(&dir).unwrap();
-        assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o777, 0o700, "ours, so it is tightened");
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().mode() & 0o777,
+            0o700,
+            "ours, so it is tightened"
+        );
     }
 
     #[test]
@@ -272,7 +335,10 @@ mod tests {
         std::fs::create_dir(&real).unwrap();
         let link = base.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert!(ensure_private_dir(&link).is_err(), "a link could point into someone else's directory");
+        assert!(
+            ensure_private_dir(&link).is_err(),
+            "a link could point into someone else's directory"
+        );
 
         let meta = std::fs::symlink_metadata(&real).unwrap();
         assert!(check_private_dir(&meta, meta.uid()).is_ok());
@@ -280,7 +346,10 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
         let file = base.path().join("file");
         std::fs::write(&file, "").unwrap();
-        assert!(check_private_dir(&std::fs::symlink_metadata(&file).unwrap(), meta.uid()).is_err(), "a file");
+        assert!(
+            check_private_dir(&std::fs::symlink_metadata(&file).unwrap(), meta.uid()).is_err(),
+            "a file"
+        );
     }
 
     #[test]
@@ -288,7 +357,10 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let dir = base.path().join("sockets");
         let bridge = Bridge::start(&dir, egui::Context::default()).unwrap();
-        assert_eq!(std::fs::metadata(bridge.path()).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(bridge.path()).unwrap().mode() & 0o777,
+            0o600
+        );
         assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
     }
 
@@ -296,7 +368,9 @@ mod tests {
     fn an_oversized_request_gets_an_error_and_the_connection_survives() {
         let (agent, app) = UnixStream::pair().unwrap();
         let (calls, _unused) = mpsc::channel();
-        let server = thread::spawn(move || serve(app, 1, calls, egui::Context::default(), Agents::default()));
+        let server = thread::spawn(move || {
+            serve(app, 1, calls, egui::Context::default(), Agents::default())
+        });
 
         let mut oversized = vec![b'x'; MAX_REQUEST_BYTES + 1];
         oversized.push(b'\n');
@@ -310,10 +384,17 @@ mod tests {
         let mut replies = BufReader::new(agent.try_clone().unwrap());
         let mut line = String::new();
         replies.read_line(&mut line).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["error"], "request too large");
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap()["error"],
+            "request too large"
+        );
         line.clear();
         replies.read_line(&mut line).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), json!({"ok": null}), "the next request is served");
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({"ok": null}),
+            "the next request is served"
+        );
         writer.join().unwrap();
         agent.shutdown(std::net::Shutdown::Both).unwrap();
         server.join().unwrap();

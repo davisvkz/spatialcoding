@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# AI overlays (TASK-112): documents under .spatialcoding/docs read over the
+# AI overlays (TASK-112): documents under .spatial/docs read over the
 # map, construct links and walkthrough hulls.
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 
 dir=$(fixture rust)
-mkdir -p "$dir/.spatialcoding/docs/explain" "$dir/.spatialcoding/docs/architecture"
-cat > "$dir/.spatialcoding/docs/explain/how-it-starts.md" <<'DOC'
+mkdir -p "$dir/.spatial/docs/explain" "$dir/.spatial/docs/architecture"
+cat > "$dir/.spatial/docs/explain/how-it-starts.md" <<'DOC'
 # How it starts
 
 The program begins in [main](spatialcoding://construct?path=src%2Fmain.rs%3A%3Amain).
 This one is gone: [old](spatialcoding://construct?path=src%2Fmain.rs%3A%3Aremoved_long_ago).
 DOC
-cat > "$dir/.spatialcoding/docs/architecture/tour.md" <<'DOC'
+cat > "$dir/.spatial/docs/architecture/tour.md" <<'DOC'
 ---
 kind: walkthrough
 title: A tour of the demo

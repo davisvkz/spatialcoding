@@ -9,30 +9,30 @@ scripts/manual/01-canvas.sh
 scripts/manual/04-edges.sh python
 ```
 
-| Script | Feature | Fixture | Abre com |
-|---|---|---|---|
-| `01-canvas.sh` | Canvas infinito: pan, zoom, F, Shift+F (TASK-1) | `rust` | todos os arquivos + layout |
-| `02-file-nodes-lod.sh` | Nós de arquivo e níveis de detalhe (TASK-2) | `large` | ~150 arquivos + layout |
-| `03-folders.sh` | Quadros de pasta (TASK-3) | `nested` | todos os arquivos + layout |
-| `04-edges.sh [rust\|ts\|python\|go\|mixed]` | Arestas de dependência via servidores LSP (TASK-4, TASK-30, TASK-31) | a escolhida (padrão `rust`) | todos os arquivos + layout |
-| `05-file-tree.sh` | Árvore de arquivos na sidebar (TASK-5) | `mixed` | só a pasta (canvas vazio) |
-| `06-highlighting.sh` | Syntax highlighting (TASK-6) | `mixed` | um arquivo por linguagem |
-| `07-layout.sh` | Layout hierárquico (TASK-7) | `rust` | todos os arquivos, **sem** layout |
-| `08-ui-panels.sh` | Toolbar, sidebars, Settings, atalhos (TASK-8) | `rust` | todos os arquivos + layout |
-| `09-minimap.sh` | Minimap (TASK-9) | `large` | ~150 arquivos + layout |
-| `10-open-all-and-clear.sh` | Ctrl+Shift+O, Clear All/Selected, Shift+X | `mixed` | só a pasta (canvas vazio) |
-| `11-cst.sh` | Aba CST: árvore tree-sitter e destaque de linhas (TASK-11) | `mixed` | um arquivo por linguagem + README e JSON |
-| `12-lsp.sh` | Aba LSP: símbolos, referências entre arquivos, pular para a linha (TASK-12; precisa do rust-analyzer) | `rust` | `util.rs` e `main.rs` + layout |
-| `13-showcase.sh` | Workspace de exemplo com tudo: todas as relações, barrels, Git, arquivo longo (TASK-46; os arquivos estão em `examples/showcase`) | `showcase` | todos os arquivos + layout |
-| `14-palette-search.sh` | Paleta Ctrl+K e painel Search: arquivos, texto e símbolos (TASK-16, TASK-17) | `showcase` | só a pasta (canvas vazio) |
-| `16-mcp-notes-ignore.sh` | Servidor MCP, Agent notes com links cc://, lista de ignorados e .codecanvas/settings.json (TASK-55.4) | `rust` | todos os arquivos + layout |
-| `17-trace-tray.sh` | Bandeja de trace: chamadores e dependências, trilha, call sites, foco relativo, cartões, ribbons e o trace no canvas (TASK-110, TASK-116) | `rust` | todos os arquivos + layout |
-| `18-cards-and-wires.sh` | Cartões e fios dos níveis semânticos: títulos, rótulos, fios fundidos e em leque, foco, hover e legenda (TASK-114, TASK-115) | `rust` | todos os arquivos + layout |
-| `19-github.sh` | Repositório público do GitHub aberto sem clone: árvore pela API e texto de cada arquivo ao abrir (TASK-15); usa a rede | nenhuma | app vazio |
-| `20-ai-overlays.sh` | Overlays de IA: documentos em .spatialcoding/docs, links de construct e contorno de grupo (TASK-112) | `rust` + dois documentos | todos os arquivos + layout |
-| `21-structural-diff.sh` | Diff estrutural no painel Changes: escopos alterados, filtros, Before, Story traces e Isolate (TASK-111) | `showcase` | todos os arquivos + layout |
-| `22-trace-closed-files.sh` | Trace além dos arquivos abertos: chamadores e dependências fechados, callout, teclas, barra, colunas e story trace na bandeja (TASK-118 a 120) | `rust` | só `src/net/server.rs` |
-| `15-git-diff-watcher.sh` | Branch na barra, painel Changes, janela de diff e file watcher (TASK-14, TASK-18, TASK-13) | `showcase` | só a pasta (canvas vazio) |
+| Script                                      | Feature                                                                                                                                        | Fixture                     | Abre com                                 |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ---------------------------------------- |
+| `01-canvas.sh`                              | Canvas infinito: pan, zoom, F, Shift+F (TASK-1)                                                                                                | `rust`                      | todos os arquivos + layout               |
+| `02-file-nodes-lod.sh`                      | Nós de arquivo e níveis de detalhe (TASK-2)                                                                                                    | `large`                     | ~150 arquivos + layout                   |
+| `03-folders.sh`                             | Quadros de pasta (TASK-3)                                                                                                                      | `nested`                    | todos os arquivos + layout               |
+| `04-edges.sh [rust\|ts\|python\|go\|mixed]` | Arestas de dependência via servidores LSP (TASK-4, TASK-30, TASK-31)                                                                           | a escolhida (padrão `rust`) | todos os arquivos + layout               |
+| `05-file-tree.sh`                           | Árvore de arquivos na sidebar (TASK-5)                                                                                                         | `mixed`                     | só a pasta (canvas vazio)                |
+| `06-highlighting.sh`                        | Syntax highlighting (TASK-6)                                                                                                                   | `mixed`                     | um arquivo por linguagem                 |
+| `07-layout.sh`                              | Layout hierárquico (TASK-7)                                                                                                                    | `rust`                      | todos os arquivos, **sem** layout        |
+| `08-ui-panels.sh`                           | Toolbar, sidebars, Settings, atalhos (TASK-8)                                                                                                  | `rust`                      | todos os arquivos + layout               |
+| `09-minimap.sh`                             | Minimap (TASK-9)                                                                                                                               | `large`                     | ~150 arquivos + layout                   |
+| `10-open-all-and-clear.sh`                  | Ctrl+Shift+O, Clear All/Selected, Shift+X                                                                                                      | `mixed`                     | só a pasta (canvas vazio)                |
+| `11-cst.sh`                                 | Aba CST: árvore tree-sitter e destaque de linhas (TASK-11)                                                                                     | `mixed`                     | um arquivo por linguagem + README e JSON |
+| `12-lsp.sh`                                 | Aba LSP: símbolos, referências entre arquivos, pular para a linha (TASK-12; precisa do rust-analyzer)                                          | `rust`                      | `util.rs` e `main.rs` + layout           |
+| `13-showcase.sh`                            | Workspace de exemplo com tudo: todas as relações, barrels, Git, arquivo longo (TASK-46; os arquivos estão em `examples/showcase`)              | `showcase`                  | todos os arquivos + layout               |
+| `14-palette-search.sh`                      | Paleta Ctrl+K e painel Search: arquivos, texto e símbolos (TASK-16, TASK-17)                                                                   | `showcase`                  | só a pasta (canvas vazio)                |
+| `16-mcp-notes-ignore.sh`                    | Servidor MCP, Agent notes com links cc://, lista de ignorados e .codecanvas/settings.json (TASK-55.4)                                          | `rust`                      | todos os arquivos + layout               |
+| `17-trace-tray.sh`                          | Bandeja de trace: chamadores e dependências, trilha, call sites, foco relativo, cartões, ribbons e o trace no canvas (TASK-110, TASK-116)      | `rust`                      | todos os arquivos + layout               |
+| `18-cards-and-wires.sh`                     | Cartões e fios dos níveis semânticos: títulos, rótulos, fios fundidos e em leque, foco, hover e legenda (TASK-114, TASK-115)                   | `rust`                      | todos os arquivos + layout               |
+| `19-github.sh`                              | Repositório público do GitHub aberto sem clone: árvore pela API e texto de cada arquivo ao abrir (TASK-15); usa a rede                         | nenhuma                     | app vazio                                |
+| `20-ai-overlays.sh`                         | Overlays de IA: documentos em .spatial/docs, links de construct e contorno de grupo (TASK-112)                                                 | `rust` + dois documentos    | todos os arquivos + layout               |
+| `21-structural-diff.sh`                     | Diff estrutural no painel Changes: escopos alterados, filtros, Before, Story traces e Isolate (TASK-111)                                       | `showcase`                  | todos os arquivos + layout               |
+| `22-trace-closed-files.sh`                  | Trace além dos arquivos abertos: chamadores e dependências fechados, callout, teclas, barra, colunas e story trace na bandeja (TASK-118 a 120) | `rust`                      | só `src/net/server.rs`                   |
+| `15-git-diff-watcher.sh`                    | Branch na barra, painel Changes, janela de diff e file watcher (TASK-14, TASK-18, TASK-13)                                                     | `showcase`                  | só a pasta (canvas vazio)                |
 
 ## Fixtures
 
@@ -56,11 +56,11 @@ e, num teste ignorado, com o rust-analyzer de verdade. Se mudar a fixture
 
 ## Variáveis de ambiente
 
-| Variável | Efeito |
-|---|---|
-| `SPATIALCODING_RELEASE=1` | compila e roda em release (bom para `02` e `09`, que têm muitos arquivos) |
-| `SPATIALCODING_FIXTURES=DIR` | gera as fixtures em `DIR` em vez de `target/manual-fixtures` |
-| `DRY_RUN=1` | só gera a fixture e imprime o comando, sem compilar nem abrir o app |
+| Variável                     | Efeito                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------- |
+| `SPATIALCODING_RELEASE=1`    | compila e roda em release (bom para `02` e `09`, que têm muitos arquivos) |
+| `SPATIALCODING_FIXTURES=DIR` | gera as fixtures em `DIR` em vez de `target/manual-fixtures`              |
+| `DRY_RUN=1`                  | só gera a fixture e imprime o comando, sem compilar nem abrir o app       |
 
 ## Abrir o app à mão
 

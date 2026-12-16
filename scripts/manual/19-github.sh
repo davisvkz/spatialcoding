@@ -9,7 +9,7 @@ checklist "19 · Repositório do GitHub sem clone" \
   "Escrever BurntSushi/ripgrep e Enter|aparece 'Reading the file tree…'; em seguida o diálogo fecha, a árvore do repositório vira o Workspace e um aviso diz o branch e quantos arquivos" \
   "Abrir crates/globset/src/lib.rs pela árvore|o nó aparece vazio por um instante e recebe o texto; só esse arquivo foi buscado" \
   "Abrir crates/globset/src/glob.rs|o texto chega e as arestas entre os dois arquivos aparecem" \
-  "Fechar o app, abrir de novo e repetir BurntSushi/ripgrep|os dois arquivos já abertos antes têm texto na hora (ficaram em ~/.config/spatialcoding/github)" \
+  "Fechar o app, abrir de novo e repetir BurntSushi/ripgrep|os dois arquivos já abertos antes têm texto na hora (ficaram em ~/.config/spatial/github)" \
   "Escrever um repositório que não existe (ex.: nobody/nothing-here)|o diálogo continua aberto e diz que não foi encontrado, que pode ser privado ou o nome estar errado" \
   "Abrir outra pasta local com Open folder…|o app volta a ler do disco; nada mais é pedido ao GitHub"
 # An empty folder: the repository comes from the dialog.

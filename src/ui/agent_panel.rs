@@ -10,7 +10,7 @@ pub fn draw_agent_panel(ui: &mut egui::Ui, state: &mut AppState) {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.label("No notes yet. Connect an MCP agent");
-            ui.code("spatialcoding --mcp");
+            ui.code("spatial --mcp");
             ui.label("(see Local Server) and ask it to explain the codebase with agent notes.");
         });
         return;
@@ -27,17 +27,32 @@ pub fn draw_agent_panel(ui: &mut egui::Ui, state: &mut AppState) {
         let selected = focused == Some(note.id);
         let frame = egui::Frame::NONE
             .fill(state.theme.node_header)
-            .stroke(egui::Stroke::new(if selected { 1.5_f32 } else { 1.0 }, if selected { state.theme.accent } else { state.theme.panel_border }))
+            .stroke(egui::Stroke::new(
+                if selected { 1.5_f32 } else { 1.0 },
+                if selected {
+                    state.theme.accent
+                } else {
+                    state.theme.panel_border
+                },
+            ))
             .corner_radius(6.0)
             .inner_margin(8.0);
         let card = frame.show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(&note.title).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("✕").on_hover_text("Remove this note").clicked() {
+                    if ui
+                        .small_button("✕")
+                        .on_hover_text("Remove this note")
+                        .clicked()
+                    {
                         remove = Some(note.id);
                     }
-                    if ui.small_button("Open files").on_hover_text("Open the files this note links to").clicked() {
+                    if ui
+                        .small_button("Open files")
+                        .on_hover_text("Open the files this note links to")
+                        .clicked()
+                    {
                         open_files = Some(note.id);
                     }
                 });

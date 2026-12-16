@@ -1,4 +1,4 @@
-//! AI overlays: documents under `.spatialcoding/docs` read over the map.
+//! AI overlays: documents under `.spatial/docs` read over the map.
 //! Their links name constructs; following one moves the canvas and leaves the
 //! document open. Nothing they do changes the graph.
 
@@ -20,8 +20,11 @@ fn with_docs() -> (App, Fixture) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     };
-    write(".spatialcoding/docs/explain/how-the-demo-starts.md", EXPLAIN);
-    write(".spatialcoding/docs/architecture/from-main-to-hello.md", WALKTHROUGH);
+    write(".spatial/docs/explain/how-the-demo-starts.md", EXPLAIN);
+    write(
+        ".spatial/docs/architecture/from-main-to-hello.md",
+        WALKTHROUGH,
+    );
     let mut app = app_with(&fx);
     app.app_state_mut().right_panel = Some(RightPanel::Overlays);
     app.run();
@@ -34,7 +37,12 @@ fn graph(app: &App) -> Vec<String> {
     let mut edges: Vec<String> = state
         .edge_store
         .all_edges()
-        .map(|e| format!("{}>{} {:?} {:?} {:?}", e.source_node, e.target_node, e.source_span, e.target_span, e.relationship))
+        .map(|e| {
+            format!(
+                "{}>{} {:?} {:?} {:?}",
+                e.source_node, e.target_node, e.source_span, e.target_span, e.relationship
+            )
+        })
         .collect();
     edges.sort();
     edges.push(format!("relations {}", state.relations.len()));
@@ -42,7 +50,11 @@ fn graph(app: &App) -> Vec<String> {
 }
 
 fn focus(app: &App) -> Option<String> {
-    app.app_state().overlays.focus.as_ref().map(|key| key.to_string())
+    app.app_state()
+        .overlays
+        .focus
+        .as_ref()
+        .map(|key| key.to_string())
 }
 
 #[test]
@@ -55,8 +67,14 @@ fn the_panel_lists_the_documents_and_a_link_takes_the_canvas_to_its_construct() 
     // The explain opens in the reader, with its links.
     app.get_by_label("How the demo starts").click();
     app.run();
-    assert_eq!(app.app_state().overlays.open.as_deref(), Some(".spatialcoding/docs/explain/how-the-demo-starts.md"));
-    assert!(app.app_state().node_store.file_nodes.is_empty(), "opening a document opens no file");
+    assert_eq!(
+        app.app_state().overlays.open.as_deref(),
+        Some(".spatial/docs/explain/how-the-demo-starts.md")
+    );
+    assert!(
+        app.app_state().node_store.file_nodes.is_empty(),
+        "opening a document opens no file"
+    );
 
     // A link names a construct: its file opens, the canvas goes there and
     // the document stays.
@@ -64,8 +82,16 @@ fn the_panel_lists_the_documents_and_a_link_takes_the_canvas_to_its_construct() 
     app.settle_edges();
     assert_eq!(focus(&app).as_deref(), Some("src/util.rs::hello()"));
     assert_eq!(app.app_state().overlays.notice, None);
-    assert!(app.app_state().node_store.file_nodes.values().any(|n| n.path == fx.path("src/util.rs")));
-    assert!(app.app_state().overlays.open.is_some(), "the document is still open");
+    assert!(app
+        .app_state()
+        .node_store
+        .file_nodes
+        .values()
+        .any(|n| n.path == fx.path("src/util.rs")));
+    assert!(
+        app.app_state().overlays.open.is_some(),
+        "the document is still open"
+    );
     app.get_by_label("main").click();
     app.settle_edges();
     assert_eq!(focus(&app).as_deref(), Some("src/main.rs::main()"));
@@ -86,21 +112,45 @@ fn the_panel_lists_the_documents_and_a_link_takes_the_canvas_to_its_construct() 
 #[test]
 fn a_link_follows_its_construct_when_lines_are_added_above_it() {
     let (mut app, fx) = with_docs();
-    let link = ConstructLink::parse("spatialcoding://construct?path=src%2Fmain.rs%3A%3Amain&excerpt=util%3A%3Ahello").unwrap();
+    let link = ConstructLink::parse(
+        "spatialcoding://construct?path=src%2Fmain.rs%3A%3Amain&excerpt=util%3A%3Ahello",
+    )
+    .unwrap();
     overlays_panel::follow(app.app_state_mut(), &link);
     app.settle_edges();
     let line_of = |app: &App| app.app_state().lsp.target.map(|target| target.start_line);
     assert_eq!(focus(&app).as_deref(), Some("src/main.rs::main()"));
-    assert_eq!(line_of(&app), Some(3), "the line of the excerpt, `util::hello();`");
+    assert_eq!(
+        line_of(&app),
+        Some(3),
+        "the line of the excerpt, `util::hello();`"
+    );
 
     // Three lines above the function: the same link, the same construct,
     // three lines further down.
-    std::fs::write(fx.path("src/main.rs"), "// one\n// two\n// three\nmod util;\n\nfn main() {\n    util::hello();\n}\n").unwrap();
-    let id = app.app_state().node_store.file_nodes.values().find(|n| n.path == fx.path("src/main.rs")).unwrap().id;
-    let batch = spatialcoding::fs::watcher::WatchBatch { modified: vec![fx.path("src/main.rs")], ..Default::default() };
+    std::fs::write(
+        fx.path("src/main.rs"),
+        "// one\n// two\n// three\nmod util;\n\nfn main() {\n    util::hello();\n}\n",
+    )
+    .unwrap();
+    let id = app
+        .app_state()
+        .node_store
+        .file_nodes
+        .values()
+        .find(|n| n.path == fx.path("src/main.rs"))
+        .unwrap()
+        .id;
+    let batch = spatialcoding::fs::watcher::WatchBatch {
+        modified: vec![fx.path("src/main.rs")],
+        ..Default::default()
+    };
     spatialcoding::workspace::apply_fs_changes(app.app_state_mut(), &batch);
     app.settle_edges();
-    assert_eq!(app.app_state().node_store.get_file(id).unwrap().line_count, 8);
+    assert_eq!(
+        app.app_state().node_store.get_file(id).unwrap().line_count,
+        8
+    );
     overlays_panel::follow(app.app_state_mut(), &link);
     app.settle_edges();
     assert_eq!(focus(&app).as_deref(), Some("src/main.rs::main()"));
@@ -147,7 +197,14 @@ fn a_walkthrough_shows_its_groups_and_a_chosen_group_gets_a_hull() {
     app.settle_edges();
     let overlay = &app.app_state().overlays;
     assert_eq!(overlay.group, Some(1));
-    assert_eq!(overlay.hull_keys.iter().map(|key| key.to_string()).collect::<Vec<_>>(), ["src/util.rs::hello()", "src/util.rs"]);
+    assert_eq!(
+        overlay
+            .hull_keys
+            .iter()
+            .map(|key| key.to_string())
+            .collect::<Vec<_>>(),
+        ["src/util.rs::hello()", "src/util.rs"]
+    );
     assert_eq!(focus(&app).as_deref(), Some("src/util.rs::hello()"));
     assert_eq!(hulls(&app), 1);
 
@@ -181,11 +238,15 @@ fn removing_a_document_removes_its_overlay_and_the_graph_is_the_same_with_and_wi
     app.run();
     app.get_by_label("Group Entry").click();
     app.settle_edges();
-    assert_eq!(graph(&app), before, "the documents add no edge and no relation");
+    assert_eq!(
+        graph(&app),
+        before,
+        "the documents add no edge and no relation"
+    );
     assert_eq!(app.app_state().overlays.hull_keys.len(), 1);
 
     // The file is deleted: the next reading of the folder drops the overlay.
-    std::fs::remove_file(fx.path(".spatialcoding/docs/architecture/from-main-to-hello.md")).unwrap();
+    std::fs::remove_file(fx.path(".spatial/docs/architecture/from-main-to-hello.md")).unwrap();
     overlays_panel::refresh(app.app_state_mut(), 0.0, true);
     app.run();
     let overlay = &app.app_state().overlays;
@@ -196,7 +257,11 @@ fn removing_a_document_removes_its_overlay_and_the_graph_is_the_same_with_and_wi
     assert_eq!(graph(&app), before);
 
     // With the agents told to write review guides, the panel says so.
-    std::fs::write(fx.path("AGENTS.md"), "## Review guide\n\nWrite `.spatialcoding/docs/diffs/<slug>.md`.\n").unwrap();
+    std::fs::write(
+        fx.path("AGENTS.md"),
+        "## Review guide\n\nWrite `.spatial/docs/diffs/<slug>.md`.\n",
+    )
+    .unwrap();
     overlays_panel::refresh(app.app_state_mut(), 0.0, true);
     app.run();
     app.get_by_label("Review guide: in AGENTS.md");

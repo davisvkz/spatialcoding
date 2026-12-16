@@ -8,7 +8,7 @@ use crate::ui::panel::section;
 const MCP_SNIPPET: &str = r#"{
   "mcpServers": {
     "spatialcoding": {
-      "command": "spatialcoding",
+      "command": "spatial",
       "args": ["--mcp"]
     }
   }
@@ -33,10 +33,7 @@ pub fn draw_local_server_panel(ui: &mut egui::Ui, state: &mut AppState) {
             );
             ui.weak("Open source files to start language servers.");
         } else {
-            ui.label(
-                egui::RichText::new("Local server not running")
-                    .color(state.theme.accent),
-            );
+            ui.label(egui::RichText::new("Local server not running").color(state.theme.accent));
             ui.weak("Open a folder with source files; servers start automatically.");
         }
     });
@@ -53,8 +50,7 @@ pub fn draw_local_server_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .inner_margin(egui::Margin::symmetric(6, 4))
             .show(ui, |ui| {
                 ui.add(
-                    egui::Label::new(egui::RichText::new(MCP_SNIPPET).monospace().small())
-                        .wrap(),
+                    egui::Label::new(egui::RichText::new(MCP_SNIPPET).monospace().small()).wrap(),
                 );
             });
         if ui.button("Copy to clipboard").clicked() {
@@ -77,4 +73,3 @@ pub fn draw_local_server_panel(ui: &mut egui::Ui, state: &mut AppState) {
         ui.label("\u{2022} Explain how SpatialCoding works.");
     });
 }
-

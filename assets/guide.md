@@ -4,7 +4,7 @@ SpatialCoding lays a codebase out on an infinite canvas. Every file is a node wi
 
 ## Open code
 
-- Run `spatialcoding <folder>` or press Ctrl+Shift+O after opening a folder.
+- Run `spatial <folder>` or press Ctrl+Shift+O after opening a folder.
 - Drag nothing: use the Workspace panel (Ctrl+Shift+E): right click a file or folder, Open on canvas.
 - Open all text files with Ctrl+Shift+O; clear the canvas with Shift+X.
 

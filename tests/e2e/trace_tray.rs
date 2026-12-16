@@ -1148,7 +1148,7 @@ fn a_pair_of_ends_is_lit_once_and_an_overlay_lights_nothing() {
     use spatialcoding::trace::actions::on_canvas;
 
     let fx = fixture();
-    let doc = fx.path(".spatialcoding/docs/architecture/tour.md");
+    let doc = fx.path(".spatial/docs/architecture/tour.md");
     std::fs::create_dir_all(doc.parent().unwrap()).unwrap();
     std::fs::write(doc, "---\nkind: walkthrough\ntitle: A tour\n---\n\n## Start\nWhere it boots.\n\n- `src/boot.rs::boot()`\n- `src/types.rs`\n").unwrap();
     let mut w = world_in(fx);
@@ -2072,21 +2072,42 @@ fn the_trace_tray_keeps_its_palette_at_code() {
 #[test]
 fn a_caller_in_the_same_file_is_listed_and_the_file_graph_has_no_self_edge() {
     let fx = fixture();
-    std::fs::write(fx.path("src/same.rs"), "pub fn helper() {}\n\npub fn api() {\n    helper();\n}\n").unwrap();
+    std::fs::write(
+        fx.path("src/same.rs"),
+        "pub fn helper() {}\n\npub fn api() {\n    helper();\n}\n",
+    )
+    .unwrap();
     std::fs::write(fx.path("src/user.rs"), "fn main() {\n    api();\n}\n").unwrap();
     let mut app = app_with(&fx);
     let same = app.open(&fx.path("src/same.rs"));
     let user = app.open(&fx.path("src/user.rs"));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while app.app_state().deps.is_waiting() || app.app_state().edge_store.inner_edges().next().is_none() {
-        assert!(std::time::Instant::now() < deadline, "the fake language server did not answer");
+    while app.app_state().deps.is_waiting()
+        || app.app_state().edge_store.inner_edges().next().is_none()
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the fake language server did not answer"
+        );
         std::thread::sleep(std::time::Duration::from_millis(10));
         app.step();
     }
     let state = app.app_state();
-    assert!(state.edge_store.all_edges().all(|edge| edge.source_node != edge.target_node), "no file edge to itself");
-    assert!(state.edge_store.all_edges().any(|edge| (edge.source_node, edge.target_node) == (user, same)));
-    assert!(state.edge_store.inner_edges().all(|edge| edge.source_node == same && edge.target_node == same));
+    assert!(
+        state
+            .edge_store
+            .all_edges()
+            .all(|edge| edge.source_node != edge.target_node),
+        "no file edge to itself"
+    );
+    assert!(state
+        .edge_store
+        .all_edges()
+        .any(|edge| (edge.source_node, edge.target_node) == (user, same)));
+    assert!(state
+        .edge_store
+        .inner_edges()
+        .all(|edge| edge.source_node == same && edge.target_node == same));
 
     let answer = spatialcoding::commands::run(
         app.app_state_mut(),
